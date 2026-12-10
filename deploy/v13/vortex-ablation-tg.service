@@ -1,0 +1,30 @@
+[Unit]
+Description=VORTEX-ALFA-3 V1.3 Decoupled Telegram Notifier (Micro64 + Vaults)
+After=vortex-ablation-168h.service
+Wants=vortex-ablation-168h.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/vortex-ablation-64u
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/home/ubuntu/vortex-ablation-64u/.env
+ExecStart=/usr/bin/python3 -u -B scripts/vortex_paper_ablation_telegram.py --vault-dir data_local/vault_168h --tg-tiers Micro64 --heartbeat-secs 14400 --state-file data_local/pilot168h_tg_state.json
+Nice=15
+IOSchedulingClass=idle
+MemoryHigh=96M
+MemoryMax=128M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/ubuntu/vortex-ablation-64u/data_local
+Restart=on-failure
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=vortex-ablation-tg
+
+[Install]
+WantedBy=multi-user.target

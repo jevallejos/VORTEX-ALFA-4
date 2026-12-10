@@ -1,0 +1,169 @@
+use crate::domain::arms::common_layers::is_imbalance_veto_v13;
+use crate::domain::arms::m2_green_opt_sv::{
+    should_abort_green_opt_queue, GREEN_OPT_MIN_BIN_TFI, GREEN_OPT_MIN_SCORE_3F,
+    GREEN_OPT_MIN_U_BPS, GREEN_OPT_TP_MAX_BPS, GREEN_OPT_TP_MIN_BPS,
+};
+use crate::domain::arms::{ArmSpec, EntryVeto, ExitMode, SymbolMask, TpPlacementMode};
+use crate::domain::signals::ablation_signals::{
+    HAWKES_CRIT_ETA, MAX_SPREAD_BPS, MIN_SIGMA_60S_BPS,
+};
+use crate::domain::signals::ablation_types::{
+    ArmId, EntrySignal, QueueAbortReason, VetoLayer, MAX_TOTAL_SLOTS,
+};
+use crate::domain::types::Side;
+
+pub const V13_MIN_ENTRY_CLIP_RATIO: f64 = 0.50;
+
+/// Reusable V1.3 "M2 on Steroids" configuration shared across M3 (`12p`) and future M1/M4 arms.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct M2SteroidsConfig {
+    pub id: ArmId,
+    pub name: &'static str,
+    pub symbol_mask: SymbolMask,
+    pub min_score_3f: f64,
+    pub min_u_bps: f64,
+    pub min_bin_tfi: f64,
+    pub tp_min_bps: f64,
+    pub tp_max_bps: f64,
+    pub min_entry_clip_ratio: f64,
+    pub uses_treasury: bool,
+    pub uses_pruning: bool,
+}
+
+impl M2SteroidsConfig {
+    /// Canonical constructor parameterized by arm identity and base symbol mask.
+    #[must_use]
+    pub const fn for_arm(id: ArmId, name: &'static str, symbol_mask: SymbolMask) -> Self {
+        Self {
+            id,
+            name,
+            symbol_mask,
+            min_score_3f: GREEN_OPT_MIN_SCORE_3F,
+            min_u_bps: GREEN_OPT_MIN_U_BPS,
+            min_bin_tfi: GREEN_OPT_MIN_BIN_TFI,
+            tp_min_bps: GREEN_OPT_TP_MIN_BPS,
+            tp_max_bps: GREEN_OPT_TP_MAX_BPS,
+            min_entry_clip_ratio: V13_MIN_ENTRY_CLIP_RATIO,
+            uses_treasury: true,
+            uses_pruning: true,
+        }
+    }
+
+    /// Standard 12-pair V1.3 champion profile (`M2_GREEN_OPT_SV` base + V1.3 C01/hooks/treasury/pruning).
+    #[must_use]
+    pub const fn standard_12(id: ArmId, name: &'static str) -> Self {
+        Self::for_arm(id, name, SymbolMask::all_standard_12())
+    }
+
+    /// HiVol 12-pair V1.3 profile sharing the exact `M2SteroidsConfig` kernel without duplication.
+    #[must_use]
+    pub const fn hivol_12(id: ArmId, name: &'static str) -> Self {
+        Self::for_arm(id, name, SymbolMask::all_standard_12())
+    }
+
+    /// 18-pair V1.3 profile (`STANDARD_12 + EXTRA_6`) sharing the exact `M2SteroidsConfig` kernel.
+    #[must_use]
+    pub const fn universe_18(id: ArmId, name: &'static str) -> Self {
+        Self::for_arm(id, name, SymbolMask::from_count(18))
+    }
+
+    #[must_use]
+    pub const fn spec(&self) -> ArmSpec {
+        ArmSpec {
+            id: self.id,
+            name: self.name,
+            symbol_mask: self.symbol_mask,
+            exit_mode: ExitMode::PassiveTp(TpPlacementMode::UnifiedReplace),
+            uses_anti_loss_entry: true,
+            uses_green_opt: true,
+            uses_sprt_exit: false,
+        }
+    }
+
+    /// Evaluates V1.3 Anti-LOSS + strict-positive oracle + C01-corrected imbalance & loose cap.
+    pub fn check_entry(
+        &self,
+        e: &EntrySignal,
+        n_long: usize,
+        n_short: usize,
+        busy: bool,
+    ) -> Result<(), EntryVeto> {
+        let s = e.side.sign_f64();
+        let fin = |xs: &[f64]| xs.iter().all(|x| x.is_finite());
+        let veto = |layer, is_imbalance_penalty| {
+            Err(EntryVeto {
+                layer,
+                is_imbalance_penalty,
+            })
+        };
+        if !fin(&[e.u_bps, e.binance_tfi_5s])
+            || s * e.u_bps < self.min_u_bps
+            || s * e.binance_tfi_5s < self.min_bin_tfi
+        {
+            return veto(VetoLayer::Oracle, false);
+        }
+        if !fin(&[e.eta_t, e.deta_dt, e.r_signed])
+            || (e.eta_t >= HAWKES_CRIT_ETA && e.deta_dt > 0.0 && s * e.r_signed <= 0.0)
+        {
+            return veto(VetoLayer::Hawkes, false);
+        }
+        if !fin(&[e.spread_bps, e.sigma_60s_bps, e.score_3f])
+            || e.spread_bps < 0.0
+            || e.spread_bps > MAX_SPREAD_BPS
+            || e.sigma_60s_bps < MIN_SIGMA_60S_BPS
+            || e.score_3f.abs() < self.min_score_3f
+        {
+            return veto(VetoLayer::Friction, false);
+        }
+        if !fin(&[e.u_btc_10s_bps, e.tfi_btc_5s])
+            || s * e.u_btc_10s_bps < -10.0
+            || s * e.tfi_btc_5s < -0.70
+        {
+            return veto(VetoLayer::BtcGuard, false);
+        }
+        if busy || n_long + n_short >= MAX_TOTAL_SLOTS {
+            return veto(VetoLayer::SlotCap, false);
+        }
+        let (same_side, opp_side) = if e.side == Side::Long {
+            (n_long, n_short)
+        } else {
+            (n_short, n_long)
+        };
+        let side_imbalance = (same_side as isize) - (opp_side as isize);
+        if let Some(is_pen) = is_imbalance_veto_v13(e.score_3f.abs(), side_imbalance, same_side) {
+            return veto(VetoLayer::SlotCap, is_pen);
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn should_abort_queue(
+        &self,
+        side: Side,
+        q_ahead_e8: i64,
+        q_init_e8: i64,
+        ofi_l1: f64,
+        u_bps: f64,
+        bin_tfi_5s: f64,
+    ) -> Option<QueueAbortReason> {
+        should_abort_green_opt_queue(
+            side,
+            i128::from(q_ahead_e8),
+            i128::from(q_init_e8),
+            ofi_l1,
+            u_bps,
+            bin_tfi_5s,
+        )
+    }
+
+    #[must_use]
+    pub fn resolve_tp_bps(&self, sigma_60s_bps: f64, existing_tp_bps: Option<f64>) -> Option<f64> {
+        Some(existing_tp_bps.unwrap_or_else(|| {
+            if sigma_60s_bps.is_finite() {
+                (0.60 * sigma_60s_bps).clamp(self.tp_min_bps, self.tp_max_bps)
+            } else {
+                self.tp_min_bps
+            }
+        }))
+    }
+}
