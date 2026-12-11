@@ -1,0 +1,30 @@
+[Unit]
+Description=VORTEX-ALFA-4 Dedicated Anti-Spam Telegram Notifier (9 Vaults, 4h Heartbeat)
+After=vortex-alfa4-168h.service network-online.target
+Wants=vortex-alfa4-168h.service network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/vortex-alfa-4
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env
+ExecStart=/usr/bin/python3 -u -B scripts/vortex_alfa4_telegram.py --vault-dir data_local/vault_v4_168h --heartbeat-secs 14400 --state-file data_local/v4_tg_state.json
+Nice=15
+IOSchedulingClass=idle
+MemoryHigh=96M
+MemoryMax=128M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local
+Restart=on-failure
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=vortex-alfa4-tg
+
+[Install]
+WantedBy=multi-user.target

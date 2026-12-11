@@ -400,11 +400,16 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertEqual(aud["m_cum"], 321)
                 self.assertEqual(len(aud["differentials"]), 24)
                 self.assertEqual(len(aud["vaults_health"]), 9)
+                self.assertEqual(
+                    set(aud["server_health"]["services"].keys()),
+                    {"vortex-alfa4-168h.service", "vortex-alfa4-web.service", "vortex-alfa4-tg.service"},
+                )
 
                 code, _ct, body = _http_get(base_url, "/api/audit?format=text")
                 self.assertEqual(code, 200)
                 aud_txt = body.decode("utf-8")
                 self.assertIn("=== VORTEX-ALFA-4 FORENSIC AUDIT (DIAGNOSTIC_ABLATION_ONLY) ===", aud_txt)
+                self.assertIn("vortex-alfa4-tg.service", aud_txt)
                 self.assertIn("MATRIZ 27 PORTAFOLIOS (9 BRAZOS x 3 TIERS)", aud_txt)
                 for arm, *_ in V4_ARMS:
                     self.assertIn(arm, aud_txt)

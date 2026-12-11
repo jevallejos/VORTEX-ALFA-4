@@ -4,8 +4,8 @@
 Verifies:
 - 24-symbol live_feeder_bybit.py parity (--universe v13 / --universe v4 == union + BTCUSDT)
 - 10-topic Bybit subscription chunking, 1000PEPEUSDT sub-cent E8 precision, reconnect rollover
-- deploy/v4/ scripts & systemd hardening (bash -n, --dry-run --skip-build, :8794, 64,500,2000)
-- Zero forbidden legacy/credential tokens across src/, scripts/, deploy/v4/
+- deploy/v4/ scripts & systemd hardening (bash -n, --dry-run --skip-build, :8794, tg service, 64,500,2000)
+- Zero hardcoded secrets or legacy -tg references across src/, scripts/, deploy/v4/
 - Release binary E2E (target/release/vortex-alfa(.exe) --tiers 64,500,2000 --vault-dir <tmp>)
 
 Pure Python 3 stdlib (`unittest`). Zero network calls.
@@ -497,6 +497,7 @@ class TestV4Integration(unittest.TestCase):
             "run_v4_web.sh",
             "vortex-alfa4-168h.service",
             "vortex-alfa4-web.service",
+            "vortex-alfa4-tg.service",
         }
         actual_files = {p.name for p in deploy_dir.iterdir() if p.is_file()}
         self.assertEqual(actual_files, expected_files)
@@ -530,6 +531,43 @@ class TestV4Integration(unittest.TestCase):
         ):
             self.assertIn(req, svc_web)
 
+        svc_tg = contents["vortex-alfa4-tg.service"]
+        for req in (
+            "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
+            "EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env",
+            "MemoryHigh=96M",
+            "MemoryMax=128M",
+            "Nice=15",
+            "IOSchedulingClass=idle",
+            "Restart=on-failure",
+            "RestartSec=5s",
+            "ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local",
+            "scripts/vortex_alfa4_telegram.py",
+            "--vault-dir data_local/vault_v4_168h",
+            "--heartbeat-secs 14400",
+            "--state-file data_local/v4_tg_state.json",
+            "SyslogIdentifier=vortex-alfa4-tg",
+        ):
+            self.assertIn(req, svc_tg)
+
+        inst_sh = contents["install_v4_tokio.sh"]
+        for req in (
+            "vortex-alfa4-168h.service",
+            "vortex-alfa4-web.service",
+            "vortex-alfa4-tg.service",
+            "vortex_alfa4_telegram.py",
+            "600",
+            "TELEGRAM_BOT_TOKEN",
+            "TELEGRAM_CHAT_ID",
+        ):
+            self.assertIn(req, inst_sh)
+        for ln in inst_sh.splitlines():
+            s = ln.strip()
+            if not s.startswith("#"):
+                self.assertNotRegex(s, r"^(?:sudo\s+)?systemctl\s+enable\b")
+        self.assertNotIn('> "$ENV_FILE"', inst_sh)
+        self.assertNotIn('tee "$ENV_FILE"', inst_sh)
+
         run_168 = contents["run_v4_168h.sh"]
         self.assertIn("64,500,2000", run_168)
         self.assertIn("data_local/vault_v4_168h", run_168)
@@ -562,16 +600,24 @@ class TestV4Integration(unittest.TestCase):
             self.assertEqual(res_dry.returncode, 0, msg=f"dry-run failed: {res_dry.stderr}")
             self.assertIn("vault_v4_168h", res_dry.stdout)
             self.assertIn("8794", res_dry.stdout)
+            self.assertIn("vortex-alfa4-tg.service", res_dry.stdout)
 
-    def test_zero_forbidden_tokens_across_code_scripts_and_deploy(self) -> None:
-        forbidden = (
-            re.compile("tele" + "gram", re.I),
+    def test_v4_telegram_security_and_zero_legacy_or_hardcoded_secrets(self) -> None:
+        legacy_pats = (
             re.compile("vortex-ablation-" + "tg", re.I),
+            re.compile("vortex_paper_ablation_" + "telegram", re.I),
+        )
+        rust_forbidden = (
+            re.compile("tele" + "gram", re.I),
             re.compile(r"(?<![a-zA-Z0-9_])\." + "env(?![a-zA-Z0-9_])", re.I),
             re.compile("bot" + "_" + "token", re.I),
             re.compile("chat" + "_" + "id", re.I),
-            re.compile(("tele" + "gram") + "_" + "bot", re.I),
         )
+        hardcoded_secret_pats = (
+            re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{30,}\b"),
+            re.compile(r"(?:TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)\s*=\s*['\"]?(?!\(|\[|\$|<REDACTED)[0-9A-Za-z_:-]{6,}"),
+        )
+
         hits: list[str] = []
         for root_sub in ("src", "scripts", "deploy/v4"):
             base = REPO_ROOT / root_sub
@@ -579,10 +625,25 @@ class TestV4Integration(unittest.TestCase):
                 if not path.is_file() or "__pycache__" in path.parts:
                     continue
                 txt = path.read_text(encoding="utf-8", errors="replace")
-                for pat in forbidden:
+                rel = path.relative_to(REPO_ROOT)
+                for pat in legacy_pats + hardcoded_secret_pats:
                     if pat.search(txt):
-                        hits.append(f"{path.relative_to(REPO_ROOT)}:{pat.pattern}")
-        self.assertEqual(hits, [], msg=f"forbidden token matches: {hits}")
+                        hits.append(f"{rel}:{pat.pattern}")
+                if root_sub == "src":
+                    for pat in rust_forbidden:
+                        if pat.search(txt):
+                            hits.append(f"{rel}:{pat.pattern}")
+        self.assertEqual(hits, [], msg=f"forbidden legacy or hardcoded-secret matches: {hits}")
+
+        tg_script = REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py"
+        self.assertTrue(tg_script.is_file())
+        tg_txt = tg_script.read_text(encoding="utf-8")
+        self.assertIn("os.environ.get(\"TELEGRAM_BOT_TOKEN\"", tg_txt)
+        self.assertIn("os.environ.get(\"TELEGRAM_CHAT_ID\"", tg_txt)
+        self.assertNotIn("--env-file", tg_txt)
+
+        vault_store_txt = (REPO_ROOT / "scripts" / "web_observatory" / "vault_store.py").read_text(encoding="utf-8")
+        self.assertIn("vortex-alfa4-tg.service", vault_store_txt)
 
     def test_release_binary_24_sym_9_arm_9_vault_27_portfolio_e2e(self) -> None:
         bin_path = _release_binary()

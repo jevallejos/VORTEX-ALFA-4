@@ -90,6 +90,7 @@ DEPLOY_DIR="$REPO_DIR/deploy/v4"
 UNITS=(
     "vortex-alfa4-168h.service"
     "vortex-alfa4-web.service"
+    "vortex-alfa4-tg.service"
 )
 SCRIPTS=(
     "run_v4_168h.sh"
@@ -103,8 +104,12 @@ for f in "${UNITS[@]}" "${SCRIPTS[@]}"; do
         exit 1
     fi
 done
+if [ ! -f "$REPO_DIR/scripts/vortex_alfa4_telegram.py" ]; then
+    echo "[install_v4_tokio] ERROR: missing notifier script: $REPO_DIR/scripts/vortex_alfa4_telegram.py" >&2
+    exit 1
+fi
 
-echo "[1/5] Repository verified: $REPO_DIR"
+echo "[1/6] Repository verified: $REPO_DIR"
 VAULT_DIR="$REPO_DIR/data_local/vault_v4_168h"
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "[DRY-RUN] mkdir -p \"$VAULT_DIR\""
@@ -113,7 +118,7 @@ else
     echo "      Ensured directory: $VAULT_DIR"
 fi
 
-echo "[2/5] Checking NTP synchronization..."
+echo "[2/6] Checking NTP synchronization..."
 if command -v timedatectl >/dev/null 2>&1; then
     NTP_SYNC="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
     if [ -z "$NTP_SYNC" ]; then
@@ -148,7 +153,7 @@ else
     fi
 fi
 
-echo "[3/5] Checking free disk space (>= ${MIN_FREE_GB} GiB)..."
+echo "[3/6] Checking free disk space (>= ${MIN_FREE_GB} GiB)..."
 DF_TARGET="$REPO_DIR/data_local"
 if [ ! -d "$DF_TARGET" ]; then
     DF_TARGET="$REPO_DIR"
@@ -166,7 +171,50 @@ if [ "$AVAIL_KB" -lt "$MIN_FREE_KB" ]; then
 fi
 echo "      Disk check PASS (${AVAIL_GIB} GiB available >= ${MIN_FREE_GB} GiB required)"
 
-echo "[4/5] Release binary build step..."
+echo "[4/6] Checking .env presence, mode 600, and Telegram keys (values never printed)..."
+ENV_FILE="$REPO_DIR/.env"
+if [ ! -f "$ENV_FILE" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN][WARN] Missing $ENV_FILE (live install requires .env mode 600 with TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)"
+    else
+        echo "[install_v4_tokio] ERROR: missing $ENV_FILE. Create it manually with chmod 600 and TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID (installer never writes .env)." >&2
+        exit 1
+    fi
+else
+    ENV_PERMS=""
+    if stat -c '%a' "$ENV_FILE" >/dev/null 2>&1; then
+        ENV_PERMS="$(stat -c '%a' "$ENV_FILE")"
+    elif stat -f '%Lp' "$ENV_FILE" >/dev/null 2>&1; then
+        ENV_PERMS="$(stat -f '%Lp' "$ENV_FILE")"
+    fi
+    if [ -n "$ENV_PERMS" ] && [ "$ENV_PERMS" != "600" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "[DRY-RUN][WARN] $ENV_FILE permissions are $ENV_PERMS (expected 600; run: chmod 600 \"$ENV_FILE\")"
+        else
+            echo "[install_v4_tokio] ERROR: $ENV_FILE permissions must be 600 (currently ${ENV_PERMS}). Fix with: chmod 600 \"$ENV_FILE\"" >&2
+            exit 1
+        fi
+    fi
+    if ! grep -Eq '^(export[[:space:]]+)?TELEGRAM_BOT_TOKEN=("[^"[:space:]]+"|'\''[^'\''[:space:]]+'\''|[^[:space:]#"'\'']+)' "$ENV_FILE"; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "[DRY-RUN][WARN] TELEGRAM_BOT_TOKEN missing or empty in $ENV_FILE"
+        else
+            echo "[install_v4_tokio] ERROR: TELEGRAM_BOT_TOKEN missing or empty in $ENV_FILE" >&2
+            exit 1
+        fi
+    fi
+    if ! grep -Eq '^(export[[:space:]]+)?TELEGRAM_CHAT_ID=("[^"[:space:]]+"|'\''[^'\''[:space:]]+'\''|[^[:space:]#"'\'']+)' "$ENV_FILE"; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "[DRY-RUN][WARN] TELEGRAM_CHAT_ID missing or empty in $ENV_FILE"
+        else
+            echo "[install_v4_tokio] ERROR: TELEGRAM_CHAT_ID missing or empty in $ENV_FILE" >&2
+            exit 1
+        fi
+    fi
+    echo "      .env check PASS (present, mode=${ENV_PERMS:-unknown}, required keys set)"
+fi
+
+echo "[5/6] Release binary build step..."
 BIN_PATH="$REPO_DIR/target/release/vortex-alfa"
 if [ "$SKIP_BUILD" -eq 1 ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -190,7 +238,7 @@ else
     fi
 fi
 
-echo "[5/5] Installing wrapper permissions and systemd units..."
+echo "[6/6] Installing wrapper permissions and systemd units..."
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "[DRY-RUN] chmod +x \"$DEPLOY_DIR\"/*.sh"
     for u in "${UNITS[@]}"; do
@@ -240,12 +288,13 @@ VORTEX-ALFA-4 (168h Cycle-Flush Ablation) — Operator Runbook
    after the 168h single-shot completes or across host reboots.
 
    sudo systemctl start vortex-alfa4-168h.service
-   sudo systemctl start vortex-alfa4-web.service
+   sudo systemctl start vortex-alfa4-web.service vortex-alfa4-tg.service
 
 2. LIVE MONITORING & HEALTH CHECKS:
-   systemctl status vortex-alfa4-168h.service vortex-alfa4-web.service --no-pager
+   systemctl status vortex-alfa4-168h.service vortex-alfa4-web.service vortex-alfa4-tg.service --no-pager
    journalctl -u vortex-alfa4-168h.service -f -n 100
    journalctl -u vortex-alfa4-web.service -f -n 50
+   journalctl -u vortex-alfa4-tg.service -f -n 50
    ss -tlnp | grep 8794
    curl -s http://127.0.0.1:8794/health
 
@@ -259,6 +308,6 @@ VORTEX-ALFA-4 (168h Cycle-Flush Ablation) — Operator Runbook
    consumes EOF, closes open positions MTM, and flushes all 9 vaults +
    summary_all.json + v4_168h_summary.json before exiting:
 
-   sudo systemctl stop vortex-alfa4-web.service vortex-alfa4-168h.service
+   sudo systemctl stop vortex-alfa4-tg.service vortex-alfa4-web.service vortex-alfa4-168h.service
 ========================================================================
 EOF

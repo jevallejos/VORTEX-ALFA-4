@@ -21,7 +21,7 @@ from .goal_metrics import compute_goal_64_to_95, micro64_point_from_tier
 
 HEALTH_TTL_SECS, TARGET_HOURS, MIB = 10.0, 168.0, 1024.0 * 1024.0
 _PRUNE_LVL = {"AntiStub": "Nivel 0 (AntiStub)", "BreakevenDecay": "Nivel 1 (BreakevenDecay)", "Emergency": "Nivel 2 (Emergency)"}
-_V4_SVCS = ("vortex-alfa4-168h.service", "vortex-alfa4-web.service")
+_V4_SVCS = ("vortex-alfa4-168h.service", "vortex-alfa4-web.service", "vortex-alfa4-tg.service")
 _VETO_KEYS = ("oracle", "hawkes", "friction", "btc_guard", "slot_cap", "imbalance_penalty")
 _MK_KEYS = ("markout_1s_bps", "markout_5s_bps", "markout_15s_bps", "markout_60s_bps")
 
@@ -456,7 +456,8 @@ class VaultObservatoryStore:
     def build_audit_text(self) -> str:
         """Build complete V4 Cycle-Flush forensic plain-text audit report."""
         d = self.get_audit_payload(force_health=True); h = d["health"]; n_t = len(d["active_tiers"])
-        lines = [f"=== VORTEX-ALFA-4 FORENSIC AUDIT ({d['classification']}) ===", f"UTC: {d['utc_now']} | MODE: {d['mode']} | STATUS: {d['status']} | RUN: {d['run_id']}", f"PROGRESO: {d['elapsed_h']:.2f}h / {d['target_h']:.0f}h ({d['progress_pct']:.1f}%) | PULSES: {d['pulses']} | EVENTS: {d['events_processed']:,} | DRIFT_E8: {d['global_max_abs_drift_e8']}", f"HOST_RAM: {h['host_ram_avail_mb']:.0f}/{h['host_ram_total_mb']:.0f}MB | DISK_FREE: {h['disk_free_gb']}/{h['disk_total_gb']}GB ({h['disk_used_pct']}% used)", "", "=== [1/4] META $64 -> $95 (Micro64, +48.44%) ==="]
+        svcs_txt = " | ".join(f"{k}={v.get('state', 'unknown')}({v.get('mem_mib', 0.0)}MiB)" for k, v in (h.get("services") or {}).items())
+        lines = [f"=== VORTEX-ALFA-4 FORENSIC AUDIT ({d['classification']}) ===", f"UTC: {d['utc_now']} | MODE: {d['mode']} | STATUS: {d['status']} | RUN: {d['run_id']}", f"PROGRESO: {d['elapsed_h']:.2f}h / {d['target_h']:.0f}h ({d['progress_pct']:.1f}%) | PULSES: {d['pulses']} | EVENTS: {d['events_processed']:,} | DRIFT_E8: {d['global_max_abs_drift_e8']}", f"HOST_RAM: {h['host_ram_avail_mb']:.0f}/{h['host_ram_total_mb']:.0f}MB | DISK_FREE: {h['disk_free_gb']}/{h['disk_total_gb']}GB ({h['disk_used_pct']}% used) | SERVICES: {svcs_txt}", "", "=== [1/4] META $64 -> $95 (Micro64, +48.44%) ==="]
         lines += [f"{a['short']:5s} {a['arm']:10s} | E_MTM=${a['current_e_mtm_usd']:7.4f} (Op=${a['op_wallet_usd']:7.4f} uPnL={a['upnl_usd']:+7.4f} VL=${a['vault_locked_usd']:6.4f}) | Peak=${a['peak_e_mtm_usd']:7.4f} | Prog={a['progress_pct']:+6.2f}% | Hit95={a['hit_95']} ({a['first_hit_95_utc'] or '-'}) | ETA={a['eta_hours']}h" for a in d["goal_64_to_95"]["arms"]]
         lines += ["", f"=== [2/4] MATRIZ {len(d['portfolios'])} PORTAFOLIOS (9 BRAZOS x {n_t} TIERS) ==="] + [f"{p['short']:5s} {p['tier']:11s} | Op=${p['op_wallet_usd']:9.4f} VL=${p['vault_locked_usd']:8.4f} E_MTM=${p['e_total_mtm_usd']:9.4f} ({p['mtm_pct']:+6.2f}%) | uPnL={p['upnl_usd']:+8.4f} ({p['upnl_pct_cap']:+5.2f}%Cap) | Net={p['net_usd']:+8.4f} | {p['cycle_state']:15s} Cyc={p['cycles_completed']} r={p['ratio_pct']:.2f}%/th={p['theta_pct']:.2f}% T={p['trades_closed']} {p['wins']}/{p['losses']} L={p['liquidations_count']} D={p['max_abs_drift_e8']}" for p in d["portfolios"]]
         lines += ["", "=== [3/4] DIFERENCIALES CAUSALES V4 ==="] + [f"{df['tier']:11s} | {df['pair']:14s} | dE_MTM={df['d_mtm_usd']:+9.4f} | dNet={df['d_net_usd']:+9.4f} | dVL={df['d_vault_locked_usd']:+8.4f} | dMAE95={df['d_mae95_bps']:+6.1f} | dLiq={df['d_liq']:+d}" for df in d["differentials"]]
