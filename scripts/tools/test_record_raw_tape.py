@@ -142,7 +142,7 @@ class TestRecordRawTape(unittest.TestCase):
 
     def test_01_gzip_recording_manifest_and_verify_cli(self) -> None:
         """Gzip recording produces valid .ndjson.gz, exact counts, sha256, and passes --verify."""
-        with tempfile.TemporaryDirectory(prefix="va3_tape_gz_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_tape_gz_") as tmp:
             tdir = Path(tmp)
             feeder = write_fake_feeder(tdir)
             out_dir = tdir / "tapes"
@@ -208,7 +208,7 @@ class TestRecordRawTape(unittest.TestCase):
 
     def test_02_no_gzip_plain_ndjson_and_verify(self) -> None:
         """--no-gzip writes plain .ndjson with matching sha256/uncompressed_sha256 and passes --verify."""
-        with tempfile.TemporaryDirectory(prefix="va3_tape_plain_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_tape_plain_") as tmp:
             tdir = Path(tmp)
             feeder = write_fake_feeder(tdir)
             out_dir = tdir / "tapes"
@@ -246,7 +246,7 @@ class TestRecordRawTape(unittest.TestCase):
 
     def test_03a_min_free_gb_preflight_blocks_spawn_and_output(self) -> None:
         """Pre-flight disk shortage fails non-zero without spawning feeder or creating files."""
-        with tempfile.TemporaryDirectory(prefix="va3_tape_preflight_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_tape_preflight_") as tmp:
             tdir = Path(tmp)
             feeder = write_fake_feeder(tdir)
             marker = tdir / "should_not_exist.txt"
@@ -269,7 +269,7 @@ class TestRecordRawTape(unittest.TestCase):
 
     def test_03b_min_free_gb_midstream_stops_cleanly_and_verifies(self) -> None:
         """Mid-stream disk shortage triggers stop_reason='min_free_gb' with valid closed gzip."""
-        with tempfile.TemporaryDirectory(prefix="va3_tape_diskguard_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_tape_diskguard_") as tmp:
             tdir = Path(tmp)
             feeder = write_fake_feeder(tdir)
             out_file = tdir / "guarded.ndjson.gz"
@@ -317,7 +317,7 @@ class TestRecordRawTape(unittest.TestCase):
 
     def test_04_max_secs_and_simulated_signal_clean_gzip_shutdown(self) -> None:
         """Both --max-secs deadline and stop_event.set() close gzip trailer cleanly."""
-        with tempfile.TemporaryDirectory(prefix="va3_tape_stop_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_tape_stop_") as tmp:
             tdir = Path(tmp)
             feeder = write_fake_feeder(tdir)
 
@@ -378,7 +378,7 @@ class TestRecordRawTape(unittest.TestCase):
 
     def test_05_verify_failures_on_corruption_and_tampering(self) -> None:
         """--verify exits non-zero on truncated .ndjson.gz, malformed JSON, and tampered manifest sha256."""
-        with tempfile.TemporaryDirectory(prefix="va3_tape_verify_fail_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_tape_verify_fail_") as tmp:
             tdir = Path(tmp)
             feeder = write_fake_feeder(tdir)
             base_gz = tdir / "valid.ndjson.gz"
@@ -467,7 +467,7 @@ class TestRecordRawTape(unittest.TestCase):
 
     def test_06_malformed_line_from_feeder_recorded_and_rejected_by_verify(self) -> None:
         """Malformed feeder stdout line sets malformed_lines==1 in manifest and fails --verify."""
-        with tempfile.TemporaryDirectory(prefix="va3_tape_malformed_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_tape_malformed_") as tmp:
             tdir = Path(tmp)
             feeder = write_fake_feeder(tdir)
             out_file = tdir / "with_malformed.ndjson.gz"

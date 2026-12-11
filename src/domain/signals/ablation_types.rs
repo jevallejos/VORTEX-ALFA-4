@@ -48,9 +48,6 @@ impl CapitalTier {
     pub const fn from_usd(usd: u64) -> Self {
         Self((usd as i128) * SCALE_E8)
     }
-    pub const fn from_w0_e8(w0_e8: i128) -> Self {
-        Self(w0_e8)
-    }
     pub const fn initial_wallet_e8(self) -> i128 {
         self.0
     }

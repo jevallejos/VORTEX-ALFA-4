@@ -43,11 +43,6 @@ impl SymbolMask {
     }
 
     #[must_use]
-    pub const fn from_raw(bits: u64) -> Self {
-        Self(bits)
-    }
-
-    #[must_use]
     pub const fn raw(self) -> u64 {
         self.0
     }

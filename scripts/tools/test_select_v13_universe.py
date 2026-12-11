@@ -273,7 +273,7 @@ class TestSelectV13Universe(unittest.TestCase):
             "binance_klines": klines,
         }
 
-        with tempfile.TemporaryDirectory(prefix="va3_sel_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_sel_") as tmp:
             tdir = Path(tmp)
             fix_p = tdir / "fixture.json"
             out_hi = tdir / "hivol.json"

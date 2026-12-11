@@ -5,14 +5,14 @@ use crate::domain::arms::{ArmPolicy, ArmSpec, EntryVeto, SymbolMask};
 use crate::domain::signals::ablation_types::{ArmId, EntrySignal, ExitReason, QueueAbortReason};
 use crate::domain::types::Side;
 
-pub const SPRT_ABORT_BOUND: f64 = -2.20;
-pub const SPRT_UPPER_CAP: f64 = 2.20;
+const SPRT_ABORT_BOUND: f64 = -2.20;
+const SPRT_UPPER_CAP: f64 = 2.20;
 pub const TAU_MAX_NS: i64 = 180_000_000_000;
 
 const TRAIL_FLOOR_BPS: f64 = 4.5;
 const ADVERSE_HOLD_NS: i64 = 500_000_000;
 
-/// Sequential probability ratio & trailing-MFE state tracker for `M3_ANTILOSS_SPRT_BOUNDED`.
+/// Active MFE/MAE and optional sequential probability ratio tracker for `ArmPolicy`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SprtTracker {
     pub lambda_t: f64,

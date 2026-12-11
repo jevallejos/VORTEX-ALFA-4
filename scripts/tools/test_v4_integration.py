@@ -298,10 +298,16 @@ class TestV4Integration(unittest.TestCase):
         self.assertIn("1000PEPEUSDT", syms_v4)
         self.assertEqual(len(set(syms_v4)), 24)
 
+        args_def = feeder.parse_args([])
         args_v4 = feeder.parse_args(["--universe", "v4"])
         args_v13 = feeder.parse_args(["--universe", "v13"])
+        self.assertEqual(args_def.universe, "v4")
         self.assertEqual(args_v4.universe, "v4")
         self.assertEqual(args_v13.universe, "v13")
+        self.assertTrue(feeder.USER_AGENT.startswith("VORTEX-ALFA-4/"))
+
+        import record_raw_tape as rec_tape  # noqa: E402
+        self.assertEqual(rec_tape.parse_args(["--universe", "v4"]).universe, "v4")
 
         rust_src = (REPO_ROOT / "src" / "domain" / "arms" / "universes.rs").read_text(encoding="utf-8")
         rust_syms = {s for s in re.findall(r'"([A-Z0-9]+USDT)"', rust_src) if s != "BTCUSDT"}
@@ -572,6 +578,8 @@ class TestV4Integration(unittest.TestCase):
         self.assertIn("64,500,2000", run_168)
         self.assertIn("data_local/vault_v4_168h", run_168)
         self.assertIn("--tiers", run_168)
+        self.assertIn("VORTEX_UNIVERSE:-v4", run_168)
+        self.assertNotIn("VORTEX_UNIVERSE:-v13", run_168)
 
         run_web = contents["run_v4_web.sh"]
         self.assertIn("8794", run_web)

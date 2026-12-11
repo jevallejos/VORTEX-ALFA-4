@@ -2,7 +2,7 @@
 """Pure-stdlib read-only live market data feeder (Bybit Linear + Binance Futures).
 
 Emits deterministic UTF-8 LF NDJSON events on stdout:
-  1. Spec (24 V1.3 symbols by default or 13 V1.2 symbols from Bybit REST instruments-info, flushed first)
+  1. Spec (24 V4 symbols by default or 13 V1.2 symbols from Bybit REST instruments-info, flushed first)
   2. BookL2, Trade, FundingTick (Bybit Linear WS v5)
   3. OracleBbo, OracleTrade (Binance Futures WS)
 
@@ -92,7 +92,7 @@ SYMBOL_SET: frozenset[str] = frozenset(ALL_SYMBOLS)
 
 E8_SCALE = Decimal("100000000")
 DEFAULT_MIN_NOTIONAL_E8 = 5 * 100_000_000
-USER_AGENT = "VORTEX-ALFA-3/2.0-LiveFeeder"
+USER_AGENT = "VORTEX-ALFA-4/4.0-LiveFeeder"
 
 BYBIT_REST_URL = "https://api.bybit.com/v5/market/instruments-info"
 BYBIT_WS_URL = "wss://stream.bybit.com/v5/public/linear"
@@ -112,7 +112,7 @@ _SYMBOL_RE = re.compile(r"^[A-Z0-9]+$")
 
 
 def resolve_symbols(
-    universe: str = "v13",
+    universe: str = "v4",
     symbols_csv: str | None = None,
 ) -> tuple[str, ...]:
     """Resolve active symbols from custom CSV or universe preset, ensuring BTCUSDT oracle."""
@@ -131,12 +131,12 @@ def resolve_symbols(
         if ORACLE_SYMBOL not in seen:
             deduped.insert(0, ORACLE_SYMBOL)
         return tuple(deduped)
-    if universe in ("v13", "v4"):
+    if universe in ("v4", "v13"):
         return V13_SYMBOLS
     if universe == "v12":
         return V12_SYMBOLS
     raise ValueError(
-        f"unsupported universe: {universe!r} (expected 'v13', 'v4', or 'v12')"
+        f"unsupported universe: {universe!r} (expected 'v4', 'v13', or 'v12')"
     )
 
 
@@ -1285,7 +1285,7 @@ async def run_deadline(stop_event: asyncio.Event, max_secs: float) -> None:
 
 async def async_main(args: argparse.Namespace) -> int:
     active_symbols = resolve_symbols(
-        getattr(args, "universe", "v13"),
+        getattr(args, "universe", "v4"),
         getattr(args, "symbols", ""),
     )
     active_set = frozenset(active_symbols)
@@ -1401,9 +1401,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--universe",
-        choices=("v13", "v4", "v12"),
-        default="v13",
-        help="Preset symbol universe to stream (default: v13 = 24 symbols; 'v4' aliases v13).",
+        choices=("v4", "v13", "v12"),
+        default="v4",
+        help="Preset symbol universe to stream (default: v4 = 24 symbols; 'v13' aliases v4).",
     )
     parser.add_argument(
         "--symbols",

@@ -9,7 +9,6 @@ use crate::domain::types::Side;
 
 pub const K_PERSIST_NS: i64 = 2_000_000_000;
 pub const ESCAPE_MAKER_TIMEOUT_NS: i64 = 1_500_000_000;
-pub const DEFAULT_SV_TP_BPS: f64 = 6.0;
 pub const V13_MAX_SAME_SIDE_SLOTS: usize = 5;
 pub const V13_MAX_DIR_IMBALANCE: isize = 4;
 pub const V13_IMBALANCE_BASE_SCORE: f64 = 0.48;
@@ -57,7 +56,7 @@ pub fn is_imbalance_penalty_veto(sig: &EntrySignal, n_long: usize, n_short: usiz
     ok && same < cap && (!sig.score_3f.is_finite() || sig.score_3f.abs() < req)
 }
 
-/// Slot-capacity guard without anti-loss filters (used by baseline `M0_GEN2_SV`).
+/// Slot-capacity guard without anti-loss filters (baseline/test policies).
 pub fn check_slot_cap_only(
     side: Side,
     n_long: usize,

@@ -108,7 +108,7 @@ impl M2SteroidsConfig {
         }
     }
 
-    /// Standard 12-pair V1.3 champion profile (`M2_GREEN_OPT_SV` base + V1.3 C01/hooks/treasury/pruning).
+    /// Standard 12-pair V4 Ref profile (green-opt base + C01/hooks/treasury/pruning).
     #[must_use]
     pub const fn standard_12(id: ArmId, name: &'static str) -> Self {
         Self::for_arm(id, name, SymbolMask::all_standard_12())

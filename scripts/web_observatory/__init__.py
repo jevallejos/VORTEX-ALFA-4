@@ -5,7 +5,6 @@ from typing import Any
 
 E8, E8_F = 100_000_000, 100_000_000.0
 CLASSIFICATION, M_CUM_V4, T_CRIT_V4 = "DIAGNOSTIC_ABLATION_ONLY", 321, 4.1649
-M_CUM_V13, T_CRIT_V13 = M_CUM_V4, T_CRIT_V4
 MICRO64_W0_E8, TARGET_95_E8 = 64 * E8, 95 * E8
 
 V4_ARMS: tuple[tuple[str, str, str, str, bool, str, str], ...] = (
@@ -24,7 +23,6 @@ V4_TIERS: tuple[tuple[str, str, int], ...] = (
     ("Tier1000", "$1,000", 1000), ("Control2000", "$2,000", 2000),
 )
 V4_DEFAULT_TIERS: tuple[str, ...] = ("Micro64", "Tier500", "Control2000")
-V13_ARMS, V13_TIERS = V4_ARMS, V4_TIERS
 
 _STD12 = ("ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT", "PENDLEUSDT", "SOLUSDT", "SUIUSDT", "UNIUSDT", "XLMUSDT", "XRPUSDT")
 _HV12 = ("ZETAUSDT", "IOTXUSDT", "STRKUSDT", "RIVERUSDT", "EDENUSDT", "ALGOUSDT", "NMRUSDT", "ENAUSDT", "1000PEPEUSDT", "FILUSDT", "UNIUSDT", "DOGEUSDT")
@@ -53,11 +51,6 @@ for _a, _vd, _sh, *_ in V4_ARMS:
     for _tok in (_a, _vd, _sh, _RUST_NAMES[_a]):
         ARM_ALIASES[_tok] = _a
         ARM_ALIASES[_tok.upper().replace("_", "").replace("-", "")] = _a
-LEGACY_ARM_ALIASES: dict[str, str] = {
-    "M1ANTILOSSSV": "M1Ref", "M3ANTILOSSSPRTBOUNDED": "M3Ref",
-    "M3M2STEROIDS12": "M3Ref", "M1M2STEROIDSHIVOL": "M1Ref", "M4M2STEROIDS18": "M4Ref",
-    "M3": "M3Ref", "M1": "M1Ref", "M4": "M4Ref",
-}
 _TIER_ALIASES: dict[str, str] = {
     "micro64": "Micro64", "tier64": "Micro64", "64": "Micro64", "tier200": "Tier200", "200": "Tier200",
     "tier500": "Tier500", "500": "Tier500", "tier1000": "Tier1000", "1000": "Tier1000",
@@ -84,9 +77,9 @@ def compact_arm_key(raw: Any) -> str:
 
 
 def norm_arm_any(raw: Any) -> str:
-    """Normalize V4 or legacy V1.3 arm names; returns '' if unrecognized."""
+    """Normalize V4 arm names; returns '' if unrecognized."""
     k = compact_arm_key(raw)
-    return ARM_ALIASES.get(k) or ARM_ALIASES.get(str(raw or "").strip()) or LEGACY_ARM_ALIASES.get(k) or ""
+    return ARM_ALIASES.get(k) or ARM_ALIASES.get(str(raw or "").strip()) or ""
 
 
 def resolve_arm_strict(raw: Any) -> str:

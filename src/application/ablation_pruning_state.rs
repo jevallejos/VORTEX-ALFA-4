@@ -82,13 +82,6 @@ impl PruningTracker {
         self.positions.get(sym).is_some_and(|s| s.emergency_sent)
     }
 
-    #[must_use]
-    pub fn is_breakeven_decay(&self, sym: &str) -> bool {
-        self.positions
-            .get(sym)
-            .is_some_and(|s| s.breakeven_decay_active)
-    }
-
     pub fn clear_stub_evict(&mut self, sym: &str) {
         if let Some(st) = self.positions.get_mut(sym) {
             st.stub_evict_start_ns = None;

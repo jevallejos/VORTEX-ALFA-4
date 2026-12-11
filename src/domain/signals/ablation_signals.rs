@@ -197,10 +197,6 @@ impl SymbolMicroState {
         tr(&mut self.flows[1], ts, side, qty);
         self.hawkes.on_trade(ts, side);
     }
-    pub fn latest_mid_e8(&self) -> Option<i64> {
-        self.latest_bbo
-            .map(|x| ((x.0 as i128 + x.1 as i128) >> 1) as i64)
-    }
     pub const fn latest_bbo(&self) -> Option<(i64, i64, i64, i64)> {
         self.latest_bbo
     }

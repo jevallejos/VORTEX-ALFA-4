@@ -377,9 +377,9 @@ def record_tape(
             flush=True,
         )
         return 2, {}
-    if universe is not None and universe not in ("v13", "v12"):
+    if universe is not None and universe not in ("v4", "v13", "v12"):
         print(
-            f"[recorder error] invalid universe: {universe!r} (expected 'v13' or 'v12')",
+            f"[recorder error] invalid universe: {universe!r} (expected 'v4', 'v13', or 'v12')",
             file=sys.stderr,
             flush=True,
         )
@@ -406,7 +406,7 @@ def record_tape(
 
     symbols_clean = symbols.strip() if symbols is not None else ""
     manifest_universe = (
-        universe if universe is not None else ("custom" if symbols_clean else "v13")
+        universe if universe is not None else ("custom" if symbols_clean else "v4")
     )
     forwarded_universe_args: list[str] = []
     if universe is not None:
@@ -780,9 +780,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--universe",
-        choices=("v13", "v12"),
+        choices=("v4", "v13", "v12"),
         default=None,
-        help="Optional symbol universe preset forwarded to the feeder (v13 or v12).",
+        help="Optional symbol universe preset forwarded to the feeder (v4, v13, or v12).",
     )
     parser.add_argument(
         "--symbols",
