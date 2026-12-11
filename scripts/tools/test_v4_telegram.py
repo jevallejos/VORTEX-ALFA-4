@@ -7,7 +7,7 @@ Verifies:
 - IsolatedLiquidation (-19.45% 5x) across any of the 9 arms with cross-file dedup
 - PruneEmergency (Level 2A / 2B) restricted to M3Ref / M1Ref / M4Ref with cross-file dedup
 - VaultSweep on Ref arms + Meta $64 -> $95 anti-double-count E_total_MTM (single trigger)
-- Anti-spam silence by default for TakeProfitSv & PruneAntiStub (+ --include-tp-arm opt-in)
+- Anti-spam silence by default for TakeProfitSv & PruneAntiStub (+ --include-tp-arm/--tp-tier decoupled Micro64 live feed)
 - 4h comparative heartbeat & EOF summary with all 9 arms and 6 cycle-vs-ref differentials
 - Atomic state persistence, zero restart duplicates, secret redaction, HTTP 429 retry, and CLI modes
 
@@ -292,8 +292,8 @@ class TestV4Telegram(unittest.TestCase):
             st = tg.NotifierState()
             n = tg.poll_once(vdir, st, tg.TelegramSender(dry_run=True, sink=sent.append), heartbeat_secs=0.0)
             self.assertEqual(n, 2)
-            m3_msg = next(m for m in sent if "M3Ref" in m)
-            m4_msg = next(m for m in sent if "M4-V1 | M4CycleV1" in m)
+            m3_msg = next(m for m in sent if "M3R | M3Ref" in m)
+            m4_msg = next(m for m in sent if "M4V1 | M4CycleV1" in m)
             self.assertIn("ISOLATED LIQUIDATION (-19.45% 5x)", m3_msg)
             self.assertIn("ISOLATED LIQUIDATION (-19.45% 5x)", m4_msg)
 
@@ -388,9 +388,9 @@ class TestV4Telegram(unittest.TestCase):
             st = tg.NotifierState()
             n = tg.poll_once(vdir, st, tg.TelegramSender(dry_run=True, sink=sent.append), heartbeat_secs=0.0)
             self.assertEqual(n, 3)
-            m1_msg = next(m for m in sent if "M1Ref" in m)
-            m4_msg = next(m for m in sent if "M4Ref" in m)
-            m3_msg = next(m for m in sent if "M3Ref" in m)
+            m1_msg = next(m for m in sent if "M1R | M1Ref" in m)
+            m4_msg = next(m for m in sent if "M4R | M4Ref" in m)
+            m3_msg = next(m for m in sent if "M3R | M3Ref" in m)
             self.assertIn("PRUNE EMERGENCY (Nivel 2A)", m1_msg)
             self.assertIn("PRUNE EMERGENCY (Nivel 2B)", m4_msg)
             self.assertIn("PRUNE EMERGENCY (Nivel 2A/2B)", m3_msg)
@@ -547,10 +547,390 @@ class TestV4Telegram(unittest.TestCase):
                 tg.TelegramSender(dry_run=True, sink=sent_opt.append),
                 heartbeat_secs=0.0,
                 include_tp_arms={"M1CycleV3"},
+                tp_tier="Micro64",
             )
             self.assertEqual(n_opt, 1)
-            self.assertIn("TakeProfitSv (Opt-In)", sent_opt[0])
-            self.assertIn("M1CycleV3", sent_opt[0])
+            self.assertIn("🟢 WIN | M1V3 | M1CycleV3 ($64) | SOLUSDT Long", sent_opt[0])
+            self.assertIn("Wallet: $64.1000 | Vault: $0.0000 | Neto: +$0.1000", sent_opt[0])
+            self.assertIn("uPnL: +$0.0000 (+0.00%) | MTM: $64.1000 (+0.16%)", sent_opt[0])
+            low_opt = sent_opt[0].lower()
+            self.assertNotIn("razon", low_opt)
+            self.assertNotIn("razón", low_opt)
+            self.assertNotIn("drift", low_opt)
+            self.assertNotIn("opt-in", low_opt)
+
+    def test_include_tp_arm_all_and_tp_tier_micro64_decoupled_from_critical_tiers(self) -> None:
+        all_9 = {arm for arm, *_ in tg.V4_ARMS}
+        self.assertEqual(tg.parse_arm_set("ALL"), all_9)
+        self.assertEqual(tg.parse_arm_set("all"), all_9)
+        args_a = tg.parse_args(["--include-tp-arm", "ALL", "--tp-tier", "Micro64"])
+        args_b = tg.parse_args(["--include-tp-arms", "ALL", "--tp-tier", "Micro64"])
+        self.assertEqual(args_a.include_tp_arm, "ALL")
+        self.assertEqual(args_b.include_tp_arm, "ALL")
+        self.assertEqual(args_a.tp_tier, "Micro64")
+
+        expected_short = {
+            "M3Ref": "M3R",
+            "M1Ref": "M1R",
+            "M1CycleV1": "M1V1",
+            "M1CycleV2": "M1V2",
+            "M1CycleV3": "M1V3",
+            "M4Ref": "M4R",
+            "M4CycleV1": "M4V1",
+            "M4CycleV2": "M4V2",
+            "M4CycleV3": "M4V3",
+        }
+
+        with tempfile.TemporaryDirectory(prefix="v4_tg_all64_") as tmp:
+            vdir = Path(tmp) / "vault"
+            _init_vault_dirs(vdir)
+            snaps = _make_snapshots(
+                {
+                    ("M1CycleV3", "Micro64"): {
+                        "wallet_e8": 6_402_380_000,
+                        "unrealized_pnl_e8": -14_200_000,
+                        "vault_locked_e8": 0,
+                        "equity_mtm_e8": 6_388_180_000,
+                        "realized_net_e8": 2_380_000,
+                    }
+                }
+            )
+            (vdir / "latest_state.json").write_text(
+                json.dumps({"run_id": "v4_live64", "pulse_seq": 5, "ts_ns": BASE_NS, "events_processed": 500, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
+                encoding="utf-8",
+            )
+
+            tid_seq = 1
+            for arm, sub, _, _, _ in tg.V4_ARMS:
+                # Normal TakeProfitSv across all 3 tiers + BreakevenDecay on Micro64 + PruneAntiStub on Micro64
+                for tier, w_e8 in (("Micro64", 6_402_380_000), ("Tier500", 50_100_000_000), ("Control2000", 200_500_000_000)):
+                    _append_jsonl(
+                        vdir / sub / "trades.jsonl",
+                        {
+                            "trade_id": tid_seq,
+                            "arm": arm,
+                            "tier": tier,
+                            "symbol": "EDENUSDT",
+                            "side": "Short",
+                            "entry_px_e8": 10_000_000,
+                            "exit_px_e8": 9_988_000,
+                            "close_ts_ns": BASE_NS + tid_seq * 100,
+                            "hold_ns": 12_300_000_000,
+                            "fee_in_e8": 0,
+                            "fee_out_e8": 420_000,
+                            "net_e8": 2_380_000,
+                            "net_bps": 12.0,
+                            "exit_reason": "TakeProfitSv",
+                            "wallet_after_e8": w_e8,
+                        },
+                    )
+                    tid_seq += 1
+                _append_jsonl(
+                    vdir / sub / "trades.jsonl",
+                    {
+                        "trade_id": tid_seq,
+                        "arm": arm,
+                        "tier": "Micro64",
+                        "symbol": "DOGEUSDT",
+                        "side": "Long",
+                        "entry_px_e8": 15_000_000,
+                        "exit_px_e8": 14_970_000,
+                        "close_ts_ns": BASE_NS + tid_seq * 100,
+                        "hold_secs": 33.4,
+                        "fees_e8": 250_000,
+                        "net_e8": -400_000,
+                        "net_bps": -20.0,
+                        "exit_reason": "BreakevenDecay",
+                        "wallet_after_e8": 6_399_600_000,
+                    },
+                )
+                tid_seq += 1
+                _append_jsonl(
+                    vdir / sub / "trades.jsonl",
+                    {
+                        "trade_id": tid_seq,
+                        "arm": arm,
+                        "tier": "Micro64",
+                        "symbol": "XRPUSDT",
+                        "side": "Short",
+                        "close_ts_ns": BASE_NS + tid_seq * 100,
+                        "net_e8": -100_000,
+                        "exit_reason": "PruneAntiStub",
+                        "wallet_after_e8": 6_399_500_000,
+                    },
+                )
+                tid_seq += 1
+
+            # Critical alerts on Tier500 and Control2000 MUST STILL FIRE despite --tp-tier Micro64
+            _append_jsonl(
+                vdir / "M4_CycleV2" / "events.jsonl",
+                {
+                    "event_type": "cycle_flush",
+                    "ts_ns": BASE_NS + 90_000,
+                    "arm": "M4CycleV2",
+                    "tier": "Tier500",
+                    "variant": "V2",
+                    "cycle_num": 2,
+                    "cycle_elapsed_secs": 90_000.0,
+                    "g_cycle_e8": 1_000_000_000,
+                    "actual_red_cost_e8": 100_000_000,
+                    "net_post_e8": 900_000_000,
+                    "vault_transfer_e8": 500_000_000,
+                    "capital_retained_e8": 400_000_000,
+                    "op_wallet_after_e8": 50_400_000_000,
+                    "vault_locked_after_e8": 500_000_000,
+                    "reds_closed": 1,
+                    "maker_fills": 1,
+                    "taker_fills": 0,
+                    "theta_pct": 12.0,
+                    "ratio_pct": 10.0,
+                    "drift_e8": 0,
+                },
+            )
+            _append_jsonl(
+                vdir / "M1_Ref" / "trades.jsonl",
+                {
+                    "trade_id": 9991,
+                    "arm": "M1Ref",
+                    "tier": "Control2000",
+                    "symbol": "AVAXUSDT",
+                    "side": "Long",
+                    "entry_px_e8": 20 * SCALE_E8,
+                    "exit_px_e8": 16 * SCALE_E8,
+                    "close_ts_ns": BASE_NS + 91_000,
+                    "net_e8": -15_000_000_000,
+                    "exit_reason": "IsolatedLiquidation",
+                    "wallet_after_e8": 1850 * SCALE_E8,
+                },
+            )
+            _append_jsonl(
+                vdir / "M4_Ref" / "events.jsonl",
+                {
+                    "event_type": "prune_action",
+                    "ts_ns": BASE_NS + 92_000,
+                    "arm": "M4Ref",
+                    "tier": "Tier500",
+                    "symbol": "LINKUSDT",
+                    "side": "Short",
+                    "rule": "Emergency",
+                    "action": "emergency_taker_close",
+                    "cost_e8": 300_000_000,
+                    "dist_liq_pct": 8.2,
+                    "mae_bps": 1100.0,
+                    "sinking_fund_e8": 120_000_000,
+                },
+            )
+
+            sent: list[str] = []
+            st = tg.NotifierState()
+            n = tg.poll_once(
+                vdir,
+                st,
+                tg.TelegramSender(dry_run=True, sink=sent.append),
+                heartbeat_secs=0.0,
+                tier_filter=tg.parse_tier_filter("ALL"),
+                include_tp_arms=tg.parse_arm_set("ALL"),
+                tp_tier="Micro64",
+            )
+            # 9 WIN (Micro64 TakeProfitSv) + 9 LOSS (Micro64 BreakevenDecay) + 3 criticals (CycleFlush Tier500 + Liq Control2000 + PruneEmergency Tier500) = 21
+            self.assertEqual(n, 21)
+
+            trade_msgs = [m for m in sent if ("🟢 WIN |" in m or "🔴 LOSS |" in m)]
+            self.assertEqual(len(trade_msgs), 18)
+            for arm, short in expected_short.items():
+                self.assertTrue(
+                    any(f"🟢 WIN | {short} | {arm} ($64) | EDENUSDT Short" in m for m in trade_msgs),
+                    f"missing Micro64 WIN short label for {arm}",
+                )
+                self.assertTrue(
+                    any(f"🔴 LOSS | {short} | {arm} ($64) | DOGEUSDT Long" in m for m in trade_msgs),
+                    f"missing Micro64 LOSS short label for {arm}",
+                )
+            for m in trade_msgs:
+                self.assertNotIn("($500)", m)
+                self.assertNotIn("($2,000)", m)
+                self.assertNotIn("PruneAntiStub", m)
+                self.assertNotIn("XRPUSDT", m)
+                low = m.lower()
+                self.assertNotIn("razon", low)
+                self.assertNotIn("razón", low)
+                self.assertNotIn("drift", low)
+                self.assertNotIn("opt-in", low)
+                self.assertIn("Wallet: ", m)
+                self.assertIn(" | Vault: ", m)
+                self.assertIn(" | Neto: ", m)
+                self.assertIn("uPnL: ", m)
+                self.assertIn(" | MTM: ", m)
+
+            m1v3_win = next(m for m in trade_msgs if "🟢 WIN | M1V3 | M1CycleV3 ($64) | EDENUSDT Short" in m)
+            self.assertEqual(
+                m1v3_win.splitlines(),
+                [
+                    tg.DEFAULT_TAG,
+                    "🟢 WIN | M1V3 | M1CycleV3 ($64) | EDENUSDT Short",
+                    "Entry: 0.10000 -> Exit: 0.09988 (+12.00 bps)",
+                    "Neto: +$0.0238 | Fees: $0.0042 | Hold: 12.3s",
+                    "Wallet: $64.0238 | Vault: $0.0000 | Neto: +$0.0238",
+                    "uPnL: -$0.1420 (-0.22%) | MTM: $63.8818 (-0.18%)",
+                ],
+            )
+            self.assertTrue(any("CYCLE FLUSH (CycleFlushV2 #2)" in m and "$500 Tier500" in m for m in sent))
+            self.assertTrue(any("ISOLATED LIQUIDATION" in m and "$2,000 Control2000" in m for m in sent))
+            self.assertTrue(any("PRUNE EMERGENCY" in m and "$500 Tier500" in m for m in sent))
+
+    def test_trade_alert_anti_double_count_compound_and_offset_resume(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="v4_tg_dc_off_") as tmp:
+            vdir = Path(tmp) / "vault"
+            state_path = Path(tmp) / "v4_tg_state.json"
+            _init_vault_dirs(vdir)
+
+            # Poisoned equity_mtm_e8 ($999) MUST be ignored when vault_locked_e8 + compound_e8 come from regime_1m / summary_all
+            # OpWallet = $74.0000, VaultLocked = $10.0000, uPnL = -$4.0000, compound_e8 = $16.0000 -> w_op = $80.0000
+            # uPnL % cap = -4 / 80 = -5.00% | E_total_MTM = 74 - 4 + 10 = $80.0000 (+25.00%) | Neto Realizado = 74 + 10 - 64 = +$20.0000
+            snaps = _make_snapshots(
+                {
+                    ("M4CycleV3", "Micro64"): {
+                        "wallet_e8": 74 * SCALE_E8,
+                        "unrealized_pnl_e8": -4 * SCALE_E8,
+                        "equity_mtm_e8": 999 * SCALE_E8,
+                        "cycle_flush": {"variant": "V3", "vault_locked_e8": 10 * SCALE_E8, "compound_e8": 16 * SCALE_E8},
+                    }
+                }
+            )
+            (vdir / "latest_state.json").write_text(
+                json.dumps({"run_id": "v4_dc", "pulse_seq": 12, "ts_ns": BASE_NS, "events_processed": 1200, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
+                encoding="utf-8",
+            )
+            _append_jsonl(
+                vdir / "M4_CycleV3" / "regime_1m.jsonl",
+                {
+                    "pulse_seq": 12,
+                    "ts_ns": BASE_NS,
+                    "arm": "M4CycleV3",
+                    "tiers": [
+                        {
+                            "tier": "Micro64",
+                            "wallet_e8": 74 * SCALE_E8,
+                            "upnl_e8": -4 * SCALE_E8,
+                            "vault_locked_e8": 10 * SCALE_E8,
+                            "compound_e8": 16 * SCALE_E8,
+                        }
+                    ],
+                },
+            )
+            _append_jsonl(
+                vdir / "M4_CycleV3" / "trades.jsonl",
+                {
+                    "trade_id": 1,
+                    "arm": "M4CycleV3",
+                    "tier": "Micro64",
+                    "symbol": "AAVEUSDT",
+                    "side": "Long",
+                    "entry_px_e8": 200 * SCALE_E8,
+                    "exit_px_e8": 201 * SCALE_E8,
+                    "close_ts_ns": BASE_NS + 10,
+                    "hold_ns": 10_000_000_000,
+                    "fee_in_e8": 0,
+                    "fee_out_e8": 500_000,
+                    "net_e8": 50_000_000,
+                    "net_bps": 25.0,
+                    "exit_reason": "TakeProfitSv",
+                    "wallet_after_e8": 74 * SCALE_E8,
+                },
+            )
+
+            # Pass 1: default silent mode reads historical trade and advances trades_offset cleanly
+            st1 = tg.NotifierState.load(state_path)
+            sent1: list[str] = []
+            self.assertEqual(tg.poll_once(vdir, st1, tg.TelegramSender(dry_run=True, sink=sent1.append), heartbeat_secs=0.0), 0)
+            st1.save_atomic(state_path)
+
+            # Pass 2: enable --include-tp-arm ALL --tp-tier Micro64 on existing state -> historical trade #1 MUST NOT re-send
+            st2 = tg.NotifierState.load(state_path)
+            sent2: list[str] = []
+            self.assertEqual(
+                tg.poll_once(
+                    vdir,
+                    st2,
+                    tg.TelegramSender(dry_run=True, sink=sent2.append),
+                    heartbeat_secs=0.0,
+                    include_tp_arms=tg.parse_arm_set("ALL"),
+                    tp_tier="Micro64",
+                ),
+                0,
+            )
+
+            # Pass 3: append new trade #2 -> fires once with exact non-double-counted 5 metrics
+            _append_jsonl(
+                vdir / "M4_CycleV3" / "trades.jsonl",
+                {
+                    "trade_id": 2,
+                    "arm": "M4CycleV3",
+                    "tier": "Micro64",
+                    "symbol": "AAVEUSDT",
+                    "side": "Long",
+                    "entry_px_e8": 200 * SCALE_E8,
+                    "exit_px_e8": 202 * SCALE_E8,
+                    "close_ts_ns": BASE_NS + 20,
+                    "hold_ns": 15_000_000_000,
+                    "fee_in_e8": 0,
+                    "fee_out_e8": 500_000,
+                    "net_e8": 100_000_000,
+                    "net_bps": 50.0,
+                    "exit_reason": "TakeProfitSv",
+                    "wallet_after_e8": 74 * SCALE_E8,
+                },
+            )
+            n3 = tg.poll_once(
+                vdir,
+                st2,
+                tg.TelegramSender(dry_run=True, sink=sent2.append),
+                heartbeat_secs=0.0,
+                include_tp_arms=tg.parse_arm_set("ALL"),
+                tp_tier="Micro64",
+            )
+            self.assertEqual(n3, 1)
+            self.assertIn("🟢 WIN | M4V3 | M4CycleV3 ($64) | AAVEUSDT Long", sent2[0])
+            self.assertIn("Wallet: $74.0000 | Vault: $10.0000 | Neto: +$20.0000", sent2[0])
+            self.assertIn("uPnL: -$4.0000 (-5.00%) | MTM: $80.0000 (+25.00%)", sent2[0])
+
+            # Cold-start fallback without latest_state.json / regime_1m.jsonl / summary_all.json
+            cold_dir = Path(tmp) / "cold_vault"
+            _init_vault_dirs(cold_dir)
+            _append_jsonl(
+                cold_dir / "M1_Ref" / "trades.jsonl",
+                {
+                    "trade_id": 1,
+                    "arm": "M1Ref",
+                    "tier": "Micro64",
+                    "symbol": "SOLUSDT",
+                    "side": "Long",
+                    "entry_px_e8": 100 * SCALE_E8,
+                    "exit_px_e8": 100_120_000_00,
+                    "close_ts_ns": BASE_NS + 5,
+                    "hold_secs": 5.0,
+                    "fees_e8": 120_000,
+                    "net_e8": 1_680_000,
+                    "net_bps": 11.96,
+                    "exit_reason": "TakeProfitSv",
+                    "wallet_after_e8": 6_401_680_000,
+                },
+            )
+            cold_sent: list[str] = []
+            self.assertEqual(
+                tg.poll_once(
+                    cold_dir,
+                    tg.NotifierState(),
+                    tg.TelegramSender(dry_run=True, sink=cold_sent.append),
+                    heartbeat_secs=0.0,
+                    include_tp_arms=tg.parse_arm_set("ALL"),
+                    tp_tier="Micro64",
+                ),
+                1,
+            )
+            self.assertIn("🟢 WIN | M1R | M1Ref ($64) | SOLUSDT Long", cold_sent[0])
+            self.assertIn("Wallet: $64.0168 | Vault: $0.0000 | Neto: +$0.0168", cold_sent[0])
+            self.assertIn("uPnL: +$0.0000 (+0.00%) | MTM: $64.0168 (+0.03%)", cold_sent[0])
 
     def test_heartbeat_4h_and_eof_summary_with_9_arms_and_6_differentials(self) -> None:
         with tempfile.TemporaryDirectory(prefix="v4_tg_hb_") as tmp:

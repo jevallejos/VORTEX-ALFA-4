@@ -552,6 +552,9 @@ class TestV4Integration(unittest.TestCase):
             "--vault-dir data_local/vault_v4_168h",
             "--heartbeat-secs 14400",
             "--state-file data_local/v4_tg_state.json",
+            "--tiers ALL",
+            "--include-tp-arm ALL",
+            "--tp-tier Micro64",
             "SyslogIdentifier=vortex-alfa4-tg",
         ):
             self.assertIn(req, svc_tg)

@@ -11,7 +11,7 @@ WorkingDirectory=/home/ubuntu/vortex-alfa-4
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env
-ExecStart=/usr/bin/python3 -u -B scripts/vortex_alfa4_telegram.py --vault-dir data_local/vault_v4_168h --heartbeat-secs 14400 --state-file data_local/v4_tg_state.json
+ExecStart=/usr/bin/python3 -u -B scripts/vortex_alfa4_telegram.py --vault-dir data_local/vault_v4_168h --heartbeat-secs 14400 --state-file data_local/v4_tg_state.json --tiers ALL --include-tp-arm ALL --tp-tier Micro64
 Nice=15
 IOSchedulingClass=idle
 MemoryHigh=96M

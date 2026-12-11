@@ -27,6 +27,7 @@ DEFAULT_VAULT_DIR = "data_local/vault_v4_168h"
 DEFAULT_STATE_FILE = "data_local/v4_tg_state.json"
 DEFAULT_HEARTBEAT_SECS = 14400.0
 DEFAULT_POLL_SECS = 2.0
+DEFAULT_TP_TIER = "Micro64"
 
 SCALE_E8 = 100_000_000
 E8_F = 100_000_000.0
@@ -35,17 +36,18 @@ TARGET_95_E8 = 95 * SCALE_E8
 MAX_TELEGRAM_CHARS = 4096
 MAX_SEEN_CRITICAL_KEYS = 8192
 PRUNE_EMG_DEDUP_WINDOW_NS = 15_000_000_000
+NORMAL_TRADE_EXIT_REASONS: frozenset[str] = frozenset({"TakeProfitSv", "BreakevenDecay"})
 
 V4_ARMS: tuple[tuple[str, str, str, bool, str], ...] = (
-    ("M3Ref", "M3_Ref", "M3Ref", True, ""),
-    ("M1Ref", "M1_Ref", "M1Ref", True, ""),
-    ("M1CycleV1", "M1_CycleV1", "M1-V1", False, "V1"),
-    ("M1CycleV2", "M1_CycleV2", "M1-V2", False, "V2"),
-    ("M1CycleV3", "M1_CycleV3", "M1-V3", False, "V3"),
-    ("M4Ref", "M4_Ref", "M4Ref", True, ""),
-    ("M4CycleV1", "M4_CycleV1", "M4-V1", False, "V1"),
-    ("M4CycleV2", "M4_CycleV2", "M4-V2", False, "V2"),
-    ("M4CycleV3", "M4_CycleV3", "M4-V3", False, "V3"),
+    ("M3Ref", "M3_Ref", "M3R", True, ""),
+    ("M1Ref", "M1_Ref", "M1R", True, ""),
+    ("M1CycleV1", "M1_CycleV1", "M1V1", False, "V1"),
+    ("M1CycleV2", "M1_CycleV2", "M1V2", False, "V2"),
+    ("M1CycleV3", "M1_CycleV3", "M1V3", False, "V3"),
+    ("M4Ref", "M4_Ref", "M4R", True, ""),
+    ("M4CycleV1", "M4_CycleV1", "M4V1", False, "V1"),
+    ("M4CycleV2", "M4_CycleV2", "M4V2", False, "V2"),
+    ("M4CycleV3", "M4_CycleV3", "M4V3", False, "V3"),
 )
 
 ARM_META: dict[str, tuple[str, str, bool, str]] = {
@@ -164,7 +166,7 @@ def norm_arm(raw: Any) -> str:
 
 
 def format_arm_label(raw: Any) -> str:
-    """Return human-readable label like 'M1-V3 | M1CycleV3'."""
+    """Return human-readable label like 'M1V3 | M1CycleV3'."""
     arm = norm_arm(raw)
     if not arm:
         return str(raw or "-")
@@ -225,11 +227,15 @@ def parse_tier_filter(raw: str) -> set[str]:
 
 
 def parse_arm_set(raw: str) -> set[str]:
+    """Parse CSV arm list or 'ALL'/'*' into canonical V4 arm names."""
     out: set[str] = set()
     for tok in str(raw or "").split(","):
-        if not tok.strip():
+        s = tok.strip()
+        if not s:
             continue
-        arm = norm_arm(tok)
+        if s.upper() in ("ALL", "*"):
+            return {arm for arm, *_ in V4_ARMS}
+        arm = norm_arm(s)
         if arm:
             out.add(arm)
     return out
@@ -246,6 +252,33 @@ def fmt_usd_signed(e8: Any, dec: int = 4) -> str:
     val = _i(e8) / E8_F
     sign = "+" if val > 0 else ("-" if val < 0 else "")
     return f"{sign}${abs(val):,.{dec}f}"
+
+
+def fmt_usd_signed_plus(e8: Any, dec: int = 4) -> str:
+    val = _i(e8) / E8_F
+    if abs(val) < (0.5 * (10.0**-dec)):
+        return f"+${0.0:,.{dec}f}"
+    sign = "+" if val >= 0 else "-"
+    return f"{sign}${abs(val):,.{dec}f}"
+
+
+def _fmt_pct_signed(pct: float) -> str:
+    val = float(pct)
+    if abs(val) < 0.005:
+        val = 0.0
+    return f"{val:+.2f}%"
+
+
+def extract_hold_secs(trade: dict[str, Any]) -> float:
+    if trade.get("hold_secs") is not None:
+        return _f(trade.get("hold_secs"))
+    return _f(trade.get("hold_ns")) / 1e9
+
+
+def extract_fees_e8(trade: dict[str, Any]) -> int:
+    if trade.get("fees_e8") is not None:
+        return _i(trade.get("fees_e8"))
+    return _i(trade.get("fee_in_e8")) + _i(trade.get("fee_out_e8"))
 
 
 def fmt_px(e8: Any) -> str:
@@ -760,21 +793,178 @@ def format_hit_95_alert(
     )
 
 
-def format_opt_in_tp_alert(trade: dict[str, Any], tag: str) -> str:
+def _extract_compound_e8(
+    snap: dict[str, Any],
+    reg_tr: dict[str, Any] | None = None,
+    sum_tr: dict[str, Any] | None = None,
+) -> int:
+    cf = snap.get("cycle_flush")
+    if not isinstance(cf, dict):
+        cf = (reg_tr or {}).get("cycle_flush") if isinstance((reg_tr or {}).get("cycle_flush"), dict) else None
+    if not isinstance(cf, dict):
+        cf = (sum_tr or {}).get("cycle_flush") if isinstance((sum_tr or {}).get("cycle_flush"), dict) else None
+    for cand in (
+        snap.get("compound_e8"),
+        (sum_tr or {}).get("compound_e8"),
+        (reg_tr or {}).get("compound_e8"),
+        (cf or {}).get("compound_e8"),
+    ):
+        if cand is not None:
+            return max(0, _i(cand, 0))
+    return 0
+
+
+def _build_portfolio_index(
+    latest: dict[str, Any] | None,
+    sum_all: dict[str, Any] | None,
+    reg_by_key: dict[tuple[str, str], dict[str, Any]],
+    sum_tr_by_key: dict[tuple[str, str], dict[str, Any]],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Index per-(arm, tier) live portfolio metrics strictly without VaultLocked double-counting."""
+    snaps_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    if isinstance(sum_all, dict):
+        s_inner = sum_all.get("summary") if isinstance(sum_all.get("summary"), dict) else {}
+        eof_snaps = s_inner.get("portfolios") or sum_all.get("portfolios") or sum_all.get("snapshots") or ()
+        for row in eof_snaps:
+            if not isinstance(row, dict):
+                continue
+            arm = norm_arm(row.get("arm"))
+            tier = norm_tier(row.get("tier"))
+            if arm in ARM_META and tier:
+                snaps_by_key[(arm, tier)] = row
+        for av in sum_all.get("arm_vaults") or ():
+            if not isinstance(av, dict):
+                continue
+            for row in av.get("tiers") or ():
+                if not isinstance(row, dict):
+                    continue
+                arm = norm_arm(row.get("arm") or av.get("arm"))
+                tier = norm_tier(row.get("tier"))
+                if arm in ARM_META and tier and (arm, tier) not in snaps_by_key:
+                    snaps_by_key[(arm, tier)] = row
+
+    if isinstance(latest, dict):
+        for row in latest.get("snapshots") or ():
+            if not isinstance(row, dict):
+                continue
+            arm = norm_arm(row.get("arm"))
+            tier = norm_tier(row.get("tier"))
+            if arm in ARM_META and tier:
+                snaps_by_key[(arm, tier)] = row
+
+    for key, reg_tr in reg_by_key.items():
+        if key not in snaps_by_key and key[0] in ARM_META and key[1]:
+            snaps_by_key[key] = reg_tr
+
+    index: dict[tuple[str, str], dict[str, Any]] = {}
+    for (arm, tier), snap in snaps_by_key.items():
+        reg_tr = reg_by_key.get((arm, tier))
+        sum_tr = sum_tr_by_key.get((arm, tier))
+        op_wallet_e8, upnl_e8, vault_locked_e8, e_total_mtm_e8 = compute_portfolio_mtm_e8(
+            snap, reg_tr, sum_tr
+        )
+        w0_e8 = max(1, tier_w0_e8(tier))
+        compound_e8 = _extract_compound_e8(snap, reg_tr, sum_tr)
+        w_op_e8 = max(1, w0_e8 + compound_e8)
+        realized_net_e8 = (
+            _i(snap["realized_net_e8"])
+            if snap.get("realized_net_e8") is not None
+            else (op_wallet_e8 + vault_locked_e8 - w0_e8)
+        )
+        upnl_pct_cap = (upnl_e8 / float(w_op_e8)) * 100.0
+        mtm_pct = ((e_total_mtm_e8 - w0_e8) / float(w0_e8)) * 100.0
+        index[(arm, tier)] = {
+            "arm": arm,
+            "tier": tier,
+            "w0_e8": w0_e8,
+            "compound_e8": compound_e8,
+            "w_op_e8": w_op_e8,
+            "op_wallet_e8": op_wallet_e8,
+            "vault_locked_e8": vault_locked_e8,
+            "upnl_e8": upnl_e8,
+            "upnl_pct_cap": upnl_pct_cap,
+            "e_total_mtm_e8": e_total_mtm_e8,
+            "mtm_pct": mtm_pct,
+            "realized_net_e8": realized_net_e8,
+        }
+    return index
+
+
+def _format_portfolio_lines(
+    tier: str,
+    portfolio: dict[str, Any] | None = None,
+    trade: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    w0_e8 = max(1, tier_w0_e8(tier))
+    if isinstance(portfolio, dict):
+        op_wallet_e8 = _i(portfolio.get("op_wallet_e8"), 0)
+        vault_locked_e8 = max(0, _i(portfolio.get("vault_locked_e8"), 0))
+        upnl_e8 = _i(portfolio.get("upnl_e8"), 0)
+        e_total_mtm_e8 = op_wallet_e8 + upnl_e8 + vault_locked_e8
+        if portfolio.get("realized_net_e8") is not None:
+            realized_net_e8 = _i(portfolio.get("realized_net_e8"), op_wallet_e8 + vault_locked_e8 - w0_e8)
+        else:
+            realized_net_e8 = op_wallet_e8 + vault_locked_e8 - w0_e8
+        if portfolio.get("w_op_e8") is not None:
+            w_op_e8 = max(1, _i(portfolio.get("w_op_e8"), w0_e8))
+        else:
+            compound_e8 = max(0, _i(portfolio.get("compound_e8"), 0))
+            w_op_e8 = max(1, w0_e8 + compound_e8)
+        upnl_pct_cap = (upnl_e8 / float(w_op_e8)) * 100.0
+        mtm_pct = ((e_total_mtm_e8 - w0_e8) / float(w0_e8)) * 100.0
+    else:
+        tr = trade or {}
+        wal_raw = tr.get("wallet_after_e8")
+        op_wallet_e8 = _i(wal_raw, w0_e8) if wal_raw is not None else w0_e8
+        vault_locked_e8 = max(0, _i(tr.get("vault_locked_e8"), 0))
+        upnl_e8 = 0
+        e_total_mtm_e8 = op_wallet_e8 + upnl_e8 + vault_locked_e8
+        realized_net_e8 = op_wallet_e8 + vault_locked_e8 - w0_e8
+        upnl_pct_cap = 0.0
+        mtm_pct = ((e_total_mtm_e8 - w0_e8) / float(w0_e8)) * 100.0
+
+    line1 = (
+        f"Wallet: {fmt_usd(op_wallet_e8)} | "
+        f"Vault: {fmt_usd(vault_locked_e8)} | "
+        f"Neto: {fmt_usd_signed_plus(realized_net_e8)}"
+    )
+    line2 = (
+        f"uPnL: {fmt_usd_signed_plus(upnl_e8)} ({_fmt_pct_signed(upnl_pct_cap)}) | "
+        f"MTM: {fmt_usd(e_total_mtm_e8)} ({_fmt_pct_signed(mtm_pct)})"
+    )
+    return line1, line2
+
+
+def format_trade_alert(
+    trade: dict[str, Any],
+    tag: str,
+    portfolio: dict[str, Any] | None = None,
+) -> str:
+    """Format simplified WIN/LOSS trade alert with live 5-indicator portfolio block."""
     arm_lbl = format_arm_label(trade.get("arm"))
     tier = norm_tier(trade.get("tier"))
-    tier_lbl = f"{format_tier_label(tier)} {tier}".strip()
+    tier_lbl = format_tier_label(tier)
     symbol = str(trade.get("symbol") or "-").upper()
     side = str(trade.get("side") or "-")
+    net_e8 = _i(trade.get("net_e8"))
+    head = "🔴 LOSS" if net_e8 < 0 else "🟢 WIN"
     net_bps = _f(trade.get("net_bps"))
+    fees_e8 = extract_fees_e8(trade)
+    hold_secs = extract_hold_secs(trade)
+    port_l1, port_l2 = _format_portfolio_lines(tier, portfolio, trade)
     return "\n".join(
         [
             tag,
-            f"🟢 TakeProfitSv (Opt-In) | {arm_lbl} ({tier_lbl}) | {symbol} {side}",
+            f"{head} | {arm_lbl} ({tier_lbl}) | {symbol} {side}",
             f"Entry: {fmt_px(trade.get('entry_px_e8'))} -> Exit: {fmt_px(trade.get('exit_px_e8'))} ({net_bps:+.2f} bps)",
-            f"Neto: {fmt_usd_signed(trade.get('net_e8'))} | OpWallet: {fmt_usd(trade.get('wallet_after_e8'))}",
+            f"Neto: {fmt_usd_signed_plus(net_e8)} | Fees: {fmt_usd(fees_e8)} | Hold: {hold_secs:.1f}s",
+            port_l1,
+            port_l2,
         ]
     )
+
+
+format_opt_in_tp_alert = format_trade_alert
 
 
 def _compact_cycle_col(arm: str, snap: dict[str, Any], sum_tr: dict[str, Any] | None, reg_tr: dict[str, Any] | None) -> str:
@@ -832,7 +1022,7 @@ def format_comparative_table(
         for arm, _, short, _, _ in V4_ARMS:
             snap = snap_by_key.get((arm, tier))
             if snap is None:
-                lines.append(f"{short:<5} | sin datos")
+                lines.append(f"{short:<4} | sin datos")
                 continue
             reg_tr = reg_by_key.get((arm, tier))
             sum_tr = sum_tr_by_key.get((arm, tier))
@@ -841,7 +1031,7 @@ def format_comparative_table(
             mtm_pct = ((e_mtm_e8 - w0_e8) / float(max(1, w0_e8))) * 100.0
             cyc_col = _compact_cycle_col(arm, snap, sum_tr, reg_tr)
             lines.append(
-                f"{short:<5} | E:{fmt_usd(e_mtm_e8, 2)}({mtm_pct:+.1f}%) VL:{fmt_usd(vl_e8, 2)} uP:{fmt_usd_signed(upnl_e8, 2)} | {cyc_col}"
+                f"{short:<4} | E:{fmt_usd(e_mtm_e8, 2)}({mtm_pct:+.1f}%) VL:{fmt_usd(vl_e8, 2)} uP:{fmt_usd_signed(upnl_e8, 2)} | {cyc_col}"
             )
         for grp_lbl, pairs in CYCLE_DIFF_GROUPS:
             parts: list[str] = []
@@ -980,6 +1170,8 @@ def _process_trade_row(
     row: dict[str, Any],
     tier_filter: set[str],
     include_tp_arms: set[str],
+    tp_tier_filter: set[str],
+    portfolio_index: dict[tuple[str, str], dict[str, Any]] | None,
     state: NotifierState,
     sender: TelegramSender,
     tag: str,
@@ -1019,11 +1211,14 @@ def _process_trade_row(
         state.note_prune_emg(emg_pos_key, ts_ns)
         return True
 
-    if reason == "TakeProfitSv" and row_arm in include_tp_arms:
+    if reason in NORMAL_TRADE_EXIT_REASONS and row_arm in include_tp_arms:
+        if tp_tier_filter and tier not in tp_tier_filter:
+            return True
         key = f"tp:{row_arm}:{tier}:tid:{tid}" if tid > 0 else f"tp:{row_arm}:{tier}:{sym}:{side}:{ts_ns}"
         if state.has_key(key):
             return True
-        if not sender.send(format_opt_in_tp_alert({**row, "arm": row_arm, "tier": tier}, tag)):
+        portfolio = (portfolio_index or {}).get((row_arm, tier))
+        if not sender.send(format_trade_alert({**row, "arm": row_arm, "tier": tier}, tag, portfolio=portfolio)):
             return False
         state.mark_key(key)
         return True
@@ -1146,6 +1341,16 @@ def _collect_regime_lookup(vault_dir: Path, latest_pulse_seq: int) -> dict[tuple
     return out
 
 
+def _resolve_tp_tier_filter(tp_tier: str | set[str] | None) -> set[str]:
+    if isinstance(tp_tier, set):
+        normed = {norm_tier(t) for t in tp_tier if str(t or "").strip()}
+        return set() if any(t.upper() == "ALL" for t in normed) else {t for t in normed if t}
+    raw = DEFAULT_TP_TIER if tp_tier is None else str(tp_tier)
+    if not raw.strip():
+        return parse_tier_filter(DEFAULT_TP_TIER)
+    return parse_tier_filter(raw)
+
+
 def poll_once(
     vault_dir: Path,
     state: NotifierState,
@@ -1155,6 +1360,7 @@ def poll_once(
     heartbeat_secs: float = DEFAULT_HEARTBEAT_SECS,
     tier_filter: set[str] | None = None,
     include_tp_arms: set[str] | None = None,
+    tp_tier: str | set[str] | None = DEFAULT_TP_TIER,
     now_ts: float | None = None,
 ) -> int:
     """Poll all 9 isolated V4 vaults once, dispatch anti-spam alerts, and return sent count delta."""
@@ -1163,8 +1369,39 @@ def poll_once(
 
     t_filter = tier_filter or set()
     tp_arms = include_tp_arms or set()
+    tp_t_filter = _resolve_tp_tier_filter(tp_tier)
     before_sent = sender.sent_count
     now = time.time() if now_ts is None else float(now_ts)
+
+    latest = _read_json_dict(vault_dir / "latest_state.json")
+    sum_all = _read_json_dict(vault_dir / "summary_all.json")
+    latest_seq = _i((latest or {}).get("pulse_seq"), 0)
+    reg_by_key = _collect_regime_lookup(vault_dir, latest_seq)
+
+    latest_rid = str((latest or {}).get("run_id") or "").strip()
+    sum_rid = str((sum_all or {}).get("run_id") or "").strip()
+    use_summary_for_port = sum_all is not None and (
+        latest is None or not latest_rid or not sum_rid or sum_rid == latest_rid
+    )
+
+    sum_tr_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    if sum_all is not None:
+        for av in sum_all.get("arm_vaults") or ():
+            if not isinstance(av, dict):
+                continue
+            av_arm = norm_arm(av.get("arm"))
+            if not av_arm:
+                continue
+            for tt in av.get("treasury_tiers") or ():
+                if isinstance(tt, dict) and (t := norm_tier(tt.get("tier"))):
+                    sum_tr_by_key[(av_arm, t)] = tt
+
+    portfolio_index = _build_portfolio_index(
+        latest,
+        sum_all if use_summary_for_port else None,
+        reg_by_key,
+        sum_tr_by_key if use_summary_for_port else {},
+    )
 
     # 1. Per-vault JSONL event, trade, and regime_1m streams.
     for arm, vdir, _, _, _ in V4_ARMS:
@@ -1180,7 +1417,17 @@ def poll_once(
 
         tr_key = f"{vdir}/trades.jsonl"
         for end_off, row in _read_new_jsonl_rows(vp / "trades.jsonl", tr_key, state):
-            if row and not _process_trade_row(arm, row, t_filter, tp_arms, state, sender, tag):
+            if row and not _process_trade_row(
+                arm,
+                row,
+                t_filter,
+                tp_arms,
+                tp_t_filter,
+                portfolio_index,
+                state,
+                sender,
+                tag,
+            ):
                 break
             state.file_offsets[tr_key] = end_off
 
@@ -1204,23 +1451,6 @@ def poll_once(
                 if not ok:
                     break
             state.file_offsets[reg_key] = end_off
-
-    latest = _read_json_dict(vault_dir / "latest_state.json")
-    sum_all = _read_json_dict(vault_dir / "summary_all.json")
-    latest_seq = _i((latest or {}).get("pulse_seq"), 0)
-    reg_by_key = _collect_regime_lookup(vault_dir, latest_seq)
-
-    sum_tr_by_key: dict[tuple[str, str], dict[str, Any]] = {}
-    if sum_all is not None:
-        for av in sum_all.get("arm_vaults") or ():
-            if not isinstance(av, dict):
-                continue
-            av_arm = norm_arm(av.get("arm"))
-            if not av_arm:
-                continue
-            for tt in av.get("treasury_tiers") or ():
-                if isinstance(tt, dict) and (t := norm_tier(tt.get("tier"))):
-                    sum_tr_by_key[(av_arm, t)] = tt
 
     # 2. V3 state transitions & Micro64 $64 -> $95 check on latest_state.json
     if latest is not None:
@@ -1263,7 +1493,6 @@ def poll_once(
                 state.eof_run_id = eof_run_id
 
     # 4. Periodic comparative 4h heartbeat (only while active and not yet finalized for current run)
-    latest_rid = str((latest or {}).get("run_id") or "").strip()
     is_finished = bool(eof_run_id and state.eof_run_id == eof_run_id and (not latest_rid or latest_rid == eof_run_id))
     if heartbeat_secs > 0 and latest is not None and not is_finished:
         if (now - state.last_heartbeat_ts) >= heartbeat_secs:
@@ -1286,6 +1515,7 @@ def poll_once(
 
 def run_self_test() -> int:
     """Execute deterministic 100% offline self-test suite (zero network calls)."""
+    _ensure_utf8_stdio()
     assert redact_secrets("https://api.telegram.org/bot123456:FAKE_TOKEN_VALUE/sendMessage chat=-998877", "123456:FAKE_TOKEN_VALUE", "-998877").count("FAKE_TOKEN_VALUE") == 0
 
     with tempfile.TemporaryDirectory(prefix="v4_tg_selftest_") as tmp:
@@ -1297,8 +1527,6 @@ def run_self_test() -> int:
 
         base_ns = 1_770_000_000_000_000_000
 
-        # Seed CycleFlushV1/V2/V3, Liquidation (+ trade dup), PruneEmergency 2A/2B (+ trade dup),
-        # VaultSweep, and suppressed TakeProfitSv + PruneAntiStub.
         def _app(sub: str, fname: str, obj: dict[str, Any]) -> None:
             with (vdir / sub / fname).open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps(obj, separators=(",", ":")) + "\n")
@@ -1317,6 +1545,7 @@ def run_self_test() -> int:
             _app(sub, "trades.jsonl", {
                 "trade_id": 10, "arm": arm, "tier": "Micro64", "symbol": "SOLUSDT", "side": "Long",
                 "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 101 * SCALE_E8, "close_ts_ns": base_ns + 200,
+                "hold_ns": 8_500_000_000, "fee_in_e8": 0, "fee_out_e8": 400_000,
                 "net_e8": 10_000_000, "net_bps": 10.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 64 * SCALE_E8,
             })
             _app(sub, "trades.jsonl", {
@@ -1378,6 +1607,7 @@ def run_self_test() -> int:
             encoding="utf-8",
         )
 
+        # Phase 1: default silent mode for normal trades across all 9 arms & 3 tiers.
         sent: list[str] = []
         sender = TelegramSender(dry_run=True, sink=sent.append)
         st = NotifierState.load(state_path)
@@ -1386,13 +1616,77 @@ def run_self_test() -> int:
 
         assert n1 == 12, f"expected 12 messages (6 CycleFlush + 1 Liq + 1 Prune + 1 Sweep + 1 V3 ARMED + 1 Hit95 + 1 HB), got {n1}: {sent}"
         joined = "\n".join(sent)
-        assert "TakeProfitSv" not in joined and "PruneAntiStub" not in joined
+        assert "SOLUSDT Long" not in joined and "DOGEUSDT Short" not in joined
         assert "CycleFlushV1" in joined and "CycleFlushV2" in joined and "CycleFlushV3" in joined
         assert "V3 ARMED" in joined and "ISOLATED LIQUIDATION" in joined and "PRUNE EMERGENCY" in joined
         assert "VAULT SWEEP" in joined and "META $64 -> $95 ALCANZADA" in joined and "HEARTBEAT 4H" in joined
         assert "M1CycleV3-M1Ref=" in joined and "M4CycleV3-M4Ref=" in joined
 
-        # Reload after restart + V3 DISARMED + EOF summary
+        # Phase 2: activate --include-tp-arm ALL --tp-tier Micro64 over existing state (respects trades_offset: 0 old trades re-sent),
+        # then append new Micro64 + Tier500 + Control2000 trades and verify decoupled Micro64 live format.
+        st_live = NotifierState.load(state_path)
+        sent_zero: list[str] = []
+        n_old = poll_once(
+            vdir,
+            st_live,
+            TelegramSender(dry_run=True, sink=sent_zero.append),
+            heartbeat_secs=0.0,
+            include_tp_arms=parse_arm_set("ALL"),
+            tp_tier="Micro64",
+        )
+        assert n_old == 0, f"expected 0 re-sent historical trades on offset resume, got {n_old}: {sent_zero}"
+
+        for row in snaps:
+            if row["arm"] == "M1CycleV3" and row["tier"] == "Micro64":
+                row["wallet_e8"] = 6_402_380_000
+                row["unrealized_pnl_e8"] = -14_200_000
+                row["vault_locked_e8"] = 0
+                row["equity_mtm_e8"] = 999 * SCALE_E8
+                row["realized_net_e8"] = 2_380_000
+                row["cycle_flush"]["vault_locked_e8"] = 0
+        (vdir / "latest_state.json").write_text(
+            json.dumps({"run_id": "v4_selftest", "pulse_seq": 10, "ts_ns": base_ns + 750, "events_processed": 1260, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
+            encoding="utf-8",
+        )
+        _app("M1_CycleV3", "trades.jsonl", {
+            "trade_id": 101, "arm": "M1CycleV3", "tier": "Micro64", "symbol": "EDENUSDT", "side": "Short",
+            "entry_px_e8": 10_000_000, "exit_px_e8": 9_988_000, "close_ts_ns": base_ns + 760,
+            "hold_ns": 12_300_000_000, "fee_in_e8": 0, "fee_out_e8": 420_000,
+            "net_e8": 2_380_000, "net_bps": 12.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 6_402_380_000,
+        })
+        _app("M1_CycleV3", "trades.jsonl", {
+            "trade_id": 102, "arm": "M1CycleV3", "tier": "Tier500", "symbol": "EDENUSDT", "side": "Short",
+            "entry_px_e8": 10_000_000, "exit_px_e8": 9_988_000, "close_ts_ns": base_ns + 765,
+            "net_e8": 18_000_000, "net_bps": 12.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 50_018_000_000,
+        })
+        _app("M3_Ref", "trades.jsonl", {
+            "trade_id": 103, "arm": "M3Ref", "tier": "Micro64", "symbol": "SOLUSDT", "side": "Long",
+            "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 99_900_000_00, "close_ts_ns": base_ns + 770,
+            "hold_secs": 45.0, "fees_e8": 120_000,
+            "net_e8": -500_000, "net_bps": -10.0, "exit_reason": "BreakevenDecay", "wallet_after_e8": 6_399_500_000,
+        })
+
+        sent_live: list[str] = []
+        n_live = poll_once(
+            vdir,
+            st_live,
+            TelegramSender(dry_run=True, sink=sent_live.append),
+            heartbeat_secs=0.0,
+            include_tp_arms=parse_arm_set("ALL"),
+            tp_tier="Micro64",
+        )
+        assert n_live == 2, f"expected 2 Micro64 trade alerts (1 WIN + 1 LOSS, Tier500 silenced), got {n_live}: {sent_live}"
+        sample_msg = next(m for m in sent_live if "M1CycleV3" in m)
+        loss_msg = next(m for m in sent_live if "M3Ref" in m)
+        assert "🟢 WIN | M1V3 | M1CycleV3 ($64) | EDENUSDT Short" in sample_msg
+        assert "Wallet: $64.0238 | Vault: $0.0000 | Neto: +$0.0238" in sample_msg
+        assert "uPnL: -$0.1420 (-0.22%) | MTM: $63.8818 (-0.18%)" in sample_msg
+        assert "🔴 LOSS | M3R | M3Ref ($64) | SOLUSDT Long" in loss_msg
+        for txt in sent_live:
+            low = txt.lower()
+            assert "razón" not in low and "razon" not in low and "drift" not in low and "opt-in" not in low
+
+        # Phase 3: reload after restart + V3 DISARMED + EOF summary (restore $95 MTM for DISARMED state transition test)
         for row in snaps:
             if row["arm"] == "M1CycleV3" and row["tier"] == "Micro64":
                 row["cycle_flush"]["cycle_state"] = "WATCHING"
@@ -1417,7 +1711,12 @@ def run_self_test() -> int:
         n3 = poll_once(vdir, NotifierState.load(state_path), TelegramSender(dry_run=True, sink=sent2.append), heartbeat_secs=14400.0, now_ts=120_000.0)
         assert n3 == 0, f"expected 0 duplicates after EOF, got {n3}"
 
-    print("SELF-TEST PASS (12 immediate+HB + 2 DISARMED+EOF + 0 restart duplicates, 0 network calls)")
+    try:
+        print(f"--- SAMPLE TRADE MESSAGE ---\n{sample_msg}\n--- END SAMPLE TRADE MESSAGE ---")
+    except UnicodeEncodeError:
+        safe_sample = sample_msg.encode("ascii", "ignore").decode("ascii")
+        print(f"--- SAMPLE TRADE MESSAGE ---\n{safe_sample}\n--- END SAMPLE TRADE MESSAGE ---")
+    print("SELF-TEST PASS (12 immediate+HB + 2 Micro64 live + 2 DISARMED+EOF + 0 restart duplicates, 0 network calls)")
     return 0
 
 
@@ -1428,8 +1727,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--heartbeat-secs", type=float, default=DEFAULT_HEARTBEAT_SECS, help="Comparative heartbeat interval in seconds (default: 14400)")
     p.add_argument("--poll-secs", type=float, default=DEFAULT_POLL_SECS, help="Polling interval in seconds (default: 2.0)")
     p.add_argument("--tag", default=DEFAULT_TAG, help="Fixed message header tag")
-    p.add_argument("--include-tp-arm", default="", help="Optional comma-separated arms for individual TakeProfitSv alerts (OFF by default)")
-    p.add_argument("--tiers", default="ALL", help="Optional tier filter CSV (default: ALL active tiers)")
+    p.add_argument("--include-tp-arm", "--include-tp-arms", dest="include_tp_arm", default="", help="Optional 'ALL' or comma-separated arms for individual normal trade alerts (OFF by default)")
+    p.add_argument("--tp-tier", default=DEFAULT_TP_TIER, help=f"Capital tier scope for normal trade alerts (default: {DEFAULT_TP_TIER})")
+    p.add_argument("--tiers", default="ALL", help="Global tier filter CSV for critical alerts/tables (default: ALL active tiers)")
     p.add_argument("--dry-run", action="store_true", help="Print formatted messages to stdout without network calls")
     p.add_argument("--once", action="store_true", help="Run a single poll pass and exit")
     p.add_argument("--self-test", action="store_true", help="Run deterministic offline self-test suite and exit")
@@ -1477,6 +1777,7 @@ def main(argv: list[str] | None = None) -> int:
             heartbeat_secs=float(args.heartbeat_secs),
             tier_filter=tier_filter,
             include_tp_arms=include_tp_arms,
+            tp_tier=args.tp_tier,
         )
         state.save_atomic(state_path)
         if args.once or stop_requested:
