@@ -1,16 +1,17 @@
 use serde::{Deserialize, Serialize};
 
+use crate::domain::cycle_flush::CycleFlushVariant;
 use crate::domain::signals::ablation_types::{
     ArmId, EntrySignal, ExitReason, QueueAbortReason, VetoLayer,
 };
 use crate::domain::types::Side;
 
 pub mod common_layers;
-pub mod m0_gen2_sv;
 pub mod m1_anti_loss_sv;
-pub mod m2_green_opt_sv;
+pub mod m1_cycle_variants;
 pub mod m2_steroids_core;
 pub mod m3_sprt_bounded;
+pub mod m4_cycle_variants;
 pub mod m4_m2_steroids_18;
 pub mod universes;
 
@@ -195,24 +196,40 @@ pub trait ArmPolicy: Send + Sync {
         false
     }
 
+    fn cycle_flush_variant(&self) -> Option<CycleFlushVariant> {
+        None
+    }
+
+    fn uses_emergency_pruning_2a_2b(&self) -> bool {
+        self.uses_surgical_pruning_v13() && self.cycle_flush_variant().is_none()
+    }
+
     fn vault_dir_name(&self) -> &'static str {
         match self.spec().id {
-            ArmId::M0Gen2Sv => "M0_Gen2Sv",
-            ArmId::M1M2SteroidsHiVol => "M1_HiVol",
-            ArmId::M2GreenOptSv => "M2_GreenOptSv",
-            ArmId::M3M2Steroids12 => "M3_M2Steroids12",
-            ArmId::M4M2Steroids18 => "M4_18Coins",
+            ArmId::M3Ref => "M3_Ref",
+            ArmId::M1Ref => "M1_Ref",
+            ArmId::M1CycleV1 => "M1_CycleV1",
+            ArmId::M1CycleV2 => "M1_CycleV2",
+            ArmId::M1CycleV3 => "M1_CycleV3",
+            ArmId::M4Ref => "M4_Ref",
+            ArmId::M4CycleV1 => "M4_CycleV1",
+            ArmId::M4CycleV2 => "M4_CycleV2",
+            ArmId::M4CycleV3 => "M4_CycleV3",
         }
     }
 }
 
-/// Registered active arms evaluated by `AblationRunner`.
-pub const ACTIVE_ARMS: [&'static dyn ArmPolicy; 5] = [
-    &m0_gen2_sv::M0_POLICY,
-    &m1_anti_loss_sv::M1_POLICY,
-    &m2_green_opt_sv::M2_POLICY,
+/// Registered active arms evaluated by `AblationRunner` (9 isolated arms).
+pub const ACTIVE_ARMS: [&'static dyn ArmPolicy; 9] = [
     &m3_sprt_bounded::M3_POLICY,
+    &m1_anti_loss_sv::M1_POLICY,
+    &m1_cycle_variants::M1_V1_POLICY,
+    &m1_cycle_variants::M1_V2_POLICY,
+    &m1_cycle_variants::M1_V3_POLICY,
     &m4_m2_steroids_18::M4_POLICY,
+    &m4_cycle_variants::M4_V1_POLICY,
+    &m4_cycle_variants::M4_V2_POLICY,
+    &m4_cycle_variants::M4_V3_POLICY,
 ];
 
 #[must_use]
@@ -223,10 +240,14 @@ pub fn active_arm_registry() -> &'static [&'static dyn ArmPolicy] {
 #[must_use]
 pub fn policy_for(arm: ArmId) -> &'static dyn ArmPolicy {
     match arm {
-        ArmId::M0Gen2Sv => &m0_gen2_sv::M0_POLICY,
-        ArmId::M1M2SteroidsHiVol => &m1_anti_loss_sv::M1_POLICY,
-        ArmId::M2GreenOptSv => &m2_green_opt_sv::M2_POLICY,
-        ArmId::M3M2Steroids12 => &m3_sprt_bounded::M3_POLICY,
-        ArmId::M4M2Steroids18 => &m4_m2_steroids_18::M4_POLICY,
+        ArmId::M3Ref => &m3_sprt_bounded::M3_POLICY,
+        ArmId::M1Ref => &m1_anti_loss_sv::M1_POLICY,
+        ArmId::M1CycleV1 => &m1_cycle_variants::M1_V1_POLICY,
+        ArmId::M1CycleV2 => &m1_cycle_variants::M1_V2_POLICY,
+        ArmId::M1CycleV3 => &m1_cycle_variants::M1_V3_POLICY,
+        ArmId::M4Ref => &m4_m2_steroids_18::M4_POLICY,
+        ArmId::M4CycleV1 => &m4_cycle_variants::M4_V1_POLICY,
+        ArmId::M4CycleV2 => &m4_cycle_variants::M4_V2_POLICY,
+        ArmId::M4CycleV3 => &m4_cycle_variants::M4_V3_POLICY,
     }
 }

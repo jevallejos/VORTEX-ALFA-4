@@ -11,10 +11,10 @@ use vortex_alfa::application::ablation_runner::{AblationRunner, ClosedTradeRecor
 use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultLatestState, VaultSummaryAll, VaultTradeRecord,
 };
-use vortex_alfa::domain::arms::m0_gen2_sv::M0_POLICY;
 use vortex_alfa::domain::arms::m1_anti_loss_sv::M1_POLICY;
-use vortex_alfa::domain::arms::m2_green_opt_sv::M2_POLICY;
+use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
 use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
+use vortex_alfa::domain::arms::m4_cycle_variants::M4_V1_POLICY;
 use vortex_alfa::domain::arms::m4_m2_steroids_18::M4_POLICY;
 use vortex_alfa::domain::arms::ArmPolicy;
 use vortex_alfa::domain::signals::ablation_types::{CapitalTier, ExitReason, LiveEvent};
@@ -329,7 +329,7 @@ fn redteam_1_flash_gap_liquidation_precedence_zero_disguise() -> TestResult {
 
     let sum_a = run_a.finish(0)?;
     check(sum_a.global_max_abs_drift_e8 == 0, "RT1A: drift must be 0")?;
-    for vdir in ["M1_HiVol", "M3_M2Steroids12", "M4_18Coins"] {
+    for vdir in ["M1_Ref", "M3_Ref", "M4_Ref"] {
         let trs = read_vault_trades(&dir_a.0, vdir)?;
         let evs = read_vault_events(&dir_a.0, vdir)?;
         let arm = read_arm_summary(&dir_a.0, vdir)?;
@@ -435,9 +435,9 @@ fn redteam_1_flash_gap_liquidation_precedence_zero_disguise() -> TestResult {
 
     let sum_b = run_b.finish(0)?;
     check(sum_b.global_max_abs_drift_e8 == 0, "RT1B: drift must be 0")?;
-    let evs_b = read_vault_events(&dir_b.0, "M3_M2Steroids12")?;
-    let trs_b = read_vault_trades(&dir_b.0, "M3_M2Steroids12")?;
-    let arm_b = read_arm_summary(&dir_b.0, "M3_M2Steroids12")?;
+    let evs_b = read_vault_events(&dir_b.0, "M3_Ref")?;
+    let trs_b = read_vault_trades(&dir_b.0, "M3_Ref")?;
+    let arm_b = read_arm_summary(&dir_b.0, "M3_Ref")?;
     let locked_swept = evs_b
         .iter()
         .filter(|e| e["event_type"] == "vault_sweep")
@@ -577,8 +577,8 @@ fn redteam_2_dual_clock_rtt_reentry_and_tp_collision() -> TestResult {
         50_000 * E8_64,
     ))?;
     let sum_a = run_a.finish(0)?;
-    let trs_a = read_vault_trades(&dir_a.0, "M3_M2Steroids12")?;
-    let evs_a = read_vault_events(&dir_a.0, "M3_M2Steroids12")?;
+    let trs_a = read_vault_trades(&dir_a.0, "M3_Ref")?;
+    let evs_a = read_vault_events(&dir_a.0, "M3_Ref")?;
     let st_a: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(dir_a.0.join("latest_state.json"))?)?;
     check(
@@ -674,8 +674,8 @@ fn redteam_2_dual_clock_rtt_reentry_and_tp_collision() -> TestResult {
         50_000 * E8_64,
     ))?;
     let sum_b = run_b.finish(0)?;
-    let trs_b = read_vault_trades(&dir_b.0, "M3_M2Steroids12")?;
-    let evs_b = read_vault_events(&dir_b.0, "M3_M2Steroids12")?;
+    let trs_b = read_vault_trades(&dir_b.0, "M3_Ref")?;
+    let evs_b = read_vault_events(&dir_b.0, "M3_Ref")?;
     check(
         sum_b.global_max_abs_drift_e8 == 0
             && trs_b.len() == 1
@@ -693,7 +693,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
     let mut run = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
-        vec![&M0_POLICY, &M1_POLICY, &M2_POLICY],
+        vec![&M1_POLICY, &M1_V1_POLICY, &M4_V1_POLICY],
         &tiers,
     );
     run.enable_vaults(&dir.0)?;
@@ -922,8 +922,8 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
 
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "RT3: drift must be 0")?;
-    let m1_trs = read_vault_trades(&dir.0, "M1_HiVol")?;
-    let m1_sum = read_arm_summary(&dir.0, "M1_HiVol")?;
+    let m1_trs = read_vault_trades(&dir.0, "M1_Ref")?;
+    let m1_sum = read_arm_summary(&dir.0, "M1_Ref")?;
     let t200: Vec<_> = m1_trs
         .iter()
         .filter(|x| x.tier == CapitalTier::from_usd(200))
@@ -958,16 +958,16 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
             "RT3: M1 Control2000 must accept Long at t_emg+4s without tier leakage, got {c2000:?}"
         ),
     )?;
-    for vdir in ["M0_Gen2Sv", "M2_GreenOptSv"] {
+    for vdir in ["M1_CycleV1", "M4_CycleV1"] {
         let trs = read_vault_trades(&dir.0, vdir)?;
         let evs = read_vault_events(&dir.0, vdir)?;
         let asum = read_arm_summary(&dir.0, vdir)?;
         check(
             !trs.iter()
                 .any(|x| x.exit_reason == ExitReason::PruneEmergency)
-                && evs.iter().all(|e| e["event_type"] != "prune_action")
+                && evs.iter().all(|e| !is_emg_prune(e))
                 && asum.tiers.iter().all(|s| s.veto_breakdown.slot_cap == 0),
-            &format!("RT3: {vdir} must remain untouched"),
+            &format!("RT3: {vdir} must remain untouched by L2A/L2B emergency pruning"),
         )?;
     }
     Ok(())
@@ -1009,7 +1009,7 @@ fn redteam_4_hourly_funding_settlement_and_level2ab_reconciliation() -> TestResu
     let sum_a = run_a.finish(0)?;
     check(sum_a.global_max_abs_drift_e8 == 0, "RT4A: drift must be 0")?;
 
-    for vdir in ["M1_HiVol", "M3_M2Steroids12"] {
+    for vdir in ["M1_Ref", "M3_Ref"] {
         let trs = read_vault_trades(&dir_a.0, vdir)?;
         let evs = read_vault_events(&dir_a.0, vdir)?;
         let arm = read_arm_summary(&dir_a.0, vdir)?;
@@ -1092,7 +1092,7 @@ fn redteam_4_hourly_funding_settlement_and_level2ab_reconciliation() -> TestResu
     let sum_b = run_b.finish(0)?;
     check(sum_b.global_max_abs_drift_e8 == 0, "RT4B: drift must be 0")?;
 
-    for vdir in ["M1_HiVol", "M3_M2Steroids12"] {
+    for vdir in ["M1_Ref", "M3_Ref"] {
         let trs = read_vault_trades(&dir_b.0, vdir)?;
         let evs = read_vault_events(&dir_b.0, vdir)?;
         let arm = read_arm_summary(&dir_b.0, vdir)?;
@@ -1223,30 +1223,28 @@ fn build_redteam_5_tape() -> Vec<LiveEvent> {
     evs
 }
 
-fn verify_telegram_parser(root: &Path, vault_dir: &Path) -> TestResult {
+fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
     let py_code = r#"
-import importlib.util, pathlib, sys
+import pathlib, sys
 repo = pathlib.Path(sys.argv[1])
 vdir = pathlib.Path(sys.argv[2])
-st_p = pathlib.Path(sys.argv[3])
-spec = importlib.util.spec_from_file_location("tg", repo / "scripts" / "vortex_paper_ablation_telegram.py")
-tg = importlib.util.module_from_spec(spec)
-sys.modules["tg"] = tg
-spec.loader.exec_module(tg)
-sent = []
-sender = tg.TelegramSender("", "", 0.0, True, sink=lambda m: (sent.append(m), True)[1])
-st = tg.NotifierState.load(st_p)
-c1 = tg.process_vault_once(vdir, st_p, st, sender, tg.DEFAULT_TAG, {"M1M2SteroidsHiVol", "M3M2Steroids12", "M4M2Steroids18"}, {"Micro64"}, 0.0, now_ts=1000.0)
-c2 = tg.process_vault_once(vdir, st_p, st, sender, tg.DEFAULT_TAG, {"M1M2SteroidsHiVol", "M3M2Steroids12", "M4M2Steroids18"}, {"Micro64"}, 0.0, now_ts=1001.0)
-joined = "\n---\n".join(sent)
-assert "Acción: emergency_taker_close" in joined, "missing emergency_taker_close"
-assert "Acción: chronic_taker_close" in joined, "missing chronic_taker_close"
-assert "VAULT SWEEP" in joined, "missing VAULT SWEEP"
-assert "CIERRE EOF V1.3" in joined, "missing EOF"
-assert c1[0] > 0 and c1[2] is True, f"unexpected c1={c1}"
-assert c2 == (0, False, False), f"duplicate alerts c2={c2}"
+sys.path.insert(0, str(repo / "scripts"))
+from web_observatory.vault_store import VaultObservatoryStore
+
+store = VaultObservatoryStore(vault_dir=vdir)
+status = store.get_audit_payload()
+assert status["m_cum_ref"] == 321, f"unexpected m_cum_ref={status['m_cum_ref']}"
+assert len(status["vaults_health"]) == 9, f"expected 9 arms in vaults_health, got {len(status['vaults_health'])}"
+assert len(status["portfolios"]) == 45, f"expected 45 portfolios, got {len(status['portfolios'])}"
+assert len(status["differentials"]) == 40, f"expected 8x5=40 differentials, got {len(status['differentials'])}"
+evs_m1 = store.get_arm_events("M1Ref", "Micro64", limit=500)
+assert any(e.get("action") == "chronic_taker_close" for e in evs_m1["items"]), f"missing chronic_taker_close in {evs_m1['counts_by_type']}"
+evs_m3 = store.get_arm_events("M3Ref", "Micro64", limit=500)
+assert any(e.get("action") == "emergency_taker_close" for e in evs_m3["items"]), "missing emergency_taker_close"
+assert evs_m3["counts_by_type"].get("vault_sweep", 0) >= 1, f"missing vault_sweep in {evs_m3['counts_by_type']}"
+txt = store.build_audit_text()
+assert "VORTEX-ALFA-4 FORENSIC AUDIT" in txt and "MATRIZ 45 PORTAFOLIOS" in txt and "M_cum=321" in status["banner"]
 "#;
-    let state_p = root.join("tg_state.json");
     let mut last_err = String::new();
     for exe in ["python3", "python"] {
         let out = Command::new(exe)
@@ -1254,13 +1252,12 @@ assert c2 == (0, False, False), f"duplicate alerts c2={c2}"
             .args(["-B", "-c", py_code])
             .arg(env!("CARGO_MANIFEST_DIR"))
             .arg(vault_dir)
-            .arg(&state_p)
             .output();
         match out {
             Ok(res) if res.status.success() => return Ok(()),
             Ok(res) => {
                 return Err(format!(
-                    "{exe} telegram check failed ({}): {}",
+                    "{exe} V4 observatory store check failed ({}): {}",
                     res.status,
                     String::from_utf8_lossy(&res.stderr)
                 )
@@ -1273,7 +1270,7 @@ assert c2 == (0, False, False), f"duplicate alerts c2={c2}"
 }
 
 #[test]
-fn redteam_5_release_binary_deep_deficit_and_telegram_parse() -> TestResult {
+fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
     let bin = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")
         .join("release")
@@ -1330,7 +1327,7 @@ fn redteam_5_release_binary_deep_deficit_and_telegram_parse() -> TestResult {
     check(
         sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 25
+            && sum_all.summary.portfolios.len() == 45
             && sum_all.summary.malformed_lines == 0
             && sum_all.summary.portfolios.iter().all(|p| p.wallet_e8 > 0),
         "RT5: summary_all / latest_state failed drift, count, or positive-wallet check",
@@ -1338,7 +1335,7 @@ fn redteam_5_release_binary_deep_deficit_and_telegram_parse() -> TestResult {
 
     let w0_m64 = CapitalTier::micro64().initial_wallet_e8();
     let clip_m64 = CapitalTier::micro64().target_clip_e8();
-    for vdir in ["M3_M2Steroids12", "M4_18Coins"] {
+    for vdir in ["M3_Ref", "M4_Ref"] {
         let arm = read_arm_summary(&vault_dir, vdir)?;
         let evs = read_vault_events(&vault_dir, vdir)?;
         let trs = read_vault_trades(&vault_dir, vdir)?;
@@ -1389,7 +1386,7 @@ fn redteam_5_release_binary_deep_deficit_and_telegram_parse() -> TestResult {
         )?;
     }
 
-    let m1_evs = read_vault_events(&vault_dir, "M1_HiVol")?;
+    let m1_evs = read_vault_events(&vault_dir, "M1_Ref")?;
     let m1_chr_m64 = m1_evs
         .iter()
         .filter(|e| is_chr_prune(e) && e["tier"] == "Micro64")
@@ -1397,9 +1394,9 @@ fn redteam_5_release_binary_deep_deficit_and_telegram_parse() -> TestResult {
     let m1_chr_all = m1_evs.iter().filter(|e| is_chr_prune(e)).count();
     check(
         m1_chr_m64 == 1 && m1_chr_all == 5,
-        &format!("RT5 M1_HiVol: expected 1 Micro64 / 5 total chronic_taker_close, got {m1_chr_m64}/{m1_chr_all}"),
+        &format!("RT5 M1_Ref: expected 1 Micro64 / 5 total chronic_taker_close, got {m1_chr_m64}/{m1_chr_all}"),
     )?;
 
-    verify_telegram_parser(&dir.0, &vault_dir)?;
+    verify_v4_observatory_store(&vault_dir)?;
     Ok(())
 }

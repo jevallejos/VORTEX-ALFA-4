@@ -92,7 +92,17 @@ def make_snapshot_row(arm: str, tier: str, wallet_e8: int, net_e8: int, funding_
 
 def make_all_arm_rows() -> list[dict]:
     rows = []
-    for arm in ("M0Gen2Sv", "M1AntiLossSv", "M2GreenOptSv", "M3AntiLossSprtBounded"):
+    for arm in (
+        "M3Ref",
+        "M1Ref",
+        "M1CycleV1",
+        "M1CycleV2",
+        "M1CycleV3",
+        "M4Ref",
+        "M4CycleV1",
+        "M4CycleV2",
+        "M4CycleV3",
+    ):
         rows.append(make_snapshot_row(arm, "Micro64", 6_410_000_000, 10_000_000, 200_000))
         rows.append(make_snapshot_row(arm, "Control2000", 200_500_000_000, 500_000_000, 6_000_000))
     return rows
@@ -116,8 +126,8 @@ def ticker_msg(
 
 
 class TestPyC02AndC03Fixes(unittest.TestCase):
-    def test_c02_final_summary_reads_portfolios_and_excludes_m3(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="va3_c02_port_") as tmp:
+    def test_c02_final_summary_reads_ref_portfolios_and_excludes_cycle_arms(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="va4_c02_port_") as tmp:
             tdir = Path(tmp)
             sum_p = tdir / "summary.json"
             ev_p = tdir / "events.jsonl"
@@ -126,10 +136,10 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             tr_p.write_text("", encoding="utf-8")
             summary_payload = {
                 "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                "m_cum_ref": 311,
+                "m_cum_ref": 321,
                 "rtt_ms": 4.0,
                 "events_total": 12345,
-                "specs_loaded": 13,
+                "specs_loaded": 24,
                 "global_max_abs_drift_e8": 0,
                 "portfolios": make_all_arm_rows(),
             }
@@ -141,17 +151,18 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             self.assertEqual(snap["events_processed"], 12345)
             self.assertEqual(len(snap["portfolios"]), 6)
             arms_seen = {p["arm"] for p in snap["portfolios"]}
-            self.assertEqual(arms_seen, {"M0Gen2Sv", "M1AntiLossSv", "M2GreenOptSv"})
-            self.assertNotIn("M3AntiLossSprtBounded", arms_seen)
-            self.assertEqual(len(snap["differentials"]), 6)
+            self.assertEqual(arms_seen, {"M3Ref", "M1Ref", "M4Ref"})
+            for cyc_arm in ("M1CycleV1", "M1CycleV2", "M1CycleV3", "M4CycleV1", "M4CycleV2", "M4CycleV3"):
+                self.assertNotIn(cyc_arm, arms_seen)
+            self.assertEqual(len(snap["differentials"]), 4)
 
             audit_txt = store.build_audit_text()
-            for arm in ("M0Gen2Sv", "M1AntiLossSv", "M2GreenOptSv"):
+            for arm in ("M3Ref", "M1Ref", "M4Ref"):
                 self.assertIn(arm, audit_txt)
-            self.assertNotIn("M3AntiLossSprtBounded", audit_txt)
+            self.assertNotIn("M1CycleV1", audit_txt)
 
     def test_c02_final_summary_retrocompat_snapshots_key(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="va3_c02_snap_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_c02_snap_") as tmp:
             tdir = Path(tmp)
             sum_p = tdir / "summary.json"
             ev_p = tdir / "events.jsonl"
@@ -168,7 +179,7 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             self.assertEqual(snap["events_processed"], 777)
             self.assertEqual(len(snap["portfolios"]), 6)
             audit_txt = store.build_audit_text()
-            self.assertIn("M2GreenOptSv", audit_txt)
+            self.assertIn("M4Ref", audit_txt)
 
     def test_c03_cold_start_establishes_baseline_without_settlement(self) -> None:
         tickers = {sym: feeder.TickerState() for sym in feeder.ALL_SYMBOLS}
@@ -423,28 +434,33 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             health,
         )
         feeder.handle_bybit_ticker(
-            ticker_msg("SOLUSDT", 3_000, "-0.00025", t1_ms, "100.00"),
-            3_000_000_000,
+            ticker_msg("SOLUSDT", 6_000, "-0.00025", t1_ms, "100.00"),
+            6_000_000_000,
             tickers,
             feeder_out,
             health,
         )
         feeder.handle_bybit_ticker(
-            ticker_msg("SOLUSDT", 3_100, "-0.00025", t1_ms, "100.00"),
-            3_100_000_000,
+            ticker_msg("SOLUSDT", 6_100, "-0.00025", t1_ms, "100.00"),
+            6_100_000_000,
             tickers,
             feeder_out,
             health,
         )
         self.assertGreaterEqual(len(feeder_out.lines), 3)
 
+        px = 100 * E8
+        tick = 1_000_000
+        ora_delta = px // 500
+        bq0 = 100 * E8
+        bq1 = 200 * E8
         preamble = [
             {
                 "type": "Spec",
                 "recv_ns": 1,
                 "exch_ns": 1,
                 "symbol": "SOLUSDT",
-                "tick_size_e8": 1_000_000,
+                "tick_size_e8": tick,
                 "qty_step_e8": 10_000_000,
                 "min_order_qty_e8": 10_000_000,
                 "min_notional_e8": 500_000_000,
@@ -462,43 +478,106 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
                 "funding_interval_mins": 480,
             },
             {
+                "type": "OracleBbo",
+                "recv_ns": 1_000_000_000,
+                "exch_ns": 1_000_000_000,
+                "symbol": "BTCUSDT",
+                "bid_e8": 50_000 * E8,
+                "ask_e8": 50_001 * E8,
+                "bid_qty_e8": E8,
+                "ask_qty_e8": E8,
+            },
+            {
+                "type": "OracleBbo",
+                "recv_ns": 1_000_000_000,
+                "exch_ns": 1_000_000_000,
+                "symbol": "SOLUSDT",
+                "bid_e8": px,
+                "ask_e8": px + tick,
+                "bid_qty_e8": bq0,
+                "ask_qty_e8": bq0,
+            },
+            {
                 "type": "BookL2",
                 "recv_ns": 1_000_000_000,
                 "exch_ns": 1_000_000_000,
                 "symbol": "SOLUSDT",
-                "bids": [[100 * E8, 20 * E8]],
-                "asks": [[100 * E8 + 1_000_000, E8]],
+                "bids": [[px, bq0]],
+                "asks": [[px + tick, bq0]],
             },
             {
-                "type": "Trade",
-                "recv_ns": 1_010_000_000,
-                "exch_ns": 1_010_000_000,
+                "type": "BookL2",
+                "recv_ns": 2_000_000_000,
+                "exch_ns": 2_000_000_000,
+                "symbol": "SOLUSDT",
+                "bids": [[px + ora_delta, bq0]],
+                "asks": [[px + ora_delta + tick, bq0]],
+            },
+            {
+                "type": "BookL2",
+                "recv_ns": 3_000_000_000,
+                "exch_ns": 3_000_000_000,
+                "symbol": "SOLUSDT",
+                "bids": [[px, bq0]],
+                "asks": [[px + tick, bq0]],
+            },
+            {
+                "type": "OracleBbo",
+                "recv_ns": 3_000_000_000,
+                "exch_ns": 3_000_000_000,
+                "symbol": "SOLUSDT",
+                "bid_e8": px,
+                "ask_e8": px + tick,
+                "bid_qty_e8": bq0,
+                "ask_qty_e8": bq0,
+            },
+            {
+                "type": "OracleBbo",
+                "recv_ns": 5_005_000_000,
+                "exch_ns": 5_005_000_000,
+                "symbol": "SOLUSDT",
+                "bid_e8": px + ora_delta,
+                "ask_e8": px + ora_delta + tick,
+                "bid_qty_e8": bq0,
+                "ask_qty_e8": bq0,
+            },
+            {
+                "type": "OracleTrade",
+                "recv_ns": 5_010_000_000,
+                "exch_ns": 5_010_000_000,
                 "symbol": "SOLUSDT",
                 "side": "Long",
-                "price_e8": 100 * E8,
+                "price_e8": px + ora_delta,
                 "qty_e8": 50 * E8,
             },
             {
+                "type": "BookL2",
+                "recv_ns": 5_020_000_000,
+                "exch_ns": 5_020_000_000,
+                "symbol": "SOLUSDT",
+                "bids": [[px, bq1]],
+                "asks": [[px + tick, E8]],
+            },
+            {
                 "type": "Trade",
-                "recv_ns": 1_020_000_000,
-                "exch_ns": 1_020_000_000,
+                "recv_ns": 5_030_000_000,
+                "exch_ns": 5_030_000_000,
                 "symbol": "SOLUSDT",
                 "side": "Short",
-                "price_e8": 100 * E8,
-                "qty_e8": 80 * E8,
+                "price_e8": px,
+                "qty_e8": bq1 + 50 * E8,
             },
         ]
+        all_events = sorted(preamble + feeder_out.events, key=lambda ev: int(ev["recv_ns"]))
 
-        with tempfile.TemporaryDirectory(prefix="va3_e2e_c02_c03_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va4_e2e_c02_c03_") as tmp:
             tdir = Path(tmp)
             tape_p = tdir / "tape.ndjson"
             pulses_p = tdir / "pulses.jsonl"
             summary_p = tdir / "summary.json"
             trades_p = tdir / "trades.jsonl"
 
-            lines = [
-                json.dumps(ev, separators=(",", ":"), ensure_ascii=True) for ev in preamble
-            ] + feeder_out.lines
+            lines = [json.dumps(ev, separators=(",", ":"), ensure_ascii=True) for ev in all_events]
             tape_p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
             proc = subprocess.run(
@@ -534,25 +613,37 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             self.assertEqual(summary["global_max_abs_drift_e8"], 0)
             self.assertEqual(summary["bybit_funding_events"], len(feeder_out.lines))
 
-            m0_rows = [p for p in summary["portfolios"] if p["arm"] == "M0Gen2Sv"]
-            self.assertEqual(len(m0_rows), 2)
-            for row in m0_rows:
+            m3_rows = [p for p in summary["portfolios"] if p["arm"] == "M3Ref"]
+            self.assertEqual(len(m3_rows), 2)
+            for row in m3_rows:
                 self.assertGreater(
                     row["funding_e8"],
                     0,
                     msg=f"expected positive pre-rollover funding debit (+0.00010), got {row['funding_e8']}",
                 )
 
-            self.assertEqual(len(summary["portfolios"]), 10)
+            self.assertEqual(len(summary["portfolios"]), 18)
             arms_in_summary = {p["arm"] for p in summary["portfolios"]}
-            self.assertIn("M1M2SteroidsHiVol", arms_in_summary)
-            self.assertIn("M4M2Steroids18", arms_in_summary)
+            self.assertEqual(
+                arms_in_summary,
+                {
+                    "M3Ref",
+                    "M1Ref",
+                    "M1CycleV1",
+                    "M1CycleV2",
+                    "M1CycleV3",
+                    "M4Ref",
+                    "M4CycleV1",
+                    "M4CycleV2",
+                    "M4CycleV3",
+                },
+            )
             store = web.PilotStateStore(summary_p, pulses_p, trades_p)
             snap = store.snapshot(force_health=True)
             self.assertEqual(snap["status"], "FINAL_SUMMARY")
-            self.assertEqual(len(snap["portfolios"]), 4)
-            self.assertEqual({p["arm"] for p in snap["portfolios"]}, {"M0Gen2Sv", "M2GreenOptSv"})
-            self.assertIn("M0Gen2Sv", store.build_audit_text())
+            self.assertEqual(len(snap["portfolios"]), 6)
+            self.assertEqual({p["arm"] for p in snap["portfolios"]}, {"M3Ref", "M1Ref", "M4Ref"})
+            self.assertIn("M3Ref", store.build_audit_text())
 
 
 if __name__ == "__main__":

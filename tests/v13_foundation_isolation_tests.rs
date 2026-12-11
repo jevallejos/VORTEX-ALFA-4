@@ -1,11 +1,12 @@
 use std::error::Error;
 
 use vortex_alfa::domain::arms::m3_sprt_bounded::{SprtTracker, TAU_MAX_NS};
-use vortex_alfa::domain::arms::universes::{HIVOL_12, STANDARD_12};
+use vortex_alfa::domain::arms::universes::{HIVOL_12, STANDARD_12, UNIVERSE_18};
 use vortex_alfa::domain::arms::{
     active_arm_registry, policy_for, ArmPolicy, ArmSpec, EntryVeto, ExitMode, SymbolMask,
     TpPlacementMode,
 };
+use vortex_alfa::domain::cycle_flush::CycleFlushVariant;
 use vortex_alfa::domain::signals::ablation_types::{
     ArmId, EntrySignal, ExitReason, QueueAbortReason, VetoLayer,
 };
@@ -175,20 +176,24 @@ fn symbol_mask_bounds_and_shift_overflow_safety() -> TestResult {
 fn registry_order_and_disjoint_arm_isolation() -> TestResult {
     let registry = active_arm_registry();
     let expected_order = [
-        ArmId::M0Gen2Sv,
-        ArmId::M1M2SteroidsHiVol,
-        ArmId::M2GreenOptSv,
-        ArmId::M3M2Steroids12,
-        ArmId::M4M2Steroids18,
+        ArmId::M3Ref,
+        ArmId::M1Ref,
+        ArmId::M1CycleV1,
+        ArmId::M1CycleV2,
+        ArmId::M1CycleV3,
+        ArmId::M4Ref,
+        ArmId::M4CycleV1,
+        ArmId::M4CycleV2,
+        ArmId::M4CycleV3,
     ];
     check(
         registry.len() == expected_order.len(),
-        "active_arm_registry must contain exactly 5 arms",
+        "active_arm_registry must contain exactly 9 V4 arms",
     )?;
     let observed_order: Vec<ArmId> = registry.iter().map(|p| p.spec().id).collect();
     check(
         observed_order == expected_order,
-        "active_arm_registry order must match [M0, M1, M2, M3, M4]",
+        "active_arm_registry order must match V4 9-arm order",
     )?;
     for (idx, &arm_id) in expected_order.iter().enumerate() {
         check(
@@ -197,48 +202,13 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
         )?;
     }
 
-    // M0: baseline ignores toxic Binance oracle, no queue abort, fixed 6.0 bps PerFill TP
-    let m0 = policy_for(ArmId::M0Gen2Sv);
-    let mut m0_toxic = clean_sig(Side::Long, 0.40);
-    m0_toxic.u_bps = -8.0;
-    m0_toxic.binance_tfi_5s = -0.80;
+    // M1_REF: HIVOL_12 universe, all V1.3 hooks + Option A+ + surgical pruning + M1_Ref vault
+    let m1 = policy_for(ArmId::M1Ref);
     check(
-        m0.check_entry(&m0_toxic, 0, 0, false).is_ok(),
-        "M0 must ignore toxic Binance oracle",
-    )?;
-    check(
-        !m0.uses_queue_abort(),
-        "M0 uses_queue_abort() must be false",
-    )?;
-    check(
-        m0.should_abort_queue(Side::Long, 5, 100, -0.9, -5.0, -0.8)
-            .is_none(),
-        "M0 should_abort_queue must return None",
-    )?;
-    check_opt_close(
-        m0.resolve_tp_bps(20.0, None),
-        Some(6.0),
-        1e-12,
-        "M0 resolve_tp_bps(20.0, None)",
-    )?;
-    check_opt_close(
-        m0.resolve_tp_bps(30.0, Some(12.0)),
-        Some(6.0),
-        1e-12,
-        "M0 resolve_tp_bps(30.0, Some(12.0))",
-    )?;
-    check(
-        m0.tp_placement_mode() == Some(TpPlacementMode::PerFill),
-        "M0 tp_placement_mode must be PerFill",
-    )?;
-
-    // M1: V1.3 M1_M2_STEROIDS_HIVOL (shares M2SteroidsConfig, HIVOL_12 universe, all 5 V1.3 hooks + M1_HiVol vault)
-    let m1 = policy_for(ArmId::M1M2SteroidsHiVol);
-    check(
-        m1.spec().name == "M1_M2_STEROIDS_HIVOL"
+        m1.spec().name == "M1_REF"
             && m1.allowed_symbols() == HIVOL_12
-            && m1.vault_dir_name() == "M1_HiVol",
-        "M1 must expose M1_M2_STEROIDS_HIVOL, HIVOL_12, and M1_HiVol vault",
+            && m1.vault_dir_name() == "M1_Ref",
+        "M1Ref must expose M1_REF, HIVOL_12, and M1_Ref vault",
     )?;
     let mut m1_zero_oracle = clean_sig(Side::Long, 0.50);
     m1_zero_oracle.u_bps = 0.0;
@@ -249,7 +219,18 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
                 layer: VetoLayer::Oracle,
                 is_imbalance_penalty: false,
             }),
-        "M1 must veto u_bps=0.0 as Oracle",
+        "M1Ref must veto u_bps=0.0 as Oracle",
+    )?;
+    let mut m1_low_score = clean_sig(Side::Long, 0.40);
+    m1_low_score.u_bps = 1.5;
+    m1_low_score.binance_tfi_5s = 0.15;
+    check(
+        m1.check_entry(&m1_low_score, 0, 0, false)
+            == Err(EntryVeto {
+                layer: VetoLayer::Friction,
+                is_imbalance_penalty: false,
+            }),
+        "M1Ref must veto score=0.40 with positive oracle as Friction",
     )?;
     let mut m1_imb_veto = clean_sig(Side::Long, 0.50);
     m1_imb_veto.u_bps = 1.5;
@@ -260,14 +241,14 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
                 layer: VetoLayer::SlotCap,
                 is_imbalance_penalty: true,
             }),
-        "M1 enforces C01 imbalance threshold 0.576 at (3, 0)",
+        "M1Ref enforces C01 imbalance threshold 0.576 at (3, 0)",
     )?;
     let mut m1_imb_pass = clean_sig(Side::Long, 0.60);
     m1_imb_pass.u_bps = 1.5;
     m1_imb_pass.binance_tfi_5s = 0.15;
     check(
         m1.check_entry(&m1_imb_pass, 3, 0, false).is_ok(),
-        "M1 allows 4th Long with loose V1.3 cap when score >= 0.576",
+        "M1Ref allows 4th Long with loose V4 cap when score >= 0.576",
     )?;
     check(
         m1.uses_queue_abort()
@@ -275,109 +256,59 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             && m1.cancel_resting_entry_on_close()
             && (m1.min_entry_clip_ratio() - 0.50).abs() < 1e-12
             && m1.uses_treasury_option_a_plus()
-            && m1.uses_surgical_pruning_v13(),
-        "M1 V1.3 hooks, treasury, and pruning must all be active",
+            && m1.uses_surgical_pruning_v13()
+            && m1.uses_emergency_pruning_2a_2b()
+            && m1.cycle_flush_variant().is_none(),
+        "M1Ref V1.3.1 hooks, Option A+, surgical+emergency pruning must be active with no CycleFlush",
     )?;
     check(
         m1.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
             == Some(QueueAbortReason::OracleToxic),
-        "M1 must abort resting queue on u_bps=-0.6",
+        "M1Ref must abort resting queue on u_bps=-0.6",
     )?;
     check_opt_close(
         m1.resolve_tp_bps(20.0, None),
         Some(12.0),
         1e-12,
-        "M1 resolve_tp_bps(20.0, None)",
+        "M1Ref resolve_tp_bps(20.0, None)",
+    )?;
+    check_opt_close(
+        m1.resolve_tp_bps(30.0, Some(12.0)),
+        Some(12.0),
+        1e-12,
+        "M1Ref resolve_tp_bps(30.0, Some(12.0)) retains entry TP",
     )?;
     check(
         m1.tp_placement_mode() == Some(TpPlacementMode::UnifiedReplace),
-        "M1 tp_placement_mode must be UnifiedReplace",
+        "M1Ref tp_placement_mode must be UnifiedReplace",
     )?;
 
-    // M2: strict-positive oracle, UnifiedReplace TP (retains existing TP), strict -0.6 abort
-    let m2 = policy_for(ArmId::M2GreenOptSv);
-    let mut m2_zero_oracle = clean_sig(Side::Long, 0.55);
-    m2_zero_oracle.u_bps = 0.0;
-    m2_zero_oracle.binance_tfi_5s = 0.20;
+    // M3_REF: V4 reference 12-pair arm on STANDARD_12
+    let m3 = policy_for(ArmId::M3Ref);
     check(
-        m2.check_entry(&m2_zero_oracle, 0, 0, false)
-            == Err(EntryVeto {
-                layer: VetoLayer::Oracle,
-                is_imbalance_penalty: false,
-            }),
-        "M2 must veto u_bps=0.0 as Oracle",
-    )?;
-    let mut m2_low_score = clean_sig(Side::Long, 0.40);
-    m2_low_score.u_bps = 1.5;
-    m2_low_score.binance_tfi_5s = 0.15;
-    check(
-        m2.check_entry(&m2_low_score, 0, 0, false)
-            == Err(EntryVeto {
-                layer: VetoLayer::Friction,
-                is_imbalance_penalty: false,
-            }),
-        "M2 must veto score=0.40 with positive oracle as Friction",
-    )?;
-    let mut m2_pass = clean_sig(Side::Long, 0.50);
-    m2_pass.u_bps = 1.5;
-    m2_pass.binance_tfi_5s = 0.15;
-    check(
-        m2.check_entry(&m2_pass, 0, 0, false).is_ok(),
-        "M2 must pass when u_bps=1.5, bin_tfi=0.15, score=0.50",
-    )?;
-    check(
-        m2.tp_placement_mode() == Some(TpPlacementMode::UnifiedReplace),
-        "M2 tp_placement_mode must be UnifiedReplace",
-    )?;
-    check_opt_close(
-        m2.resolve_tp_bps(20.0, None),
-        Some(12.0),
-        1e-12,
-        "M2 resolve_tp_bps(20.0, None)",
-    )?;
-    check_opt_close(
-        m2.resolve_tp_bps(30.0, Some(12.0)),
-        Some(12.0),
-        1e-12,
-        "M2 resolve_tp_bps(30.0, Some(12.0)) retains entry TP",
-    )?;
-    check(
-        m2.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
-            == Some(QueueAbortReason::OracleToxic),
-        "M2 must abort resting queue on u_bps=-0.6 as OracleToxic",
-    )?;
-    check(
-        m0.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
-            .is_none(),
-        "M0 must stay disjoint from M1/M2/M3 on u_bps=-0.6",
-    )?;
-
-    // M3: V1.3 M3_M2_STEROIDS_12 (UnifiedReplace TP 10-16 bps, 3 hooks + Option A+ + surgical pruning + C01 fix)
-    let m3 = policy_for(ArmId::M3M2Steroids12);
-    check(
-        m3.allowed_symbols() == STANDARD_12 && m2.allowed_symbols() == STANDARD_12,
-        "M2 and M3 allowed_symbols must stay pinned to STANDARD_12",
+        m3.allowed_symbols() == STANDARD_12,
+        "M3Ref allowed_symbols must stay pinned to STANDARD_12",
     )?;
     check(
         m3.spec().exit_mode == ExitMode::PassiveTp(TpPlacementMode::UnifiedReplace)
-            && m3.spec().name == "M3_M2_STEROIDS_12",
-        "M3 exit_mode must be PassiveTp(UnifiedReplace)",
+            && m3.spec().name == "M3_REF",
+        "M3Ref exit_mode must be PassiveTp(UnifiedReplace) with name M3_REF",
     )?;
     check(
         m3.tp_placement_mode() == Some(TpPlacementMode::UnifiedReplace),
-        "M3 tp_placement_mode must be UnifiedReplace",
+        "M3Ref tp_placement_mode must be UnifiedReplace",
     )?;
     check_opt_close(
         m3.resolve_tp_bps(20.0, None),
         Some(12.0),
         1e-12,
-        "M3 resolve_tp_bps(20.0, None)",
+        "M3Ref resolve_tp_bps(20.0, None)",
     )?;
     check_opt_close(
         m3.resolve_tp_bps(30.0, Some(12.0)),
         Some(12.0),
         1e-12,
-        "M3 resolve_tp_bps(30.0, Some(12.0))",
+        "M3Ref resolve_tp_bps(30.0, Some(12.0))",
     )?;
     check(
         m3.funding_indexed_tp()
@@ -385,22 +316,87 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             && (m3.min_entry_clip_ratio() - 0.50).abs() < 1e-12
             && m3.uses_treasury_option_a_plus()
             && m3.uses_surgical_pruning_v13()
-            && m3.vault_dir_name() == "M3_M2Steroids12",
-        "M3 V1.3 hooks, treasury, pruning, and vault_dir_name must all be active",
+            && m3.uses_emergency_pruning_2a_2b()
+            && m3.cycle_flush_variant().is_none()
+            && m3.vault_dir_name() == "M3_Ref",
+        "M3Ref V1.3.1 hooks, Option A+, pruning, and M3_Ref vault_dir_name must all be active",
     )?;
     check(
-        m3.check_entry(&m2_zero_oracle, 0, 0, false)
+        m3.check_entry(&m1_zero_oracle, 0, 0, false)
             == Err(EntryVeto {
                 layer: VetoLayer::Oracle,
                 is_imbalance_penalty: false,
             }),
-        "M3 must reject u_bps=0.0 as Oracle",
+        "M3Ref must reject u_bps=0.0 as Oracle",
     )?;
     check(
         m3.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
             == Some(QueueAbortReason::OracleToxic),
-        "M3 must abort queue on u_bps=-0.6",
+        "M3Ref must abort queue on u_bps=-0.6",
     )?;
+
+    // M4_REF + Cycle arms: Option A+ disabled & L2A/L2B emergency pruning disabled on Cycle arms
+    let m4 = policy_for(ArmId::M4Ref);
+    check(
+        m4.spec().name == "M4_REF"
+            && m4.allowed_symbols() == UNIVERSE_18
+            && m4.vault_dir_name() == "M4_Ref"
+            && m4.uses_treasury_option_a_plus()
+            && m4.uses_emergency_pruning_2a_2b()
+            && m4.cycle_flush_variant().is_none(),
+        "M4Ref must expose UNIVERSE_18, Option A+, emergency pruning, and M4_Ref vault",
+    )?;
+    for (arm, dir, expected_var, syms) in [
+        (
+            ArmId::M1CycleV1,
+            "M1_CycleV1",
+            CycleFlushVariant::V1,
+            &HIVOL_12[..],
+        ),
+        (
+            ArmId::M1CycleV2,
+            "M1_CycleV2",
+            CycleFlushVariant::V2,
+            &HIVOL_12[..],
+        ),
+        (
+            ArmId::M1CycleV3,
+            "M1_CycleV3",
+            CycleFlushVariant::V3,
+            &HIVOL_12[..],
+        ),
+        (
+            ArmId::M4CycleV1,
+            "M4_CycleV1",
+            CycleFlushVariant::V1,
+            &UNIVERSE_18[..],
+        ),
+        (
+            ArmId::M4CycleV2,
+            "M4_CycleV2",
+            CycleFlushVariant::V2,
+            &UNIVERSE_18[..],
+        ),
+        (
+            ArmId::M4CycleV3,
+            "M4_CycleV3",
+            CycleFlushVariant::V3,
+            &UNIVERSE_18[..],
+        ),
+    ] {
+        let p = policy_for(arm);
+        check(
+            p.vault_dir_name() == dir
+                && p.allowed_symbols() == syms
+                && p.cycle_flush_variant() == Some(expected_var)
+                && !p.uses_treasury_option_a_plus()
+                && p.uses_surgical_pruning_v13()
+                && !p.uses_emergency_pruning_2a_2b()
+                && p.check_entry(&m1_imb_pass, 3, 0, false).is_ok(),
+            &format!("{arm:?} must keep L0/L1+C01, disable Option A+/2A-2B, and match {dir}"),
+        )?;
+    }
+
     let mut sprt_abort = SprtTracker::new();
     check(
         sprt_abort.evaluate(-11.0, 10.0, 1_000_000_000, 1_000_000_000)
@@ -414,7 +410,7 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
     )?;
     check(
         m3.telemetry_sl_bps(&SprtTracker::new(), 20.0).is_none(),
-        "M3 passive TP has no SPRT telemetry SL",
+        "M3Ref passive TP has no SPRT telemetry SL",
     )?;
 
     Ok(())
@@ -425,7 +421,7 @@ struct MockM4Policy;
 impl ArmPolicy for MockM4Policy {
     fn spec(&self) -> ArmSpec {
         ArmSpec {
-            id: ArmId::M2GreenOptSv,
+            id: ArmId::M3Ref,
             name: "M4_18_PAIRS_MOCK",
             symbol_mask: SymbolMask::from_count(18),
             exit_mode: ExitMode::PassiveTp(TpPlacementMode::UnifiedReplace),
@@ -442,7 +438,7 @@ impl ArmPolicy for MockM4Policy {
         n_short: usize,
         busy: bool,
     ) -> Result<(), EntryVeto> {
-        policy_for(ArmId::M2GreenOptSv).check_entry(sig, n_long, n_short, busy)
+        policy_for(ArmId::M3Ref).check_entry(sig, n_long, n_short, busy)
     }
 
     fn should_abort_queue(
@@ -454,12 +450,12 @@ impl ArmPolicy for MockM4Policy {
         u_bps: f64,
         bin_tfi_5s: f64,
     ) -> Option<QueueAbortReason> {
-        policy_for(ArmId::M2GreenOptSv)
+        policy_for(ArmId::M3Ref)
             .should_abort_queue(side, q_ahead_e8, q_init_e8, ofi_l1, u_bps, bin_tfi_5s)
     }
 
     fn resolve_tp_bps(&self, sigma_60s_bps: f64, existing_tp_bps: Option<f64>) -> Option<f64> {
-        policy_for(ArmId::M2GreenOptSv).resolve_tp_bps(sigma_60s_bps, existing_tp_bps)
+        policy_for(ArmId::M3Ref).resolve_tp_bps(sigma_60s_bps, existing_tp_bps)
     }
 
     fn evaluate_active_exit(
@@ -470,17 +466,11 @@ impl ArmPolicy for MockM4Policy {
         held_ns: i64,
         now_ns: i64,
     ) -> Option<ExitReason> {
-        policy_for(ArmId::M2GreenOptSv).evaluate_active_exit(
-            sprt,
-            ret_bps,
-            sigma_60s_bps,
-            held_ns,
-            now_ns,
-        )
+        policy_for(ArmId::M3Ref).evaluate_active_exit(sprt, ret_bps, sigma_60s_bps, held_ns, now_ns)
     }
 
     fn telemetry_sl_bps(&self, sprt: &SprtTracker, sigma_60s_bps: f64) -> Option<f64> {
-        policy_for(ArmId::M2GreenOptSv).telemetry_sl_bps(sprt, sigma_60s_bps)
+        policy_for(ArmId::M3Ref).telemetry_sl_bps(sprt, sigma_60s_bps)
     }
 }
 
@@ -510,16 +500,21 @@ fn future_m4_18_pairs_plugin_readiness() -> TestResult {
             (0..12).all(|idx| arm_mask.contains(idx)),
             "all registered arms must allow indices 0..12",
         )?;
-        if policy.spec().id == ArmId::M4M2Steroids18 {
-            check(
+        match policy.spec().id {
+            ArmId::M4Ref | ArmId::M4CycleV1 | ArmId::M4CycleV2 | ArmId::M4CycleV3 => check(
                 (0..18).all(|idx| arm_mask.contains(idx)) && !arm_mask.contains(18),
-                "M4 must allow indices 0..18 and reject 18 in O(1)",
-            )?;
-        } else {
-            check(
-                (12..18).all(|idx| !arm_mask.contains(idx)),
-                "M0..M3 must reject indices 12..18 in O(1)",
-            )?;
+                "M4 family must allow indices 0..18 and reject 18 in O(1)",
+            )?,
+            ArmId::M3Ref
+            | ArmId::M1Ref
+            | ArmId::M1CycleV1
+            | ArmId::M1CycleV2
+            | ArmId::M1CycleV3 => {
+                check(
+                    (12..18).all(|idx| !arm_mask.contains(idx)),
+                    "M1/M3 families must reject indices 12..18 in O(1)",
+                )?;
+            }
         }
     }
 

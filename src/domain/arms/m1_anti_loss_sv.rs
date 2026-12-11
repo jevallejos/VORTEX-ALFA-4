@@ -5,15 +5,14 @@ use crate::domain::arms::{ArmPolicy, ArmSpec, EntryVeto};
 use crate::domain::signals::ablation_types::{ArmId, EntrySignal, ExitReason, QueueAbortReason};
 use crate::domain::types::Side;
 
-/// V1.3 M1 arm (`M1_M2_STEROIDS_HIVOL`): shared `M2SteroidsConfig` + Option A+ + surgical pruning on `HIVOL_12`.
-pub struct M1M2SteroidsHiVolPolicy;
+/// V1.3.1 / V4 reference HiVol arm (`M1_REF`): shared `M2SteroidsConfig` + Option A+ + surgical pruning on `HIVOL_12`.
+pub struct M1RefPolicy;
 
-pub static M1_POLICY: M1M2SteroidsHiVolPolicy = M1M2SteroidsHiVolPolicy;
+pub static M1_POLICY: M1RefPolicy = M1RefPolicy;
 
-const M1_CFG: M2SteroidsConfig =
-    M2SteroidsConfig::hivol_12(ArmId::M1M2SteroidsHiVol, "M1_M2_STEROIDS_HIVOL");
+const M1_CFG: M2SteroidsConfig = M2SteroidsConfig::hivol_12(ArmId::M1Ref, "M1_REF");
 
-impl ArmPolicy for M1M2SteroidsHiVolPolicy {
+impl ArmPolicy for M1RefPolicy {
     fn spec(&self) -> ArmSpec {
         M1_CFG.spec()
     }

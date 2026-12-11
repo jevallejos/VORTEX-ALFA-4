@@ -97,7 +97,7 @@ class KlinesCache:
 
     def _fetch_bybit(self, sym: str, bybit_iv: str, limit: int) -> list[dict[str, Any]]:
         query = urllib.parse.urlencode({"category": "linear", "symbol": sym, "interval": bybit_iv, "limit": limit})
-        req = urllib.request.Request(f"https://api.bybit.com/v5/market/kline?{query}", headers={"User-Agent": "VORTEX-ALFA-3/1.3"})
+        req = urllib.request.Request(f"https://api.bybit.com/v5/market/kline?{query}", headers={"User-Agent": "VORTEX-ALFA-4/4.0"})
         with urllib.request.urlopen(req, timeout=self.bybit_timeout_s) as resp:
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
         if not isinstance(payload, dict) or payload.get("retCode") != 0:

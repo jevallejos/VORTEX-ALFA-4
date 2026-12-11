@@ -3,16 +3,17 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::application::ablation_forensics::{SymbolArmBreakdown, VaultSymbolRegime};
 use crate::application::{
     ablation_forensics::SpecRegistry, ablation_hooks::ClosedTradeBundle, ablation_metrics::*,
     ablation_policy::*, ablation_telemetry::*, ablation_vault::AblationVaultHub,
     ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, universes::ORACLE_SYMBOL, ArmPolicy};
-use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_signals::SignalEngine;
-use crate::domain::signals::ablation_types::*;
-use crate::domain::treasury::TreasurySnapshot;
+use crate::domain::{
+    cycle_flush::CycleFlushTelemetry, error::DomainError, signals::ablation_signals::SignalEngine,
+    signals::ablation_types::*, treasury::TreasurySnapshot,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TierFillRatioCurve {
@@ -42,20 +43,6 @@ impl TierFillRatioCurve {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SymbolArmBreakdown {
-    pub symbol: String,
-    pub trades: u64,
-    pub wins: u64,
-    pub losses: u64,
-    pub gross_e8: i128,
-    pub fees_e8: i128,
-    pub funding_e8: i128,
-    pub net_e8: i128,
-    pub stub_fills: u64,
-    pub mean_fill_ratio: f64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultTreasuryTierSummary {
     pub tier: CapitalTier,
     pub sinking_fund_e8: i128,
@@ -69,24 +56,33 @@ pub struct VaultTreasuryTierSummary {
     pub prunes_anti_stub: u64,
     pub prunes_breakeven_decay: u64,
     pub prunes_emergency: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_flush: Option<CycleFlushTelemetry>,
 }
 
 impl VaultTreasuryTierSummary {
-    pub fn from_snap(tier: CapitalTier, tr: Option<TreasurySnapshot>, prunes: [u64; 3]) -> Self {
+    pub fn from_snap(
+        s: &ArmMetricsSnapshot,
+        tr: Option<TreasurySnapshot>,
+        prunes: [u64; 3],
+    ) -> Self {
         let t = tr.as_ref();
+        let (vl, comp, clip, phase, sweeps) =
+            extract_tier_vault_fields(s.tier, t, s.cycle_flush.as_ref());
         Self {
-            tier,
+            tier: s.tier,
             sinking_fund_e8: t.map_or(0, |x| x.sinking_fund_e8),
             vault_pending_e8: t.map_or(0, |x| x.vault_pending_e8),
-            vault_locked_e8: t.map_or(0, |x| x.vault_locked_e8),
-            compound_e8: t.map_or(0, |x| x.compound_e8),
+            vault_locked_e8: vl,
+            compound_e8: comp,
             deficit_e8: t.map_or(0, |x| x.deficit_e8),
-            effective_clip_e8: t.map_or_else(|| tier.target_clip_e8(), |x| x.effective_clip_e8),
-            treasury_phase: t.map_or_else(|| "None".to_string(), |x| x.phase.as_str().to_string()),
-            sweeps_count: t.map_or(0, |x| x.sweeps_count),
+            effective_clip_e8: clip,
+            treasury_phase: phase,
+            sweeps_count: sweeps,
             prunes_anti_stub: prunes[0],
             prunes_breakeven_decay: prunes[1],
             prunes_emergency: prunes[2],
+            cycle_flush: s.cycle_flush.clone(),
         }
     }
 }
@@ -130,13 +126,12 @@ pub struct VaultSummaryAll {
 pub(crate) fn collect_treasury_snaps(
     arms: &[ArmRuntime],
 ) -> BTreeMap<(ArmId, CapitalTier), TreasurySnapshot> {
-    arms.iter()
-        .filter_map(|a| {
-            a.ledger
-                .treasury_snapshot()
-                .map(|s| ((a.ledger.arm, a.ledger.tier), s))
-        })
-        .collect()
+    let f = |a: &ArmRuntime| {
+        a.ledger
+            .treasury_snapshot()
+            .map(|s| ((a.ledger.arm, a.ledger.tier), s))
+    };
+    arms.iter().filter_map(f).collect()
 }
 
 pub(crate) fn build_arm_summary(
@@ -147,11 +142,11 @@ pub(crate) fn build_arm_summary(
     tr_snaps: &BTreeMap<(ArmId, CapitalTier), TreasurySnapshot>,
     tier_prunes: &BTreeMap<CapitalTier, [u64; 3]>,
 ) -> VaultArmSummary {
-    let (run_id, arm, dname) = meta;
-    let def = FillRatioAccum::default();
+    let (run_id, arm, dname, def) = (meta.0, meta.1, meta.2, FillRatioAccum::default());
     let ts: Vec<_> = sp.iter().filter(|p| p.arm == arm).cloned().collect();
-    let fc = TierFillRatioCurve::from_acc;
-    let get = |t| tier_fills.get(&t).unwrap_or(&def);
+    let (fc, get) = (TierFillRatioCurve::from_acc, |t| {
+        tier_fills.get(&t).unwrap_or(&def)
+    });
     let fill_ratio_curve = if ts.is_empty() {
         tier_fills.iter().map(|(&t, st)| fc(t, st)).collect()
     } else {
@@ -161,7 +156,7 @@ pub(crate) fn build_arm_summary(
         .iter()
         .map(|s| {
             let pr = tier_prunes.get(&s.tier).copied().unwrap_or([0; 3]);
-            VaultTreasuryTierSummary::from_snap(s.tier, tr_snaps.get(&(arm, s.tier)).copied(), pr)
+            VaultTreasuryTierSummary::from_snap(s, tr_snaps.get(&(arm, s.tier)).copied(), pr)
         })
         .collect();
     let by_symbol = by_sym
@@ -207,13 +202,8 @@ pub(crate) fn build_pulse_from_arms(
     for a in arms {
         snapshots.push(a.snapshot(books, None)?);
         let env = (books, specs, sig_eng, r_ev.0);
-        open_positions.extend(build_open_positions(
-            &a.ledger,
-            &a.fifo,
-            &a.green_tp,
-            a.policy,
-            env,
-        )?);
+        let op = build_open_positions(&a.ledger, &a.fifo, &a.green_tp, a.policy, env)?;
+        open_positions.extend(op);
     }
     Ok(AblationPulse {
         ts_ns: r_ev.0,
@@ -275,10 +265,8 @@ pub(crate) fn sweep_arm_and_log(
     books: &BboMap,
     ts_ns: i64,
 ) -> Result<(), DomainError> {
-    if let Some(sw) = arm.ledger.try_sweep_vault(books, ts_ns)? {
-        if let Some(v) = vaults {
-            v.on_vault_sweep(arm_idx, arm.ledger.tier, &sw)?;
-        }
+    if let (Some(sw), Some(v)) = (arm.ledger.try_sweep_vault(books, ts_ns)?, vaults) {
+        v.on_vault_sweep(arm_idx, arm.ledger.tier, &sw)?;
     }
     Ok(())
 }
@@ -288,15 +276,14 @@ pub(crate) fn dispatch_entry_signal(
     sig: Option<EntrySignal>,
     sym_idx: Option<usize>,
     specs: &SpecMap,
-    bin_spread: &BTreeMap<String, f64>,
+    bin_sp: &BTreeMap<String, f64>,
     ts: Ts,
 ) {
     if let (Some(sig), Some(si)) = (sig, sym_idx) {
         if let Some(sp) = specs.get(&sig.symbol) {
-            let bsp = bin_spread.get(&sig.symbol).copied().unwrap_or(0.0);
-            for arm in arms {
-                arm.try_entry_signal(si, &sig, sp, ts, bsp);
-            }
+            let bsp = bin_sp.get(&sig.symbol).copied().unwrap_or(0.0);
+            arms.iter_mut()
+                .for_each(|a| a.try_entry_signal(si, &sig, sp, ts, bsp));
         }
     }
 }
@@ -309,15 +296,17 @@ pub(crate) fn sync_spec_masks(
     vaults: Option<&mut AblationVaultHub>,
     policies: &[&'static dyn ArmPolicy],
 ) {
-    if let LiveEvent::Spec { symbol, .. } = ev {
-        if let Some(sp) = specs.get(symbol) {
-            reg.register(sp);
-            for a in arms {
-                a.active_mask = build_mask_for_list(reg.specs(), a.policy.allowed_symbols());
-            }
-            if let Some(v) = vaults {
-                v.sync_masks(reg.specs(), reg.symbols(), policies);
-            }
+    let sp_opt = match ev {
+        LiveEvent::Spec { symbol, .. } => specs.get(symbol),
+        _ => None,
+    };
+    if let Some(sp) = sp_opt {
+        reg.register(sp);
+        for a in arms {
+            a.active_mask = build_mask_for_list(reg.specs(), a.policy.allowed_symbols());
+        }
+        if let Some(v) = vaults {
+            v.sync_masks(reg.specs(), reg.symbols(), policies);
         }
     }
 }
@@ -325,19 +314,20 @@ pub(crate) fn sync_spec_masks(
 pub(crate) fn write_latest_state(
     root_dir: &Path,
     run_id: String,
-    seq_ts: (u64, i64),
-    ev_dr: (u64, i128),
+    (pulse_seq, ts_ns): (u64, i64),
+    (events_processed, global_max_abs_drift_e8): (u64, i128),
     s: &[ArmMetricsSnapshot],
     o: &[OpenPositionView],
 ) -> Result<(), DomainError> {
+    let (snapshots, open_positions) = (s.to_vec(), o.to_vec());
     let st = VaultLatestState {
         run_id,
-        pulse_seq: seq_ts.0,
-        ts_ns: seq_ts.1,
-        events_processed: ev_dr.0,
-        global_max_abs_drift_e8: ev_dr.1,
-        snapshots: s.to_vec(),
-        open_positions: o.to_vec(),
+        pulse_seq,
+        ts_ns,
+        events_processed,
+        global_max_abs_drift_e8,
+        snapshots,
+        open_positions,
     };
     write_json_pretty_atomic(&root_dir.join("latest_state.json"), &st)
 }

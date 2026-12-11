@@ -103,15 +103,14 @@ impl SprtTracker {
     }
 }
 
-/// V1.3 M3 arm (`M3_M2_STEROIDS_12`): M2 Green Opt core + C01 fix + 3 V1.3 hooks + Option A+ + surgical pruning.
-pub struct M3M2Steroids12Policy;
+/// V1.3.1 / V4 reference 12-pair arm (`M3_REF`): M2 Green Opt core + C01 fix + 3 V1.3 hooks + Option A+ + surgical pruning.
+pub struct M3RefPolicy;
 
-pub static M3_POLICY: M3M2Steroids12Policy = M3M2Steroids12Policy;
+pub static M3_POLICY: M3RefPolicy = M3RefPolicy;
 
-const M3_CFG: M2SteroidsConfig =
-    M2SteroidsConfig::standard_12(ArmId::M3M2Steroids12, "M3_M2_STEROIDS_12");
+const M3_CFG: M2SteroidsConfig = M2SteroidsConfig::standard_12(ArmId::M3Ref, "M3_REF");
 
-impl ArmPolicy for M3M2Steroids12Policy {
+impl ArmPolicy for M3RefPolicy {
     fn spec(&self) -> ArmSpec {
         ArmSpec {
             symbol_mask: SymbolMask::all_standard_12(),

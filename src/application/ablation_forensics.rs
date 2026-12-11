@@ -9,8 +9,30 @@ use crate::application::ablation_telemetry::{ClosedTradeRecord, LedgerClose};
 use crate::domain::arms::SymbolMask;
 use crate::domain::signals::ablation_types::*;
 use crate::domain::treasury::TreasurySnapshot;
-use crate::domain::types::BPS_PER_UNIT;
+use crate::domain::types::{Side, BPS_PER_UNIT, SCALE_E8};
 use ExitReason::IsolatedLiquidation;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymbolArmBreakdown {
+    pub symbol: String,
+    pub trades: u64,
+    pub wins: u64,
+    pub losses: u64,
+    pub gross_e8: i128,
+    pub fees_e8: i128,
+    pub funding_e8: i128,
+    pub net_e8: i128,
+    pub stub_fills: u64,
+    pub mean_fill_ratio: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VaultSymbolRegime {
+    pub symbol: String,
+    pub spread_bps: f64,
+    pub sigma_60s_bps: f64,
+    pub spread_bin_bps: f64,
+}
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EntryMicroContext {
@@ -56,6 +78,8 @@ pub struct ClosedTradeBundle {
     pub treasury: Option<TreasurySnapshot>,
     #[serde(default)]
     pub prune_rule: PruneRule,
+    #[serde(default)]
+    pub vault_locked_e8: i128,
 }
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -87,6 +111,16 @@ fn mk_meta(p: PendingEntryMeta, ts: i64) -> PositionForensicMeta {
 }
 
 impl ForensicTracker {
+    pub fn record_entry_micro(
+        &mut self,
+        s: &EntrySignal,
+        sp: &InstrumentSpecE8,
+        sb: f64,
+        meta: (i64, usize, i64, i128),
+    ) {
+        let micro = build_entry_micro_context(s, sp, sb, meta.0, meta.1);
+        self.record_entry_sent(&s.symbol, meta.2, meta.3, micro);
+    }
     pub fn record_entry_sent(&mut self, s: &str, ts: i64, tgt: i128, m: EntryMicroContext) {
         self.pending_entry
             .insert(s.to_owned(), PendingEntryMeta(ts, tgt, m));
@@ -151,7 +185,34 @@ impl ForensicTracker {
             forensics: f,
             treasury,
             prune_rule,
+            vault_locked_e8: 0,
         }
+    }
+}
+
+pub fn compute_entry_order(
+    s: &EntrySignal,
+    sp: &InstrumentSpecE8,
+    free: i128,
+    target_clip: i128,
+    min_clip_ok: bool,
+) -> Option<Result<(i64, i64, i128), ()>> {
+    let is_l = s.side == Side::Long;
+    let px = sp.quantize_price([s.ask_e8, s.bid_e8][usize::from(is_l)], !is_l);
+    if !((is_l && px < s.ask_e8) || (!is_l && px > s.bid_e8)) || free <= 0 || px <= 0 {
+        return None;
+    }
+    if !min_clip_ok {
+        return Some(Err(()));
+    }
+    let cap = target_clip.min(free.saturating_mul(LEVERAGE_X));
+    let cs = cap.saturating_mul(SCALE_E8) / i128::from(px);
+    let q = sp.quantize_qty_floor(cs.min(i128::from(i64::MAX)) as i64);
+    let ord_not = InstrumentSpecE8::notional_e8(px, q);
+    if !sp.meets_min_notional(px, q) || (ord_not / LEVERAGE_X) > free {
+        Some(Err(()))
+    } else {
+        Some(Ok((px, q, ord_not)))
     }
 }
 

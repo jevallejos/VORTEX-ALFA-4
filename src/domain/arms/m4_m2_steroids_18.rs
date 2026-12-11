@@ -5,15 +5,14 @@ use crate::domain::arms::{ArmPolicy, ArmSpec, EntryVeto};
 use crate::domain::signals::ablation_types::{ArmId, EntrySignal, ExitReason, QueueAbortReason};
 use crate::domain::types::Side;
 
-/// V1.3 M4 arm (`M4_M2_STEROIDS_18`): shared `M2SteroidsConfig` + Option A+ + pruning on `UNIVERSE_18`.
-pub struct M4M2Steroids18Policy;
+/// V1.3.1 / V4 reference 18-pair arm (`M4_REF`): shared `M2SteroidsConfig` + Option A+ + pruning on `UNIVERSE_18`.
+pub struct M4RefPolicy;
 
-pub static M4_POLICY: M4M2Steroids18Policy = M4M2Steroids18Policy;
+pub static M4_POLICY: M4RefPolicy = M4RefPolicy;
 
-const M4_CFG: M2SteroidsConfig =
-    M2SteroidsConfig::universe_18(ArmId::M4M2Steroids18, "M4_M2_STEROIDS_18");
+const M4_CFG: M2SteroidsConfig = M2SteroidsConfig::universe_18(ArmId::M4Ref, "M4_REF");
 
-impl ArmPolicy for M4M2Steroids18Policy {
+impl ArmPolicy for M4RefPolicy {
     fn spec(&self) -> ArmSpec {
         M4_CFG.spec()
     }

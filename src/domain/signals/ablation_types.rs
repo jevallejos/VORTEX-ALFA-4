@@ -2,7 +2,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::cycle_flush::CycleFlushTelemetry;
 use crate::domain::error::DomainError;
+pub use crate::domain::signals::ablation_enums::*;
 use crate::domain::types::{Side, SCALE_E8};
 
 pub const OPERABLE_SYMBOLS: [&str; 12] = [
@@ -30,33 +32,6 @@ pub const LIQUIDATION_ADVERSE_BPS: f64 = -1944.5;
 
 pub fn operable_symbol_index(symbol: &str) -> Option<usize> {
     OPERABLE_SYMBOLS.iter().position(|&s| s == symbol)
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum ArmId {
-    M0Gen2Sv,
-    M1M2SteroidsHiVol,
-    M2GreenOptSv,
-    M3M2Steroids12,
-    M4M2Steroids18,
-}
-impl ArmId {
-    pub const ALL: [Self; 5] = [
-        Self::M0Gen2Sv,
-        Self::M1M2SteroidsHiVol,
-        Self::M2GreenOptSv,
-        Self::M3M2Steroids12,
-        Self::M4M2Steroids18,
-    ];
-    pub const fn as_str(self) -> &'static str {
-        [
-            "M0_GEN2_SV",
-            "M1_M2_STEROIDS_HIVOL",
-            "M2_GREEN_OPT_SV",
-            "M3_M2_STEROIDS_12",
-            "M4_M2_STEROIDS_18",
-        ][self as usize]
-    }
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -239,32 +214,6 @@ macro_rules! impl_ev_meta {
 }
 impl_ev_meta!(Spec, BookL2, Trade, FundingTick, OracleBbo, OracleTrade);
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum VetoLayer {
-    Oracle,
-    Hawkes,
-    Friction,
-    BtcGuard,
-    SlotCap,
-}
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum QueueAbortReason {
-    OracleToxic,
-    AdverseQueueDepletion,
-}
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum ExitReason {
-    TakeProfitSv,
-    SprtAbort,
-    DynamicStop,
-    Timeout180s,
-    TrailingMfe,
-    PruneAntiStub,
-    PruneEmergency,
-    IsolatedLiquidation,
-    EndOfStreamMtm,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EntrySignal {
     pub symbol: String,
@@ -286,30 +235,6 @@ pub struct EntrySignal {
     pub ask_e8: i64,
     pub bid_qty_e8: i64,
     pub ask_qty_e8: i64,
-}
-
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VetoCounts {
-    pub oracle: u64,
-    pub hawkes: u64,
-    pub friction: u64,
-    pub btc_guard: u64,
-    pub slot_cap: u64,
-    pub imbalance_penalty: u64,
-}
-impl VetoCounts {
-    pub fn increment(&mut self, layer: VetoLayer) {
-        match layer {
-            VetoLayer::Oracle => self.oracle += 1,
-            VetoLayer::Hawkes => self.hawkes += 1,
-            VetoLayer::Friction => self.friction += 1,
-            VetoLayer::BtcGuard => self.btc_guard += 1,
-            VetoLayer::SlotCap => self.slot_cap += 1,
-        }
-    }
-    pub const fn total(&self) -> u64 {
-        self.oracle + self.hawkes + self.friction + self.btc_guard + self.slot_cap
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -346,4 +271,6 @@ pub struct ArmMetricsSnapshot {
     pub markout_5s_bps: f64,
     pub markout_15s_bps: f64,
     pub veto_breakdown: VetoCounts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_flush: Option<CycleFlushTelemetry>,
 }

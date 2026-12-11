@@ -1,26 +1,15 @@
-"""Standalone offline HTML templates for / (5-tab observatory) and /legacy."""
+"""Standalone offline HTML templates for / (5-tab V4 Cycle-Flush observatory) and /legacy."""
 
 from __future__ import annotations
 
+from . import V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS
 from .ui_app_js import APP_JS, COMMON_JS, LEGACY_JS
 from .ui_charts_js import CHARTS_JS
 from .ui_styles import COMMON_CSS
 
-_TIERS: tuple[tuple[str, str], ...] = (
-    ("Micro64", "$64 (Micro64)"),
-    ("Tier200", "$200 (Tier200)"),
-    ("Tier500", "$500 (Tier500)"),
-    ("Tier1000", "$1,000 (Tier1000)"),
-    ("Control2000", "$2,000 (Control2000)"),
-)
-
-_ARMS: tuple[tuple[str, str], ...] = (
-    ("M0Gen2Sv", "M0 - M0Gen2Sv"),
-    ("M1M2SteroidsHiVol", "M1 - M1M2SteroidsHiVol"),
-    ("M2GreenOptSv", "M2 - M2GreenOptSv"),
-    ("M3M2Steroids12", "M3 - M3M2Steroids12"),
-    ("M4M2Steroids18", "M4 - M4M2Steroids18"),
-)
+_TIER_LBL_MAP = {t: f"{lbl} ({t})" for t, lbl, _ in V4_TIERS}
+_DEFAULT_TIERS: tuple[tuple[str, str], ...] = tuple((t, _TIER_LBL_MAP[t]) for t in V4_DEFAULT_TIERS)
+_ARMS: tuple[tuple[str, str], ...] = tuple((a, f"{sh} - {a}") for a, _, sh, *_ in V4_ARMS)
 
 
 def _options(items: tuple[tuple[str, str], ...], default_val: str) -> str:
@@ -53,13 +42,14 @@ def _audit_box() -> str:
 
 
 def render_dashboard_html() -> str:
-    """Return full standalone offline HTML for the 5-tab V1.3 observatory (/)."""
-    tier_opts = _options(_TIERS, "Micro64")
-    arm_opts = _options(_ARMS, "M3M2Steroids12")
-    body = f"""{_head("VORTEX-ALFA-3 V1.3 // Observatorio Forense (:8793)")}
+    """Return full standalone offline HTML for the 5-tab V4 Cycle-Flush observatory (/)."""
+    tier_opts = _options(_DEFAULT_TIERS, "Micro64")
+    arm_opts = _options(_ARMS, "M1CycleV3")
+    hm_cols = "".join(f'<th scope="col">{t} ({_TIER_LBL_MAP[t].split(" ")[0]})</th>' for t in V4_DEFAULT_TIERS)
+    body = f"""{_head("VORTEX-ALFA-4 // Observatorio Forense de Ciclos (:8794)")}
 <header class="topbar">
   <div class="brand">
-    <h1>VORTEX-ALFA-3 V1.3 // OBSERVATORIO FORENSE :8793</h1>
+    <h1>VORTEX-ALFA-4 // OBSERVATORIO FORENSE DE CICLOS :8794</h1>
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
@@ -83,9 +73,9 @@ def render_dashboard_html() -> str:
 {_audit_box()}
 <main id="mainContent">
   <div role="tablist" aria-label="Vistas del Observatorio Forense" class="tablist">
-    <button type="button" role="tab" id="t-tab1" aria-selected="true" tabindex="0" data-tab="tab1">1. Centro de Mando (5x5)</button>
+    <button type="button" role="tab" id="t-tab1" aria-selected="true" tabindex="0" data-tab="tab1">1. Centro de Mando (9 Brazos)</button>
     <button type="button" role="tab" id="t-tab2" aria-selected="false" tabindex="-1" data-tab="tab2">2. Velas OHLC y Posiciones</button>
-    <button type="button" role="tab" id="t-tab3" aria-selected="false" tabindex="-1" data-tab="tab3">3. Tesoreria A+ y Poda</button>
+    <button type="button" role="tab" id="t-tab3" aria-selected="false" tabindex="-1" data-tab="tab3">3. Ciclos Flush, Tesoreria A+ y Poda</button>
     <button type="button" role="tab" id="t-tab4" aria-selected="false" tabindex="-1" data-tab="tab4">4. Trades y Capacidad FIFO</button>
     <button type="button" role="tab" id="t-tab5" aria-selected="false" tabindex="-1" data-tab="tab5">5. Meta $64-&gt;$95 y Epistemica</button>
   </div>
@@ -93,13 +83,13 @@ def render_dashboard_html() -> str:
   <section role="tabpanel" id="p-tab1" aria-labelledby="t-tab1">
     <div class="card-sec">
       <div class="sec-head">
-        <h2>Comparativa 5 Brazos Independientes &mdash; <span id="t1CapLbl">Micro64 ($64)</span></h2>
+        <h2>Comparativa 9 Brazos Independientes &mdash; <span id="t1CapLbl">Micro64 ($64)</span></h2>
         <span class="sub">Clic en una fila para seleccionar ese brazo</span>
       </div>
-      <div tabindex="0" role="region" aria-label="Tabla de 5 brazos por capital" class="table-wrap">
+      <div tabindex="0" role="region" aria-label="Tabla de 9 brazos por capital" class="table-wrap">
         <table>
           <thead><tr>
-            <th scope="col" class="l">Brazo</th><th scope="col">OpWallet ($)</th><th scope="col">VaultLocked ($)</th>
+            <th scope="col" class="l">Brazo</th><th scope="col" class="l">Variante</th><th scope="col">OpWallet ($)</th><th scope="col">VaultLocked ($)</th>
             <th scope="col">uPnL ($ / % Cap)</th><th scope="col">E_total_MTM ($ / %)</th><th scope="col">Neto Realizado ($)</th>
             <th scope="col">Trades</th><th scope="col">WinRate</th><th scope="col">Liq</th>
             <th scope="col">Slots (L/S)</th><th scope="col">Drift</th>
@@ -110,25 +100,38 @@ def render_dashboard_html() -> str:
     </div>
     <div class="card-sec">
       <div class="sec-head">
-        <h2>Matriz Heatmap 5x5 (5 Brazos &times; 5 Capitales)</h2>
-        <span class="sub">Clic en cualquier celda para saltar a (Brazo, Capital)</span>
+        <h2>Telemetria en Vivo Cycle-Flush &mdash; <span id="t1CycLbl">Micro64 ($64)</span></h2>
+        <span class="sub">Estado de ciclo, umbral theta, ratio de rojas y limbo post-24h</span>
       </div>
-      <div tabindex="0" role="region" aria-label="Matriz 5x5 de rentabilidad MTM" class="table-wrap">
+      <div tabindex="0" role="region" aria-label="Telemetria en vivo de ciclos cycle-flush" class="table-wrap">
         <table>
           <thead><tr>
-            <th scope="col" class="l">Brazo</th><th scope="col">Micro64 ($64)</th><th scope="col">Tier200 ($200)</th>
-            <th scope="col">Tier500 ($500)</th><th scope="col">Tier1000 ($1k)</th><th scope="col">Control2000 ($2k)</th>
+            <th scope="col" class="l">Brazo</th><th scope="col" class="l">Estado</th><th scope="col">Ciclo (h)</th>
+            <th scope="col">G_ciclo ($)</th><th scope="col">Rojas / Costo ($)</th><th scope="col">r% vs theta%</th>
+            <th scope="col">Ciclos</th><th scope="col">Limbo (h)</th><th scope="col">VaultLocked ($)</th><th scope="col">Drift E8</th>
           </tr></thead>
+          <tbody id="cycleBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card-sec">
+      <div class="sec-head">
+        <h2>Matriz Heatmap 9&times;N (9 Brazos &times; Tiers Activos)</h2>
+        <span class="sub">Clic en cualquier celda para saltar a (Brazo, Capital)</span>
+      </div>
+      <div tabindex="0" role="region" aria-label="Matriz 9xN de rentabilidad MTM" class="table-wrap">
+        <table>
+          <thead><tr id="hmHead"><th scope="col" class="l">Brazo</th>{hm_cols}</tr></thead>
           <tbody id="hmBody"></tbody>
         </table>
       </div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Diferenciales Causales</h2><span class="sub">Efecto marginal sobre el capital seleccionado</span></div>
+      <div class="sec-head"><h2>Diferenciales Causales (8 Pares V4)</h2><span class="sub">Efecto marginal sobre el capital seleccionado</span></div>
       <div class="grid-4" id="diffCards"></div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Resumen Meta $64 &rarr; $95 (Micro64)</h2><span class="sub">Clic en tarjeta para abrir Tab 5</span></div>
+      <div class="sec-head"><h2>Resumen Meta $64 &rarr; $95 (9 Brazos en Micro64)</h2><span class="sub">Clic en tarjeta para abrir Tab 5</span></div>
       <div class="grid-5" id="goalStrip"></div>
     </div>
   </section>
@@ -171,16 +174,16 @@ def render_dashboard_html() -> str:
 
   <section role="tabpanel" id="p-tab3" aria-labelledby="t-tab3" hidden>
     <div class="card-sec">
-      <div class="sec-head"><h2>Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Sinking Fund (B_mid 1.25% / B_max 2.50%), Vault Pending (Lote 1.0% W_0), Vault Locked</span></div>
+      <div class="sec-head"><h2>Ciclos Cycle-Flush, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V1/V2/V3 o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
       <div id="treasuryBox"></div>
     </div>
     <div class="card-sec">
       <div class="sec-head"><h2>Log de Eventos del Baul</h2>
         <label class="ctrl-lbl" for="evType">Tipo:
-          <select id="evType"><option value="">(Cualquier evento)</option><option value="vault_sweep">vault_sweep</option><option value="prune_action">prune_action</option><option value="liquidation">liquidation</option><option value="funding_settlement">funding_settlement</option><option value="queue_abort">queue_abort</option></select>
+          <select id="evType"><option value="">(Cualquier evento)</option><option value="cycle_flush">cycle_flush</option><option value="vault_sweep">vault_sweep</option><option value="prune_action">prune_action</option><option value="liquidation">liquidation</option><option value="funding_settlement">funding_settlement</option><option value="queue_abort">queue_abort</option></select>
         </label>
       </div>
-      <div tabindex="0" role="region" aria-label="Eventos de tesoreria, poda y liquidacion" class="table-wrap">
+      <div tabindex="0" role="region" aria-label="Eventos de ciclo flush, tesoreria, poda y liquidacion" class="table-wrap">
         <table>
           <thead><tr>
             <th scope="col" class="l">Hora</th><th scope="col" class="l">Tipo</th><th scope="col" class="l">Par</th>
@@ -221,7 +224,7 @@ def render_dashboard_html() -> str:
       </div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Capacidad FIFO entre los 5 Tiers ($64 &rarr; $2,000)</h2><span class="sub">Fill Ratio %, Stub &lt;15% % y Avg TP bps</span></div>
+      <div class="sec-head"><h2>Capacidad FIFO entre Tiers Activos ($64 &rarr; $2,000)</h2><span class="sub">Fill Ratio %, Stub &lt;15% % y Avg TP bps</span></div>
       <div class="chart-box"><canvas id="fifoCanvas" class="chart sm" aria-label="Grafico de capacidad FIFO por tier"></canvas></div>
       <div tabindex="0" role="region" aria-label="Tabla de capacidad FIFO por tier" class="table-wrap short">
         <table>
@@ -257,12 +260,12 @@ def render_dashboard_html() -> str:
 
 def render_legacy_html() -> str:
     """Return full standalone offline HTML for the compact /legacy classic view."""
-    tier_opts = _options(_TIERS, "Micro64")
-    arm_opts = _options(_ARMS, "M3M2Steroids12")
-    body = f"""{_head("VORTEX-ALFA-3 V1.3 // Vista Clasica /legacy")}
+    tier_opts = _options(_DEFAULT_TIERS, "Micro64")
+    arm_opts = _options(_ARMS, "M1CycleV3")
+    body = f"""{_head("VORTEX-ALFA-4 // Vista Clasica /legacy")}
 <header class="topbar">
   <div class="brand">
-    <h1>VORTEX-ALFA-3 V1.3 // VISTA CLASICA (/legacy)</h1>
+    <h1>VORTEX-ALFA-4 // VISTA CLASICA (/legacy)</h1>
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>

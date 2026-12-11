@@ -1,6 +1,6 @@
-# VORTEX-ALFA-3 — Clean Hexagonal Chassis (`v2.0-clean-core`)
+# VORTEX-ALFA-4 — Cycle-Flush Ablation Lab & Clean Hexagonal Core (`v2.0-clean-core`)
 
-> **Status**: `v2.0-clean-core` Sterile Base | **Remote**: `https://github.com/jevallejos/VORTEX-ALFA-3.git` | **Crate Dependencies**: `3` (`thiserror`, `serde`, `serde_json`) | **Architecture**: Pure Hexagonal Clean DDD (domain-agnostic, zero strategies on `main`, `src/` <= 350 lines/file, 0 `unsafe`, 0 `unwrap`/`expect`/`panic!`, 100% UTF-8 no-BOM + LF-only)
+> **Status**: `VORTEX-ALFA-4` Cycle-Flush Certified (`main`, `DIAGNOSTIC_ABLATION_ONLY`) | **Remote**: `https://github.com/jevallejos/VORTEX-ALFA-4.git` | **Crate Dependencies**: `3` (`thiserror`, `serde`, `serde_json`, `0` dev-deps) | **Architecture**: Pure Hexagonal Clean DDD (`src/` <= 350 lines/file, `MAX_RS = 348`, `0` `unsafe`/`unwrap`/`expect`/`panic!`, 100% UTF-8 no-BOM + LF-only) | **Test Baseline**: `70/70` Rust (`12` suites) + `32/32` Python (`5` suites) | **Multiple Testing**: `M_cum_base = 170` (`t_crit_170 = 4.0175`), `M_cum_ref = 321` (`t_crit = 4.1649`)
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Document | Purpose | Scope |
 |---|---|---|
-| [`INDEX.md`](./INDEX.md) | `VORTEX-ALFA-3` sterile chassis architecture, 4 Laws D, dual statistical judges (League A + League B), CLI quickstart, and disjoint experiment branch registry | `main` entrypoint |
+| [`INDEX.md`](./INDEX.md) | `VORTEX-ALFA-4` Clean Hexagonal Core, 4 Laws D, 9-arm Cycle-Flush module map (`M_cum_ref = 321`, `t_crit = 4.1649`), CLI quickstart, and experiment registry | `main` entrypoint |
 | [`EXP_PAPER_LIVE_ABLATION_64U_REPORT.md`](./EXP_PAPER_LIVE_ABLATION_64U_REPORT.md) | Forensic technical report for `exp/paper-live-ablation-64u` V1.1 (`DIAGNOSTIC_ABLATION_ONLY`, `M0`/`M1`/`M2_GREEN_OPT_SV`/`M3` causal ablation, full-position closed-trade counting, Dual-Clock L1 FIFO, `m_cum_ref = 311`, 60s live smoke & 72h `sniper-tokio` runbook) | `exp/paper-live-ablation-64u` |
 | [`PHASE_V13_CLEAN_FOUNDATION_REPORT.md`](./PHASE_V13_CLEAN_FOUNDATION_REPORT.md) | Forensic technical audit for V1.3 Clean Foundation (`chore/v13-clean-foundation`: modular `src/domain/arms/*` isolation via `ArmPolicy` + `SymbolMask(u64)`, SHA-256 bit-for-bit parity with V1.2, `GLOBAL_MAX_ABS_DRIFT_E8 == 0`, 6/6 blocking gates, and entry criteria for 5 post-72h isolated prompts) | `chore/v13-clean-foundation` |
 | [`PHASE_V13_DEAD_CODE_PURGE_REPORT.md`](./PHASE_V13_DEAD_CODE_PURGE_REPORT.md) | Forensic Pre-0 call-graph audit & cleanliness certification (`chore/v13-clean-foundation`: confirms prior `a3735ad` purge of Tracks 1–17, preserves sterile `v2.0-clean-core` SSOT chassis, catalogs 14 Category C semantic residues, and proves 6/6 blocking gates + bit-exact SHA-256 parity) | `chore/v13-clean-foundation` |
@@ -24,6 +24,7 @@
 | [`PHASE_V13_PROMPT4B_WEB_OBSERVATORY_REPORT.md`](./PHASE_V13_PROMPT4B_WEB_OBSERVATORY_REPORT.md) | Forensic Prompt 4B modular V1.3 5-vault Web Observatory report (`scripts/web_observatory/` 9 modules / 2,446 lines `<= 450`, `vortex_paper_ablation_web.py` 345-line CLI facade + C02 `PilotStateStore`, 5-tab UI + `/legacy`, zero `ALL`/`Todos` HTTP 400 + DOM audit, zero CDNs, anti-double-count `E_total_MTM`, dual uPnL, `$64 -> $95`, `6/6` gates, `0` diff on frozen paths) | `chore/v13-clean-foundation` |
 | [`PHASE_V13_FINAL_E2E_CERTIFICATION_REPORT.md`](./PHASE_V13_FINAL_E2E_CERTIFICATION_REPORT.md) | Final V1.3 Prompt 5 E2E Release Certificate (`GO` for 168h `sniper-tokio`: 90m real-tape replay `7,546,414` ev @ `139,266.1 ev/s`, `7.19 MiB` RSS, `00:00Z` funding cut, Web `:8793` + Telegram idempotency, 180s live 24-sym smoke `24/24` active, Chaos `1–4` incl. authorized Option A `write_json_pretty_atomic` retry fix in `ablation_telemetry.rs`, `6/6` blocking gates, and exact 168h deployment runbook) | `chore/v13-clean-foundation` |
 | [`PHASE_V13_1_SURVIVAL_HOTFIX_REPORT.md`](./PHASE_V13_1_SURVIVAL_HOTFIX_REPORT.md) | Forensic V1.3.1 Survival Hotfix certificate: decouples Level 2A unconditional survival (`dist_liq <= 10.0%`) from SF/net/1-to-1/15m cooldown while keeping Level 2B chronic (`age >= 24h && MAE >= 600 bps`), deterministic `[i64; 64]` 30m per-symbol cooldown (`ts_ns`), `PruneAntiStub` total-fill ratio & tail/RTT disinfection, Option A+ SF cap `1.75% / 3.50%`, `tests/v13_1_survival_hotfix_tests.rs` (6 adversarial tests, `53/53` Rust + `38/38` Python), Golden/Cert A (`7,546,414` ev, `drift_e8 == 0`, `15/15` Opt A+), `6/6` gates, `0` diff on frozen/immutable paths | `chore/v13-clean-foundation` |
+| [`PHASE_V4_CYCLE_FLUSH_CLOSURE_REPORT.md`](./PHASE_V4_CYCLE_FLUSH_CLOSURE_REPORT.md) | Forensic V4 Cycle-Flush Closure certificate (`VORTEX-ALFA-4`, `main`): 9 isolated arms (`M3Ref`, `M1Ref`, `M1CycleV1..V3`, `M4Ref`, `M4CycleV1..V3`), 9 per-arm forensic vaults, `CycleFlushV1..V3` (`CycleFlex-Ratchet` FSM, sub-bps V3 ramp `600_000`, `50%/r/(50%-r)` HWM settlement, monotonic post-ceiling limbo), purged `M0`/`M2`/Telegram/`deploy/v13/`, `M_cum_ref = 321` (`t_crit = 4.1649`), `70/70` Rust + `32/32` Python, Release E2E + Web `:8794`, `deploy/v4/` `168h` `sniper-tokio-v4` runbook, `6/6` gates (`drift_e8 == 0`) | `VORTEX-ALFA-4` (`main`) |
 
 ---
 
@@ -56,38 +57,42 @@ src/
 │   ├── portfolio_metrics.rs        # League B Judge & Geometry: compute_equity_metrics, ledoit_wolf_sharpe_diff, effective_rank_neff
 │   ├── ports.rs                    # Traits: MarketTapeReader, CandleSeriesReader, ReportSink
 │   ├── treasury.rs                 # [V1.3.1] Pure Option A+ i128 E8 treasury (HWM, Steps 1-3, SF 1.75%/3.50%, MTM sweep, drift == 0)
-│   ├── arms/                       # [V1.3 Clean Foundation] Isolated arm modules behind ArmPolicy + SymbolMask(u64)
-│   │   ├── mod.rs                  # SymbolMask(u64), EntryVeto, TpPlacementMode, ExitMode, ArmSpec, ArmPolicy (5 active arms)
+│   ├── cycle_flush_types.rs        # [V4] CycleFlushVariant (V1..V3), CyclePhase, G_min, V3 early gate, cross-multiplied ratios, 50%/r/(50%-r) settlement
+│   ├── cycle_flush.rs              # [V4] CycleFlushState FSM (LOCKED_24H -> WATCHING -> ARMED -> EXECUTING_MAKER), sub-bps ramp (600_000), limbo_ns
+│   ├── arms/                       # Isolated 9-arm modules behind ArmPolicy + SymbolMask(u64) (m0_gen2_sv.rs & m2_green_opt_sv.rs purged)
+│   │   ├── mod.rs                  # SymbolMask(u64), EntryVeto, TpPlacementMode, ExitMode, ArmSpec, ArmPolicy (9 active arms), uses_emergency_pruning_2a_2b
 │   │   ├── universes.rs            # [V1.3] ORACLE_SYMBOL, STANDARD_12, HIVOL_12, EXTRA_6, UNIVERSE_18, all_v13_tradeable_union
 │   │   ├── common_layers.rs        # Shared Anti-LOSS SSOT (frozen check_anti_loss_layers + V1.3 is_imbalance_veto_v13)
-│   │   ├── m0_gen2_sv.rs           # M0_GEN2_SV frozen policy (slot-cap guard, PerFill 6 bps TP)
-│   │   ├── m1_anti_loss_sv.rs      # M1M2SteroidsHiVolPolicy (M1_M2_STEROIDS_HIVOL on HIVOL_12, delegates 100% to m2_steroids_core)
-│   │   ├── m2_green_opt_sv.rs      # M2_GREEN_OPT_SV frozen V1.2 champion (strict oracle, 5x queue abort, UnifiedReplace 10-16 bps TP)
-│   │   ├── m2_steroids_core.rs     # [V1.3] Reusable M2SteroidsConfig (for_arm/standard_12/hivol_12/universe_18: M2 core + C01 + hooks + treasury + pruning)
-│   │   ├── m3_sprt_bounded.rs      # M3M2Steroids12Policy (delegates to m2_steroids_core) & retained SprtTracker
-│   │   └── m4_m2_steroids_18.rs    # [V1.3] M4M2Steroids18Policy (M4_M2_STEROIDS_18 on UNIVERSE_18, delegates 100% to m2_steroids_core)
+│   │   ├── m1_anti_loss_sv.rs      # M1RefPolicy (M1_REF on HIVOL_12: M2SteroidsConfig + Option A+ + surgical pruning 0/1/2A/2B)
+│   │   ├── m1_cycle_variants.rs    # [V4] M1CycleV1Policy..M1CycleV3Policy on HIVOL_12 (uses_treasury: false, CycleFlushV1..V3)
+│   │   ├── m2_steroids_core.rs     # [V1.3/V4] Reusable M2SteroidsConfig + green_opt helpers (standard_12/hivol_12/universe_18 + *_cycle presets)
+│   │   ├── m3_sprt_bounded.rs      # M3RefPolicy (M3_REF on STANDARD_12: M2SteroidsConfig + Option A+ + pruning) & retained SprtTracker
+│   │   ├── m4_m2_steroids_18.rs    # M4RefPolicy (M4_REF on UNIVERSE_18: M2SteroidsConfig + Option A+ + surgical pruning 0/1/2A/2B)
+│   │   └── m4_cycle_variants.rs    # [V4] M4CycleV1Policy..M4CycleV3Policy on UNIVERSE_18 (uses_treasury: false, CycleFlushV1..V3)
 │   └── signals/
-│       ├── mod.rs                  # Extension point for pure domain signals (exp/* & chore/v13-clean-foundation)
-│       ├── ablation_types.rs       # 12 operable + BTCUSDT specs, ArmId (5 arms incl. M4M2Steroids18), CapitalTier, LiveEvent, ExitReason
+│       ├── mod.rs                  # Extension point for pure domain signals
+│       ├── ablation_enums.rs       # [V4] ArmId (9 V4 arms), VetoLayer, QueueAbortReason, ExitReason (incl. CycleFlushV1..V3), VetoCounts
+│       ├── ablation_types.rs       # 12 operable + BTCUSDT specs, CapitalTier, LiveEvent, ArmMetricsSnapshot (with cycle_flush telemetry)
 │       ├── ablation_signals.rs     # SignalEngine (3F Gen 2, Binance EWMA60 oracle, Hawkes, BTC shield, delegates to common_layers)
 │       └── ablation_exits.rs       # Pure SSOT re-exports from crate::domain::arms
 ├── application/
-│   ├── mod.rs                      # Extension point for causal falsifiers (exp/* & chore/v13-clean-foundation)
+│   ├── mod.rs                      # Extension point for causal falsifiers
+│   ├── ablation_cycle_flush.rs     # [V4] CycleFlushController (collect_reds, entry_freeze cancel, 30s Maker-First -> Taker, HWM settlement)
 │   ├── ablation_fifo.rs            # [KEEP_CORE] FifoDualClockEngine (dual-clock RTT wire queue, conservative L1 FIFO, cancel_all_for_symbol)
-│   ├── ablation_forensics.rs       # [V1.3] PruneRule, PruningTracker, PruneEvent, ClosedTradeForensics, ingest_runner_event
+│   ├── ablation_forensics.rs       # [V1.3/V4] ClosedTradeForensics, compute_entry_order, SpecRegistry, ingest_runner_event
 │   ├── ablation_hooks.rs           # [V1.3] V1.3 execution hooks 1-3 (funding TP shift, close hardening, min clip)
-│   ├── ablation_ledger.rs          # [KEEP_CORE] PortfolioLedger (i128 E8 accounting, Option A+ TreasuryState wiring, drift == 0)
+│   ├── ablation_ledger.rs          # [KEEP_CORE/V4] PortfolioLedger (i128 E8, Option A+ & CycleLedgerMeta HWM accounting, drift == 0)
 │   ├── ablation_markout_queue.rs   # [V1.3] Bounded TradeMarkoutQueue (+1s/+5s/+15s/+60s) with EOF null drain
-│   ├── ablation_metrics.rs         # [KEEP_CORE] RingQuantileBuffer, MarkoutTracker, AblationPulse, AblationSummary (7 diffs)
-│   ├── ablation_policy.rs          # Polymorphic ArmRuntime dispatching strictly via &'static dyn ArmPolicy
-│   ├── ablation_pruning.rs         # [V1.3.1] 24/7 surgical pruning engine (L2A unconditional, L0 total-fill Anti-Stub, L1 BE>=8h, L2B chronic)
-│   ├── ablation_pruning_state.rs   # [V1.3.1] Disjoint pruning state (stub tracker, global 15m L2B cooldown, [i64; 64] 30m L2A symbol cooldown)
-│   ├── ablation_runner.rs          # AblationRunner driven by active_arm_registry(), SymbolMask, --tiers, pruning & --vault-dir
+│   ├── ablation_metrics.rs         # [KEEP_CORE/V4] RingQuantileBuffer, MarkoutTracker, AblationPulse, AblationSummary (8 V4 diffs, extract_tier_vault_fields)
+│   ├── ablation_policy.rs          # [V4] Polymorphic ArmRuntime dispatching via &'static dyn ArmPolicy + CycleFlushController integration
+│   ├── ablation_pruning.rs         # [V1.3.1/V4] Surgical pruning (L2A/L2B gated by uses_emergency_pruning_2a_2b, L0 Anti-Stub & L1 Breakeven-Decay preserved for Cycle)
+│   ├── ablation_pruning_state.rs   # [V1.3.1] Disjoint pruning state (stub tracker, global 15m L2B cooldown, [i64; 64] 30m L2A/Liq symbol cooldown)
+│   ├── ablation_runner.rs          # [V4] AblationRunner (M_CUM_REF = 321, 9 arms, 9 vaults, 5x Liq cooldown on Cycle arms, CycleFlush dispatch)
 │   ├── ablation_telemetry.rs       # OpenPositionView, LedgerClose, PartialExitAccum, and bounded-retry atomic JSON helpers
-│   ├── ablation_vault.rs           # [V1.3] AblationVaultHub isolating per-arm trades/events/regime_1m/summary
+│   ├── ablation_vault.rs           # [V1.3/V4] AblationVaultHub isolating 9 per-arm vaults (trades/events/regime_1m/summary + cycle_flush events)
 │   ├── ablation_vault_accums.rs    # [V1.3] Streaming FillRatioAccum & SymbolTradeAccum extracted for Law 3 headroom
-│   ├── ablation_vault_summary.rs   # [V1.3] VaultArmSummary, VaultTreasuryTierSummary, sweep_arm_and_log, build_pulse_from_arms
-│   └── ablation_vault_types.rs     # [V1.3] Serializable schema structs for isolated per-arm forensic vaults
+│   ├── ablation_vault_summary.rs   # [V1.3/V4] VaultArmSummary, VaultTreasuryTierSummary (incl. cycle_flush), sweep_arm_and_log, build_pulse_from_arms
+│   └── ablation_vault_types.rs     # [V1.3/V4] Serializable schema structs (incl. VaultEventRecord::CycleFlush & VaultRegimeTier.cycle_flush)
 ├── infrastructure/
 │   ├── mod.rs                      # Extension point for data adapters/codecs
 │   └── live_ndjson_reader.rs       # [KEEP_CORE] Streaming O(1)-RAM buffered NDJSON reader
@@ -96,49 +101,49 @@ src/
     ├── cli.rs                      # [KEEP_CORE] Base CLI helpers + chassis-info + paper-live-ablation dispatch
     └── cli_paper_live.rs           # [KEEP_CORE] CLI subcommand paper-live-ablation (--tiers, --vault-dir, JSONL/summary sinks)
 tests/
-├── adversarial_math_tests.rs       # Closed-form hand-verified tests for Normal, Stats, Fees, GK/EWMA, EquityMetrics, LW, Neff
-├── edge_cases_and_drift_tests.rs   # Non-finite guards, zero-variance/bounds, i128 10k-trade zero-drift, chassis-info E2E
-├── paper_live_ablation_tests.rs    # Causal ablation falsification suite T1–T12 (dual-clock FIFO, drift == 0, M2/M3, JSONL)
-├── v13_foundation_isolation_tests.rs # [V1.3] SymbolMask(u64) bounds/overflow, disjoint ArmPolicy isolation, M4 18-pair readiness
-├── v13_prompt0_infra_tests.rs      # [V1.3] 5-tier scaling, isolated per-arm vaults (0 cross-contamination), and 3 dormant hooks
-├── v13_prompt1_m3_treasury_tests.rs # [V1.3] Option A+ waterfall/HWM, pruning Levels 0/1/2, C01 + loose cap, frozen parity + 5-tier vaults
-├── v13_prompt2_m1_hivol_tests.rs   # [V1.3] Ex-ante HIVOL_12 invariants, 25-spec per-universe SymbolMask isolation, M1 core/Option A+, M0/M2/M3 parity
-├── v13_prompt3_m4_18coins_tests.rs # [V1.3] Ex-ante EXTRA_6/UNIVERSE_18 invariants, 25-portfolio/5-vault isolation, M4 slot-cap parity & diffs, M0..M3 golden parity
-└── v13_1_survival_hotfix_tests.rs  # [V1.3.1] 6 adversarial tests: 5-tier unconditional L2A, dual L2A, L2B locks, 30m symbol cooldown, AntiStub, SF 1.75%/3.50%
+├── adversarial_math_tests.rs       # Closed-form hand-verified tests for Normal, Stats, Fees, GK/EWMA, EquityMetrics, LW, Neff (11 tests)
+├── edge_cases_and_drift_tests.rs   # Non-finite guards, zero-variance/bounds, i128 10k-trade zero-drift, chassis-info E2E (6 tests)
+├── paper_live_ablation_tests.rs    # Causal ablation falsification suite T1–T12 adapted to V4 (9 arms, M_cum_ref=321, drift == 0; 12 tests)
+├── v13_foundation_isolation_tests.rs # SymbolMask(u64) bounds/overflow, disjoint 9-arm ArmPolicy isolation, M4 18-pair readiness (3 tests)
+├── v13_prompt0_infra_tests.rs      # Multi-tier scaling, isolated 9-arm vaults (0 cross-contamination), and 3 V1.3 hooks (3 tests)
+├── v13_prompt1_m3_treasury_tests.rs # Option A+ waterfall/HWM (1.75%/3.50%), pruning Levels 0/1/2, C01 + loose cap, M3Ref parity (4 tests)
+├── v13_prompt2_m1_hivol_tests.rs   # Ex-ante HIVOL_12 invariants, per-universe SymbolMask isolation, M1Ref core/Option A+ (4 tests)
+├── v13_prompt3_m4_18coins_tests.rs # Ex-ante EXTRA_6/UNIVERSE_18 invariants, M4Ref isolation & causal diffs (4 tests)
+├── v13_1_survival_hotfix_tests.rs  # 6 adversarial survival tests: 5-tier unconditional L2A, dual L2A, L2B locks, 30m cooldown, AntiStub, SF 3.50%
+├── v13_1_redteam_edge_tests.rs     # 5 Red-Team tests: Flash-Gap liquidation precedence, 4ms RTT race, Short->Long cooldown, hourly funding, Release deficit
+├── v4_cycle_flush_tests.rs         # [V4] 5 deterministic Cycle-Flush tests: closed-form theta/1500m ramp, <30m reds/green/0-red, 4-cycle HWM, 72h limbo, 9x3x24 E2E
+└── v4_redteam_edge_tests.rs        # [V4] 5 Red-Team V4 tests: L2A/2B exclusion on Cycle vs Ref, 5x Liq + 30m cooldown, L0/L1 preservation, V3 FSM + 30s Maker->Taker, pathological guards
 scripts/
-├── live_feeder_bybit.py            # Pure-stdlib Bybit/Binance WS public market feeder -> NDJSON (`v13` 24-sym / `v12` 13-sym / `--symbols`, 10-topic chunking, C03)
-├── run_pilot_15m.ps1               # Windows PowerShell 5.1 15-minute live pilot launcher
-├── vortex_paper_ablation_telegram.py # Pure-stdlib Telegram notifier (legacy + V1.3 5-vault `--vault-dir`, all-tier critical alerts, `$64->$95`, 4h heartbeat, EOF)
-├── vortex_paper_ablation_web.py    # [V1.3 Prompt 4B] Modular Web Observatory CLI facade (`127.0.0.1:8793`, `--vault-dir`, `--offline-klines`, plus C02 `PilotStateStore`)
-├── web_observatory/                # [V1.3 Prompt 4B] 9-module pure-stdlib 5-vault observatory (`<= 450` lines/file, 2,446 lines, zero CDNs, strict no-ALL HTTP 400)
-│   ├── __init__.py                 # V1.3 metadata (`M_cum=314`, `t_crit=4.162`), 5 arms/tiers/universes, `resolve_arm_strict` & `resolve_tier_strict`
-│   ├── goal_metrics.py             # Observational Micro64 `$64 -> $95` (+48.44%) tracker, `compress_series` (<=300 pts), first-hit UTC & >=15m gated ETA
-│   ├── vault_store.py              # Thread-safe 5-vault `VaultObservatoryStore`, anti-double-count `E_total_MTM`, Option A+ & pruning forensics, 5-tier FIFO curve
-│   ├── klines_cache.py             # Thread-safe 128-entry LRU Bybit V5 OHLC kline cache + deterministic vault offline fallback + position overlays
+├── live_feeder_bybit.py            # Pure-stdlib Bybit/Binance WS public market feeder -> NDJSON (`v13`/`v4` 24-sym / `v12` 13-sym / `--symbols`, 10-topic chunking, C03)
+├── run_pilot_15m.ps1               # Windows PowerShell 5.1 15-minute V4 live pilot launcher (`--tiers 64,500,2000`, `:8794`)
+├── vortex_paper_ablation_web.py    # [V4] Modular 9-vault Web Observatory CLI facade (`127.0.0.1:8794`, `--vault-dir`, `--offline-klines`, plus C02 `PilotStateStore`; Telegram purged)
+├── web_observatory/                # [V4] 9-module pure-stdlib 9-vault observatory (2,582 lines total, zero CDNs, strict no-ALL HTTP 400)
+│   ├── __init__.py                 # V4 metadata (`M_CUM_V4=321`, `T_CRIT_V4=4.1649`), 9 arms/5 tiers/universes, `resolve_arm_strict` & `resolve_tier_strict`
+│   ├── goal_metrics.py             # Observational Micro64 `$64 -> $95` (+48.44%) tracker across 9 arms, `compress_series` (<=300 pts), ETA & `cycle_flush` vault read
+│   ├── vault_store.py              # Thread-safe 9-vault `VaultObservatoryStore`, anti-double-count `E_total_MTM`, live `cycle_flush` + Option A+ (1.75%/3.50%) forensics
+│   ├── klines_cache.py             # Thread-safe 128-entry LRU Bybit V5 OHLC kline cache (`VORTEX-ALFA-4/4.0`) + vault offline fallback + position overlays
 │   ├── http_server.py              # `make_observatory_handler` strict REST/HTML router (`/`, `/legacy`, `/health`, `/api/status`, `/api/audit`, `/api/vault/*`, `/api/klines`, `/api/trades`)
-│   ├── ui_styles.py                # Self-contained dark-mode CSS (`color-scheme: dark`, sticky table headers, accessible tabs & focus rings)
-│   ├── ui_charts_js.py             # Pure HTML5 `<canvas>` engine (OHLC + ENTRY/TP/SL/LIQ 5x + hover, 5-tier FIFO capacity, `$64->$95` multi-arm curves)
-│   ├── ui_app_js.py                # Vanilla JS controllers (`APP_JS`, `COMMON_JS`, `LEGACY_JS`) for 5-tab observatory (`/`) and `/legacy`
-│   └── ui_templates.py             # Standalone offline HTML templates (`render_dashboard_html`, `render_legacy_html`) with 5-arm/5-tier strict `<select>`s
+│   ├── ui_styles.py                # Self-contained dark-mode CSS (`.b-cyc`, `.b-lock`, `.b-freeze` Cycle-Flush badges, sticky headers, accessible tabs)
+│   ├── ui_charts_js.py             # Pure HTML5 `<canvas>` engine (OHLC + ENTRY/TP/SL/LIQ 5x, FIFO capacity, 9-arm `$64->$95` curves)
+│   ├── ui_app_js.py                # Vanilla JS controllers (`APP_JS`, `COMMON_JS`, `LEGACY_JS`) for 5-tab V4 observatory (`/`, `cycleBody`) and `/legacy`
+│   └── ui_templates.py             # Standalone offline HTML templates (`render_dashboard_html`, `render_legacy_html`) with 9-arm selectors, Cycle-Flush table & `cycle_flush` filter
 └── tools/
-    ├── README.md                   # Clean workspace reserved for ex-ante validation & post-72h/168h forensic audit tools
+    ├── README.md                   # Clean workspace & VORTEX-ALFA-4 scripts/deploy inventory
     ├── audit_v12_final.py          # Deterministic read-only forensic audit of data_local/pilot72h_* (6 audits + V1.3 annex)
     ├── record_raw_tape.py          # Pure-stdlib local raw NDJSON(.gz) tape recorder + `--universe`/`--symbols` forwarding + manifest + `--verify`
-    ├── select_v13_universe.py      # [V1.3] Pure-stdlib ex-ante 5-gate universe selector (`--mode hivol`/`extra6`, `--offline-fixture`)
-    ├── test_py_c02_c03_fixes.py    # Offline stdlib unittest + Rust NDJSON E2E contract tests for Pre-0B (C02 & C03)
+    ├── select_v13_universe.py      # Pure-stdlib ex-ante 5-gate universe selector (`--mode hivol`/`extra6`, `--offline-fixture`)
+    ├── test_py_c02_c03_fixes.py    # Offline stdlib unittest + Rust NDJSON E2E contract tests for V4 Ref retrocompat (`PilotStateStore`, `M_cum_ref=321`) & C03
     ├── test_record_raw_tape.py     # Offline stdlib unittest suite for record_raw_tape.py (0 network calls)
     ├── test_select_v13_universe.py # Offline stdlib unittest suite for select_v13_universe.py (0 network calls)
-    ├── test_v13_prompt4_integration.py # Offline stdlib unittest + release-binary E2E contract suite for Prompt 4 (feeder, Telegram V1.3, deploy/v13/)
-    ├── test_v13_web_observatory.py # [V1.3 Prompt 4B] Offline HTTP `ThreadingHTTPServer` + `vortex-alfa` 24-sym E2E QA suite for Web Observatory `:8793`
-    └── certify_v13_e2e.py          # [V1.3 Prompt 5] Reproducible E2E (90m real tape + 180s live 24-sym smoke) & Chaos 1-4 orchestrator
+    ├── test_v4_integration.py      # [V4] Offline unittest + Release E2E suite (24-sym `v4`/`v13` parity, `deploy/v4/` bash -n/--dry-run, 0 forbidden tokens, 9x3x24 E2E)
+    └── test_v4_web_observatory.py  # [V4] Offline HTTP `ThreadingHTTPServer` + `vortex-alfa` 24-sym E2E QA suite for Web Observatory `:8794` (`certify_v13_e2e.py` & V1.3 QA scripts purged)
 deploy/
-└── v13/
-    ├── install_v13_tokio.sh        # Idempotent 168h installer (`-j 1` release build, NTP, >= 5 GiB, `.env` chmod 600 check, systemd units without enable)
-    ├── run_ablation_168h.sh        # FIFO pipeline wrapper (`feeder --universe v13` -> `vortex-alfa --input -`) with feeder-only SIGINT trap for EOF flush
-    ├── run_web_observatory.sh      # Loopback Web Observatory wrapper with conditional `--vault-dir` check via `--help` (Prompt 4B bridge)
-    ├── vortex-ablation-168h.service # Single-shot 168h systemd service (`Restart=no`, `640M`/`1024M`, `KillSignal=SIGINT`, `TimeoutStopSec=30`)
-    ├── vortex-ablation-tg.service  # Decoupled Telegram V1.3 service (`--vault-dir`, `--tg-tiers Micro64`, `--heartbeat-secs 14400`)
-    └── vortex-ablation-web.service # Loopback Web Observatory service (`VORTEX_VAULT_DIR=data_local/vault_168h`, `ReadOnlyPaths=.../data_local`)
+└── v4/                             # [V4] Single-shot 168h deployment pack for `sniper-tokio-v4` (replacing purged `deploy/v13/`)
+    ├── install_v4_tokio.sh         # Idempotent 168h installer (`-j 1` release build, NTP, >= 5 GiB, systemd units without enable, `--dry-run`)
+    ├── run_v4_168h.sh              # FIFO pipeline wrapper (`feeder --universe v13` -> `vortex-alfa --tiers 64,500,2000 --vault-dir data_local/vault_v4_168h`)
+    ├── run_v4_web.sh               # Loopback Web Observatory wrapper (`127.0.0.1:8794`, conditional `--vault-dir` check via `--help`)
+    ├── vortex-alfa4-168h.service   # Single-shot 168h systemd service (`Restart=no`, `640M`/`1024M`, `KillMode=mixed`, `KillSignal=SIGINT`, `TimeoutStopSec=30`)
+    └── vortex-alfa4-web.service    # Loopback Web Observatory service (`VORTEX_WEB_PORT=8794`, `VORTEX_VAULT_DIR=data_local/vault_v4_168h`, `ReadOnlyPaths=.../data_local`)
 ```
 
 ---
@@ -164,7 +169,7 @@ deploy/
 
 ## 5. CLI Quickstart (`vortex-alfa`)
 
-Check chassis health, reserved global multiple-testing counter `M_cum_base = 170`, and `t_crit_170 = 4.0175`:
+Check chassis health, reserved global multiple-testing counter `M_cum_base = 170` (`t_crit_170 = 4.0175`), and run the 9-arm V4 Cycle-Flush ablation (`M_cum_ref = 321`, `t_crit = 4.1649`):
 
 ```powershell
 cargo run -- chassis-info
@@ -173,21 +178,22 @@ cargo run -- chassis-info --out chassis_info.json
 
 ---
 
-## 6. Disjoint Experiment Branch Protocol (`VORTEX-ALFA-3`)
+## 6. Registered Tracks & Disjoint Experiment Protocol (`VORTEX-ALFA-4`)
 
-`main` is strictly reserved for the sterile, domain-agnostic `v2.0-clean-core` chassis.
+`VORTEX-ALFA-4` (`main`) hosts the 9-arm Cycle-Flush causal ablation lab (`DIAGNOSTIC_ABLATION_ONLY`, `M_cum_ref = 321`, `t_crit = 4.1649`) atop the sterile `v2.0-clean-core` hexagonal core (`M_cum_base = 170`, `t_crit_170 = 4.0175`), preserving strict isolation from peer workspaces (`VORTEX-ALFA`, `VORTEX-ALFA-2`, `VORTEX-ALFA-3`).
 
-### Registered Disjoint Experiment Branches
+### Registered Tracks & Historical Experiment Lineage
 
-| Branch | Status | Purpose | Isolation Rule |
+| Repository / Branch | Status | Purpose | Isolation Rule |
 |---|---|---|---|
-| `exp/paper-live-ablation-64u` | Active (`DIAGNOSTIC_ABLATION_ONLY`, V1.2) | Paper-live causal ablation (`M0`–`M3` with `M2_GREEN_OPT_SV`, `open_positions` + `trades.jsonl` + dual `/legacy` + Telegram, `$64` vs `$2,000`, Dual-Clock FIFO, `m_cum_ref = 311`); see [`EXP_PAPER_LIVE_ABLATION_64U_REPORT.md`](./EXP_PAPER_LIVE_ABLATION_64U_REPORT.md) | Branched directly off sterile `main`; zero strategy code on `main`; isolated from `exp/par-a-convex-core` & `exp/hft-os-dbmm-probe` |
-| `chore/v13-clean-foundation` | Active (`DIAGNOSTIC_ABLATION_ONLY`, V1.3.1 Survival Hotfix Certified — Ready for Review & Commit) | Modular V1.3 / V1.3.1 research track (`55eba0d` -> Pre-0 purge -> Pre-0B `C02/C03` -> Phase 2 `pilot72h` audit -> Prompt 0 -> Prompt 1 -> Prompt 2 -> Prompt 3 -> Prompt 4 -> Prompt 4B -> Prompt 5 E2E Release Sign-Off -> V1.3.1 Survival Hotfix): freezes `M0`, `M1`, `M2`, `M3` (`100%` exact Golden parity, `GLOBAL_MAX_ABS_DRIFT_E8 == 0`), adds `--tiers`, isolated `--vault-dir` baúles, Prompt 1 (`M3_M2Steroids12`, Option A+ `treasury.rs`, surgical pruning), Prompt 2 (`select_v13_universe.py`, `HIVOL_12`, `M1_M2Steroids_HiVol`), Prompt 3 (`EXTRA_6` via `vol24h_byb`, `UNIVERSE_18`, 5th arm `M4_M2Steroids_18` / `M4_18Coins`, `25`-portfolio / `5`-vault matrix, V1.3 causal diffs), Prompt 4 (24-symbol multi-universe `V13_SYMBOLS` feeder with 10-topic Bybit chunking & `1000PEPEUSDT`, `record_raw_tape.py` `--universe`/`--symbols`, Telegram V1.3 5-vault + Option A+ + `$64 -> $95` notifier, `deploy/v13/` 168h single-shot systemd pack), Prompt 4B (modular 9-file `scripts/web_observatory/` 5-vault Web Observatory `:8793`, 5-tab UI + `/legacy`, zero `ALL`/`Todos` HTTP 400, zero CDNs, anti-double-count `E_total_MTM`, dual uPnL, Option A+ & `$64 -> $95`), Prompt 5 ([`certify_v13_e2e.py`](../scripts/tools/certify_v13_e2e.py) 90m real-tape replay + 180s live 24-symbol smoke + Chaos `1–4` + authorized Option A bounded rename-retry in `ablation_telemetry.rs`, `6/6` blocking gates), and V1.3.1 Survival Hotfix (unconditional Level 2A `dist_liq <= 10.0%`, Level 2B chronic hygiene, 30m deterministic `[i64; 64]` per-symbol cooldown, `PruneAntiStub` total-fill ratio & tail/RTT disinfection, Option A+ SF `1.75% / 3.50%`, `53/53` Rust + `38/38` Python + `7,546,414` ev Cert A, `6/6` gates); see [`PHASE_V13_CLEAN_FOUNDATION_REPORT.md`](./PHASE_V13_CLEAN_FOUNDATION_REPORT.md), [`PHASE_V13_DEAD_CODE_PURGE_REPORT.md`](./PHASE_V13_DEAD_CODE_PURGE_REPORT.md), [`PHASE_V13_PY_C02_C03_PATCH_REPORT.md`](./PHASE_V13_PY_C02_C03_PATCH_REPORT.md), [`PHASE_V12_FINAL_FORENSIC_AUDIT_REPORT.md`](./PHASE_V12_FINAL_FORENSIC_AUDIT_REPORT.md), [`PHASE_V13_PROMPT0_INFRA_REPORT.md`](./PHASE_V13_PROMPT0_INFRA_REPORT.md), [`PHASE_V13_PROMPT1_M3_TREASURY_REPORT.md`](./PHASE_V13_PROMPT1_M3_TREASURY_REPORT.md), [`PHASE_V13_PROMPT2_M1_HIVOL_REPORT.md`](./PHASE_V13_PROMPT2_M1_HIVOL_REPORT.md), [`PHASE_V13_PROMPT3_M4_18COINS_REPORT.md`](./PHASE_V13_PROMPT3_M4_18COINS_REPORT.md), [`PHASE_V13_PROMPT4_INTEGRATION_REPORT.md`](./PHASE_V13_PROMPT4_INTEGRATION_REPORT.md), [`PHASE_V13_PROMPT4B_WEB_OBSERVATORY_REPORT.md`](./PHASE_V13_PROMPT4B_WEB_OBSERVATORY_REPORT.md), [`PHASE_V13_FINAL_E2E_CERTIFICATION_REPORT.md`](./PHASE_V13_FINAL_E2E_CERTIFICATION_REPORT.md) & [`PHASE_V13_1_SURVIVAL_HOTFIX_REPORT.md`](./PHASE_V13_1_SURVIVAL_HOTFIX_REPORT.md) | Branched cleanly off `exp/paper-live-ablation-64u` (`55eba0d`); preserves `main` sterile (`M_cum_base = 170`); zero changes to immutable `Cargo.toml`, `m0_gen2_sv.rs`, `m2_green_opt_sv.rs`, `ablation_fifo.rs`, `live_feeder_bybit.py`, `vortex_paper_ablation_web.py`, `scripts/web_observatory/*`, or `vortex_paper_ablation_telegram.py` |
-| `exp/par-a-convex-core` | Pending Initialization | Future Par A convex-core research track | Branched directly off sterile `main`; isolated from `exp/hft-os-dbmm-probe` |
-| `exp/hft-os-dbmm-probe` | Pending Initialization | Future HFT OS-DBMM probe research track | Branched directly off sterile `main`; isolated from `exp/par-a-convex-core` |
+| `VORTEX-ALFA-4` (`main`) | **Active — Certified (`DIAGNOSTIC_ABLATION_ONLY`, `6/6` Gates)** | 9-arm Cycle-Flush Ablation Lab (`M3Ref`, `M1Ref`, `M1CycleV1..V3`, `M4Ref`, `M4CycleV1..V3`, `9` isolated vaults, `24` symbols, `M_cum_ref = 321`, `t_crit = 4.1649`, `deploy/v4/` `168h` single-shot `sniper-tokio-v4`, Web Observatory `:8794`, `70/70` Rust + `32/32` Python, `drift_e8 == 0`); purged `m0_gen2_sv.rs`, `m2_green_opt_sv.rs`, `vortex_paper_ablation_telegram.py`, `certify_v13_e2e.py`, `deploy/v13/`; see [`PHASE_V4_CYCLE_FLUSH_CLOSURE_REPORT.md`](./PHASE_V4_CYCLE_FLUSH_CLOSURE_REPORT.md) | Seeded from VORTEX-ALFA-3 V1.3.1 (`c2397c7`); pure domain/application hexagonal boundaries (`src/` `<= 350` lines, `3` Cargo deps, `0` Telegram/env tokens, `0` diff on `stats.rs`/`ledger.rs`/`fees.rs`/`treasury.rs`) |
+| `exp/paper-live-ablation-64u` | Historical (`VORTEX-ALFA-3` V1.2) | Paper-live causal ablation (`M0`–`M3` with `M2_GREEN_OPT_SV`, `open_positions` + `trades.jsonl` + dual `/legacy` + Telegram, `$64` vs `$2,000`, Dual-Clock FIFO, `m_cum_ref = 311`); see [`EXP_PAPER_LIVE_ABLATION_64U_REPORT.md`](./EXP_PAPER_LIVE_ABLATION_64U_REPORT.md) | Branched off `VORTEX-ALFA-3` `main`; isolated historical baseline |
+| `chore/v13-clean-foundation` | Historical (`VORTEX-ALFA-3` V1.3.1 — Seed Baseline `c2397c7` for V4) | Modular V1.3 / V1.3.1 research track (`55eba0d` -> Pre-0 purge -> Pre-0B `C02/C03` -> Phase 2 `pilot72h` audit -> Prompt 0 -> Prompt 1 -> Prompt 2 -> Prompt 3 -> Prompt 4 -> Prompt 4B -> Prompt 5 E2E Release Sign-Off [`certify_v13_e2e.py`] -> V1.3.1 Survival Hotfix: unconditional Level 2A `dist_liq <= 10.0%`, Level 2B chronic hygiene, 30m `[i64; 64]` cooldown, `PruneAntiStub`, Option A+ SF `1.75% / 3.50%`, `53/53` Rust + `38/38` Python + `7,546,414` ev Cert A, `6/6` gates); see [`PHASE_V13_CLEAN_FOUNDATION_REPORT.md`](./PHASE_V13_CLEAN_FOUNDATION_REPORT.md), [`PHASE_V13_DEAD_CODE_PURGE_REPORT.md`](./PHASE_V13_DEAD_CODE_PURGE_REPORT.md), [`PHASE_V13_PY_C02_C03_PATCH_REPORT.md`](./PHASE_V13_PY_C02_C03_PATCH_REPORT.md), [`PHASE_V12_FINAL_FORENSIC_AUDIT_REPORT.md`](./PHASE_V12_FINAL_FORENSIC_AUDIT_REPORT.md), [`PHASE_V13_PROMPT0_INFRA_REPORT.md`](./PHASE_V13_PROMPT0_INFRA_REPORT.md), [`PHASE_V13_PROMPT1_M3_TREASURY_REPORT.md`](./PHASE_V13_PROMPT1_M3_TREASURY_REPORT.md), [`PHASE_V13_PROMPT2_M1_HIVOL_REPORT.md`](./PHASE_V13_PROMPT2_M1_HIVOL_REPORT.md), [`PHASE_V13_PROMPT3_M4_18COINS_REPORT.md`](./PHASE_V13_PROMPT3_M4_18COINS_REPORT.md), [`PHASE_V13_PROMPT4_INTEGRATION_REPORT.md`](./PHASE_V13_PROMPT4_INTEGRATION_REPORT.md), [`PHASE_V13_PROMPT4B_WEB_OBSERVATORY_REPORT.md`](./PHASE_V13_PROMPT4B_WEB_OBSERVATORY_REPORT.md), [`PHASE_V13_FINAL_E2E_CERTIFICATION_REPORT.md`](./PHASE_V13_FINAL_E2E_CERTIFICATION_REPORT.md) & [`PHASE_V13_1_SURVIVAL_HOTFIX_REPORT.md`](./PHASE_V13_1_SURVIVAL_HOTFIX_REPORT.md) | Seeded `VORTEX-ALFA-4` (`c2397c7`); historical `M0`/`M2`/Telegram/`deploy/v13/` artifacts subsequently purged in V4 |
+| `exp/par-a-convex-core` | Reserved (`VORTEX-ALFA-3` lineage) | Future Par A convex-core research track | Isolated from `VORTEX-ALFA-4` `main` and `exp/hft-os-dbmm-probe` |
+| `exp/hft-os-dbmm-probe` | Reserved (`VORTEX-ALFA-3` lineage) | Future HFT OS-DBMM probe research track | Isolated from `VORTEX-ALFA-4` `main` and `exp/par-a-convex-core` |
 
-### Branch Rules
-1. **Never develop or commit domain-specific strategies directly on `main`.**
-2. Branch cleanly off `main` into one of the disjoint experiment branches above and populate only the designated hexagonal extension points (`src/domain/arms/`, `src/domain/signals/`, `src/application/`, `src/infrastructure/`, `src/interfaces/cli_*.rs`, `tests/`, `scripts/`, `scripts/tools/`).
-3. Account cumulative hypotheses tested on top of the reserved `M_cum_base = 170` baseline (`t_crit_holm(M_cum_base) = 4.0175`).
-4. Never cross-contaminate files or commits between `exp/par-a-convex-core`, `exp/hft-os-dbmm-probe`, and `main`. Only domain-agnostic chassis bugfixes or universal primitives (strictly compliant with the 4 Laws D) may land on `main`.
+### Lab & Isolation Rules (`VORTEX-ALFA-4`)
+1. **Strict Hexagonal Boundaries & 4 Laws D**: All production code stays within `src/domain/`, `src/application/`, `src/infrastructure/`, and `src/interfaces/` (`<= 350` lines/file, `3` Cargo deps, zero `unsafe`/`unwrap`/`expect`/`panic!`).
+2. **Multiple-Testing Accounting**: Account all cumulative Cycle-Flush and Ref hypotheses against `M_cum_ref = 321` (`t_crit_holm(321) = 4.1649`) atop the reserved `M_cum_base = 170` baseline (`t_crit_holm(170) = 4.0175`).
+3. **Strict Workspace Isolation**: Never cross-contaminate peer workspaces (`VORTEX-ALFA`, `VORTEX-ALFA-2`, `VORTEX-ALFA-3`) or re-introduce purged `M0`/`M2`/Telegram/`deploy/v13/` components.
+4. **Disjoint Experimental Extensions**: Populate only designated hexagonal extension points (`src/domain/arms/`, `src/domain/signals/`, `src/application/`, `src/infrastructure/`, `src/interfaces/cli_*.rs`, `tests/`, `scripts/`, `deploy/v4/`), preserving canonical statistical/accounting core files (`stats.rs`, `normal_dist.rs`, `ledger.rs`, `fees.rs`, `treasury.rs`).

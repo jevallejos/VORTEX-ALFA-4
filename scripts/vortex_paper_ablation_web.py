@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Web Observatory CLI facade for VORTEX-ALFA-3 V1.3 (5 vaults) & V1.2 retrocompat."""
+"""Read-only Web Observatory CLI facade for VORTEX-ALFA-4 (9 Cycle-Flush vaults) & legacy pilot retrocompat."""
 from __future__ import annotations
 
 import argparse
@@ -17,16 +17,17 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+from web_observatory import M_CUM_V4  # noqa: E402
 from web_observatory.http_server import make_observatory_handler  # noqa: E402
 from web_observatory.klines_cache import KlinesCache  # noqa: E402
 from web_observatory.vault_store import (  # noqa: E402
     MIB, VaultObservatoryStore, _JsonlTail, _collect_server_health, _f as _num, _i as _int,
 )
 
-ACTIVE_ARMS = ("M0Gen2Sv", "M1AntiLossSv", "M2GreenOptSv")
+ACTIVE_ARMS = ("M3Ref", "M1Ref", "M4Ref")
 ACTIVE_ARMS_SET = set(ACTIVE_ARMS)
-TIERS = ("Micro64", "Control2000")
-TARGET_HOURS, MAX_STORED_TRADES, HEALTH_TTL_SECS = 72.0, 30000, 10.0
+TIERS = ("Micro64", "Tier500", "Control2000")
+TARGET_HOURS, MAX_STORED_TRADES, HEALTH_TTL_SECS = 168.0, 30000, 10.0
 _VETO_KEYS = ("oracle", "hawkes", "friction", "btc_guard", "slot_cap", "imbalance_penalty")
 
 
@@ -67,7 +68,7 @@ def _norm_portfolio(row: dict[str, Any], slot_counts: dict[tuple[str, str], tupl
     wal, mtm = _int(row.get("wallet_e8")) / 1e8, _int(row.get("equity_mtm_e8")) / 1e8
     upnl, net = _int(row.get("unrealized_pnl_e8")) / 1e8, _int(row.get("realized_net_e8")) / 1e8
     fees, fund = _int(row.get("fees_e8")) / 1e8, _int(row.get("funding_e8")) / 1e8
-    init_cap = 64.0 if tier == "Micro64" else 2000.0
+    init_cap = 64.0 if tier == "Micro64" else (500.0 if tier == "Tier500" else 2000.0)
     vb = row.get("veto_breakdown") if isinstance(row.get("veto_breakdown"), dict) else {}
     act_l, act_s = slot_counts.get((arm, tier), (0, 0))
     return {
@@ -86,7 +87,7 @@ def _norm_portfolio(row: dict[str, Any], slot_counts: dict[tuple[str, str], tupl
 
 
 class PilotStateStore:
-    """Retrocompatible V1.2 state store (M0/M1/M2 focus across Micro64 & Control2000)."""
+    """Retrocompatible single-stream pilot state store (M3Ref / M1Ref / M4Ref focus)."""
 
     def __init__(self, summary_path: Path, events_path: Path, trades_path: Path | None) -> None:
         self.summary_path, self.events_path, self.trades_path = summary_path, events_path, trades_path
@@ -95,23 +96,25 @@ class PilotStateStore:
         self._ev_tail, self._tr_tail = _JsonlTail(), _JsonlTail()
         self._pulse_count, self._first_ts_ns, self._latest_pulse = 0, None, None
         self._hourly_samples: list[dict[str, Any]] = []
-        self._tr_skipped_m3 = 0
+        self._tr_skipped_other = 0
         self._trades: deque[dict[str, Any]] = deque(maxlen=MAX_STORED_TRADES)
         self._health_ts, self._health_cache = 0.0, {}
 
     def _compact_hour(self, obj: dict[str, Any]) -> dict[str, Any]:
         ts_ns = _int(obj.get("ts_ns"))
         t0 = self._first_ts_ns or ts_ns
-        m64, c2k = {}, {}
+        m64, t500, c2k = {}, {}, {}
         for r in obj.get("snapshots") or ():
             if (arm := str(r.get("arm") or "")) not in ACTIVE_ARMS_SET:
                 continue
             item = {"mtm": round(_int(r.get("equity_mtm_e8")) / 1e8, 4), "wal": round(_int(r.get("wallet_e8")) / 1e8, 4), "cls": _int(r.get("trades_closed")), "zmb": _int(r.get("zombies_open")), "liq": _int(r.get("liquidations_count"))}
             if r.get("tier") == "Micro64":
                 m64[arm] = item
+            elif r.get("tier") == "Tier500":
+                t500[arm] = item
             elif r.get("tier") == "Control2000":
                 c2k[arm] = item
-        return {"ts_ns": ts_ns, "utc": datetime.fromtimestamp(ts_ns / 1e9, tz=timezone.utc).strftime("%m-%d %H:%MZ") if ts_ns else "-", "elapsed_h": round(max(0.0, (ts_ns - t0) / 3.6e12), 2), "m64": m64, "c2k": c2k}
+        return {"ts_ns": ts_ns, "utc": datetime.fromtimestamp(ts_ns / 1e9, tz=timezone.utc).strftime("%m-%d %H:%MZ") if ts_ns else "-", "elapsed_h": round(max(0.0, (ts_ns - t0) / 3.6e12), 2), "m64": m64, "t500": t500, "c2k": c2k}
 
     def _tail_events(self) -> None:
         reset, rows = self._ev_tail.poll(self.events_path)
@@ -134,11 +137,11 @@ class PilotStateStore:
     def _tail_trades(self) -> None:
         reset, rows = self._tr_tail.poll(self.trades_path)
         if reset:
-            self._tr_skipped_m3 = 0
+            self._tr_skipped_other = 0
             self._trades.clear()
         for obj in rows:
             if obj.get("arm") not in ACTIVE_ARMS_SET:
-                self._tr_skipped_m3 += 1
+                self._tr_skipped_other += 1
             else:
                 self._trades.append(_norm_trade(obj))
 
@@ -154,7 +157,7 @@ class PilotStateStore:
                     files_mb[lbl] = round(p.stat().st_size / MIB, 2)
                 except OSError:
                     pass
-        for k, d in (("host_swap_total_mb", 0.0), ("cgroup_72h_mib", {}), ("tg_state", {}), ("feeder_health", [])):
+        for k, d in (("host_swap_total_mb", 0.0), ("cgroup_168h_mib", {}), ("feeder_health", [])):
             h.setdefault(k, d)
         h["files_mb"] = files_mb
         self._health_cache, self._health_ts = h, now
@@ -179,7 +182,7 @@ class PilotStateStore:
                 cur_h = self._compact_hour(pulse)
                 if not hourly or hourly[-1]["ts_ns"] != cur_h["ts_ns"]:
                     hourly.append(cur_h)
-            tr_stored, tr_skipped_m3, recent_50 = len(self._trades), self._tr_skipped_m3, list(reversed(self._trades))[:50]
+            tr_stored, tr_skipped, recent_50 = len(self._trades), self._tr_skipped_other, list(reversed(self._trades))[:50]
             pulse_count, first_ts_ns = self._pulse_count, self._first_ts_ns
 
         health = self._get_health(force=force_health)
@@ -210,26 +213,26 @@ class PilotStateStore:
                 "d_liq": ra["liquidations_count"] - rb["liquidations_count"],
             }
             for tier in TIERS
-            for lbl, a, b in (("M1 - M0 (Anti-Loss)", "M1AntiLossSv", "M0Gen2Sv"), ("M2 - M1 (GreenOpt)", "M2GreenOptSv", "M1AntiLossSv"), ("M2 - M0 (Total)", "M2GreenOptSv", "M0Gen2Sv"))
+            for lbl, a, b in (("M1Ref - M3Ref", "M1Ref", "M3Ref"), ("M4Ref - M3Ref", "M4Ref", "M3Ref"))
             if (ra := by_key.get((a, tier))) and (rb := by_key.get((b, tier)))
         ]
         elapsed_h = ((last_ts_ns - first_ts_ns) / 3.6e12) if (first_ts_ns and last_ts_ns >= first_ts_ns) else 0.0
         return {
-            "status": status, "banner": "V1.2 DIAGNOSTIC_ABLATION_ONLY | FOCO M0 / M1 / M2 (M3 OCULTO | $0.00 | M_cum=311)",
-            "classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 311,
+            "status": status, "banner": f"VORTEX-ALFA-4 DIAGNOSTIC_ABLATION_ONLY | FOCO REF (M3Ref / M1Ref / M4Ref | $0.00 | M_cum={M_CUM_V4})",
+            "classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": M_CUM_V4,
             "utc_now": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"), "pulses": pulse_count,
             "elapsed_h": round(elapsed_h, 2), "target_h": TARGET_HOURS, "progress_pct": round(min(100.0, elapsed_h / TARGET_HOURS * 100.0), 1),
-            "events_processed": events_proc, "trades_stored_m012": tr_stored, "trades_skipped_m3": tr_skipped_m3,
+            "events_processed": events_proc, "trades_stored": tr_stored, "trades_skipped": tr_skipped,
             "global_max_abs_drift_e8": max((abs(p["max_abs_drift_e8"]) for p in portfolios), default=0),
             "portfolios": portfolios, "differentials": diffs, "open_positions": open_pos, "hourly": hourly, "health": health, "recent_trades": recent_50,
         }
 
-    def query_trades(self, arm: str = "ALL", tier: str = "ALL", symbol: str = "ALL", reason: str = "ALL", page: int = 1, page_size: int = 100) -> dict[str, Any]:
+    def query_trades(self, arm: str = "", tier: str = "", symbol: str = "", reason: str = "", page: int = 1, page_size: int = 100) -> dict[str, Any]:
         with self._lock:
             self._tail_trades()
             all_tr = list(reversed(self._trades))
         avail_syms, avail_rsns = sorted({t["symbol"] for t in all_tr if t["symbol"]}), sorted({t["exit_reason"] for t in all_tr if t["exit_reason"]})
-        matched = [t for t in all_tr if (arm == "ALL" or t["arm"] == arm) and (tier == "ALL" or t["tier"] == tier) and (symbol == "ALL" or t["symbol"] == symbol) and (reason == "ALL" or t["exit_reason"] == reason)]
+        matched = [t for t in all_tr if (not arm or t["arm"] == arm) and (not tier or t["tier"] == tier) and (not symbol or t["symbol"] == symbol) and (not reason or t["exit_reason"] == reason)]
         by_rsn: dict[str, list[Any]] = defaultdict(lambda: [0, 0.0, 0.0, 0.0, 0.0, 0.0])
         by_sym: dict[str, list[Any]] = defaultdict(lambda: [0, 0, 0.0, 0.0, 0.0])
         tot_w = 0; tot_gross = tot_fees = tot_fund = tot_net = 0.0
@@ -265,53 +268,53 @@ class PilotStateStore:
         with self._lock:
             all_tr = list(self._trades)
         lines: list[str] = [
-            "=== [1/6] RELOJ, PROGRESO 72H, SERVICIOS, RAM, DISCO Y FEEDER (M0/M1/M2) ===",
-            f"UTC_NOW: {snap['utc_now']} | STATUS: {snap['status']} | PROGRESO: {snap['elapsed_h']:.2f}h / 72.00h ({snap['progress_pct']:.1f}%)",
-            f"PULSES: {snap['pulses']} | EVENTS: {snap['events_processed']:,} | TRADES_M012: {snap['trades_stored_m012']} (M3_OMITIDOS: {snap['trades_skipped_m3']}) | DRIFT_E8: {snap['global_max_abs_drift_e8']}",
+            "=== [1/6] RELOJ, PROGRESO 168H, SERVICIOS, RAM, DISCO Y FEEDER (M3Ref/M1Ref/M4Ref) ===",
+            f"UTC_NOW: {snap['utc_now']} | STATUS: {snap['status']} | PROGRESO: {snap['elapsed_h']:.2f}h / 168.00h ({snap['progress_pct']:.1f}%)",
+            f"PULSES: {snap['pulses']} | EVENTS: {snap['events_processed']:,} | TRADES: {snap['trades_stored']} (OTROS: {snap['trades_skipped']}) | DRIFT_E8: {snap['global_max_abs_drift_e8']}",
         ]
         add = lines.append
         for svc, st in h["services"].items():
             add(f"  {svc:28s} state={st['state']}/{st['sub']} restarts={st['restarts']} mem={st['mem_mib']}MiB peak={st['peak_mib']}MiB")
         add(f"  HOST_RAM: avail={h['host_ram_avail_mb']:.0f}/{h['host_ram_total_mb']:.0f}MB | SWAP={h['host_swap_used_mb']:.0f}/{h.get('host_swap_total_mb', 0):.0f}MB | DISK_FREE={h['disk_free_gb']}/{h['disk_total_gb']}GB ({h['disk_used_pct']}% used)")
-        fm, tgs = h.get("files_mb") or {}, h.get("tg_state") or {}
-        add(f"  FILES_MB: events={fm.get('events_jsonl',0)}MB trades={fm.get('trades_jsonl',0)}MB | TG_STATE: offset={tgs.get('trades_offset','-')} last_hb={tgs.get('last_heartbeat_ts','-')}")
+        fm = h.get("files_mb") or {}
+        add(f"  FILES_MB: events={fm.get('events_jsonl',0)}MB trades={fm.get('trades_jsonl',0)}MB")
         add("")
-        add("=== [2/6] RESUMEN 6 PORTAFOLIOS ACTIVOS (M0 / M1 / M2 — M3 EXCLUIDO) ===")
+        add("=== [2/6] RESUMEN PORTAFOLIOS REF (M3Ref / M1Ref / M4Ref) ===")
         for p in snap["portfolios"]:
             wl = f"{p['wins']}/{p['losses']}"
-            add(f"{p['arm']:16s} {p['tier']:11s} {p['wallet_usd']:9.4f} {p['equity_mtm_usd']:9.4f} {p['mtm_pct']:+6.2f}% {p['upnl_usd']:+9.4f} {p['net_usd']:+9.4f} {p['gross_usd']:+9.4f} {p['fees_usd']:7.4f} {p['funding_usd']:+7.4f} {p['trades_closed']:4d} {wl:>7s} {p['win_rate_pct']:5.1f} {p['zombies_open']:3d} {p['liquidations_count']:3d} {p['max_abs_drift_e8']:2d}")
+            add(f"{p['arm']:12s} {p['tier']:11s} {p['wallet_usd']:9.4f} {p['equity_mtm_usd']:9.4f} {p['mtm_pct']:+6.2f}% {p['upnl_usd']:+9.4f} {p['net_usd']:+9.4f} {p['gross_usd']:+9.4f} {p['fees_usd']:7.4f} {p['funding_usd']:+7.4f} {p['trades_closed']:4d} {wl:>7s} {p['win_rate_pct']:5.1f} {p['zombies_open']:3d} {p['liquidations_count']:3d} {p['max_abs_drift_e8']:2d}")
         add("")
-        add("--- DIFERENCIALES CAUSALES (M0 / M1 / M2) ---")
+        add("--- DIFERENCIALES CAUSALES REF ---")
         for d in snap["differentials"]:
-            add(f"{d['tier']:11s} | {d['pair']:20s} | dMTM={d['d_mtm_usd']:+9.4f} | dNet={d['d_net_usd']:+9.4f} | dFees={d['d_fees_usd']:+8.4f} | dMAE95={d['d_mae95_bps']:+6.1f} | dMO15s={d['d_mo15s_bps']:+6.2f} | dLiq={d['d_liq']:+d}")
+            add(f"{d['tier']:11s} | {d['pair']:16s} | dMTM={d['d_mtm_usd']:+9.4f} | dNet={d['d_net_usd']:+9.4f} | dFees={d['d_fees_usd']:+8.4f} | dMAE95={d['d_mae95_bps']:+6.1f} | dMO15s={d['d_mo15s_bps']:+6.2f} | dLiq={d['d_liq']:+d}")
         add("")
-        add("=== [3/6] EVOLUCION HORARIA (M0 / M1 / M2) ===")
+        add("=== [3/6] EVOLUCION HORARIA (M3Ref / M1Ref / M4Ref) ===")
         for pt in snap["hourly"]:
             m64, c2k = pt["m64"], pt["c2k"]
-            add(f"{pt['utc']:12s} {pt['elapsed_h']:5.1f}h {m64.get('M0Gen2Sv',{}).get('mtm',0):8.4f} {m64.get('M1AntiLossSv',{}).get('mtm',0):8.4f} {m64.get('M2GreenOptSv',{}).get('mtm',0):8.4f} {c2k.get('M0Gen2Sv',{}).get('mtm',0):9.2f} {c2k.get('M2GreenOptSv',{}).get('mtm',0):9.2f}")
+            add(f"{pt['utc']:12s} {pt['elapsed_h']:5.1f}h {m64.get('M3Ref',{}).get('mtm',0):8.4f} {m64.get('M1Ref',{}).get('mtm',0):8.4f} {m64.get('M4Ref',{}).get('mtm',0):8.4f} {c2k.get('M3Ref',{}).get('mtm',0):9.2f} {c2k.get('M1Ref',{}).get('mtm',0):9.2f}")
         add("")
-        add("=== [4/6] POSICIONES ABIERTAS ACTUALES (M0/M1/M2 EN Micro64) ===")
+        add("=== [4/6] POSICIONES ABIERTAS ACTUALES (Micro64) ===")
         for p in [x for x in snap["open_positions"] if x["tier"] == "Micro64"]:
-            add(f"{p['arm']:16s} {p['symbol']:11s} {p['side']:5s} {p['entry_px']:10.5f} {p['mark_px']:10.5f} {p['upnl_usd']:+8.4f} {_fmt_hms(p['hold_secs']):>9s}")
+            add(f"{p['arm']:12s} {p['symbol']:11s} {p['side']:5s} {p['entry_px']:10.5f} {p['mark_px']:10.5f} {p['upnl_usd']:+8.4f} {_fmt_hms(p['hold_secs']):>9s}")
         add("")
-        add("=== [5/6] AUDITORIA DE TRADES CERRADOS (M0 / M1 / M2) ===")
-        add(f"total_m012={len(all_tr)} | max_trade_drift_e8={max((abs(t['drift_e8']) for t in all_tr), default=0)}")
+        add("=== [5/6] AUDITORIA DE TRADES CERRADOS ===")
+        add(f"total_ref={len(all_tr)} | max_trade_drift_e8={max((abs(t['drift_e8']) for t in all_tr), default=0)}")
         add("")
-        add("=== [6/6] ULTIMOS 20 TRADES DE M1 / M2 EN Micro64 ===")
-        for t in [t for t in all_tr if t["tier"] == "Micro64" and t["arm"] in ("M1AntiLossSv", "M2GreenOptSv")][-20:]:
+        add("=== [6/6] ULTIMOS 20 TRADES REF EN Micro64 ===")
+        for t in [t for t in all_tr if t["tier"] == "Micro64"][-20:]:
             ts = datetime.fromtimestamp(t["ts_ns"] / 1e9, tz=timezone.utc).strftime("%m-%d %H:%M:%S")
-            add(f"{ts}Z | {t['arm']:14s} | {t['symbol']:11s} {t['side']:5s} | net={t['net_usd']:+.4f} ({t['net_bps']:+6.2f}bp) | fee={t['fees_usd']:.4f} | hold={_fmt_hms(t['hold_secs'])} | {t['exit_reason']}")
+            add(f"{ts}Z | {t['arm']:10s} | {t['symbol']:11s} {t['side']:5s} | net={t['net_usd']:+.4f} ({t['net_bps']:+6.2f}bp) | fee={t['fees_usd']:.4f} | hold={_fmt_hms(t['hold_secs'])} | {t['exit_reason']}")
         return "\n".join(lines) + "\n"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="VORTEX-ALFA-3 V1.3 5-Vault Web Observatory & V1.2 Retrocompat Server")
+    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4 9-Vault Cycle-Flush Web Observatory & Legacy Server")
     ap.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
-    ap.add_argument("--port", type=int, default=8793, help="Bind port (default: 8793)")
-    ap.add_argument("--summary-json", default="", help="Optional legacy V1.2 summary JSON path")
-    ap.add_argument("--events-jsonl", default="", help="Optional legacy V1.2 events/pulses JSONL path")
-    ap.add_argument("--trades-jsonl", default="", help="Optional legacy V1.2 trades JSONL path")
-    ap.add_argument("--vault-dir", default="", help="V1.3 isolated 5-arm forensic vault directory (e.g. data_local/vault_168h)")
+    ap.add_argument("--port", type=int, default=8794, help="Bind port (default: 8794)")
+    ap.add_argument("--summary-json", default="", help="Optional legacy summary JSON path")
+    ap.add_argument("--events-jsonl", default="", help="Optional legacy events/pulses JSONL path")
+    ap.add_argument("--trades-jsonl", default="", help="Optional legacy trades JSONL path")
+    ap.add_argument("--vault-dir", default="", help="V4 isolated 9-arm forensic vault directory (e.g. data_local/vault_v4_168h)")
     ap.add_argument("--offline-klines", action="store_true", help="Disable live Bybit REST kline requests and use deterministic vault offline fallback")
     return ap.parse_args(argv)
 

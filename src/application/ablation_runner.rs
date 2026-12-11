@@ -14,7 +14,7 @@ use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals::SignalEngine;
 use crate::domain::signals::ablation_types::{CapitalTier, LiveEvent};
 
-const M_CUM_REF: usize = 311;
+const M_CUM_REF: usize = 321;
 
 pub struct AblationRunner {
     rtt_ms: f64,
@@ -161,6 +161,7 @@ impl AblationRunner {
         self.next_pulse_ns = Some(r.saturating_add(self.pulse_ns));
         let n_tiers = self.tiers.len().max(1);
         for (idx, a) in self.arms.iter_mut().enumerate() {
+            a.note_ts(r);
             sweep_arm_and_log(self.vaults.as_mut(), a, idx / n_tiers, &self.books, r)?;
         }
         let (a, b, s, se) = (&self.arms, &self.books, &self.specs, &self.sig_eng);
@@ -194,6 +195,7 @@ impl AblationRunner {
         let mut qa_logged = vec![false; self.policies.len()];
         let n_tiers = self.tiers.len().max(1);
         for (idx, arm) in self.arms.iter_mut().enumerate() {
+            arm.note_ts(ts.0);
             if !arm.active_mask.contains(si) {
                 continue;
             }
@@ -246,14 +248,18 @@ impl AblationRunner {
             let mut closed: Vec<ClosedTradeBundle> = Vec::new();
             arm.fills(si, &fills, &self.specs, (bbo, ts.1, sg), &mut closed)?;
             if let Some(lp) = lpx {
-                if let Some(rec) = arm.ledger.check_isolated_liquidation(sym, lp, ts.0)? {
+                if let Some(rec) = arm.check_isolated_liquidation(sym, lp, ts.0)? {
                     arm.on_closed(sym, rec, ts, &mut closed);
+                    if arm.policy.cycle_flush_variant().is_some() {
+                        arm.pruning.arm_emergency_cooldown(si, ts.0);
+                    }
                 }
             }
             for b in &closed {
                 on_trade(&b.record)?;
                 if let Some(v) = self.vaults.as_mut() {
-                    v.on_trade_closed(arm_idx, Some(si), b, lpx)?;
+                    let b_si = self.spec_reg.index_of(&b.record.symbol);
+                    v.on_trade_closed(arm_idx, b_si, b, lpx)?;
                 }
             }
             if !closed.is_empty() {
@@ -266,6 +272,11 @@ impl AblationRunner {
                 ev,
                 LiveEvent::BookL2 { .. } | LiveEvent::Trade { .. } | LiveEvent::FundingTick { .. }
             ) {
+                if let Some(cf_ev) = arm.run_cycle_flush(ts, &self.books, &self.specs)? {
+                    if let Some(v) = self.vaults.as_mut() {
+                        v.on_cycle_flush(arm_idx, arm.ledger.tier, &cf_ev)?;
+                    }
+                }
                 for pe in arm.run_pruning(ts, &self.books, &self.specs, &self.spec_reg)? {
                     if let Some(v) = self.vaults.as_mut() {
                         v.on_prune_action(arm_idx, arm.ledger.tier, &pe)?;
@@ -309,13 +320,9 @@ impl AblationRunner {
                     v.on_trade_closed(arm_idx, self.spec_reg.index_of(&b.record.symbol), &b, None)?;
                 }
             }
-            sweep_arm_and_log(
-                self.vaults.as_mut(),
-                arm,
-                arm_idx,
-                &self.books,
-                self.last_recv_ns,
-            )?;
+            let lt = self.last_recv_ns;
+            sweep_arm_and_log(self.vaults.as_mut(), arm, arm_idx, &self.books, lt)?;
+            arm.note_ts(lt);
             let snap = arm.snapshot(&self.books, Some(z))?;
             g_drift = g_drift.max(snap.max_abs_drift_e8);
             portfolios.push(snap);

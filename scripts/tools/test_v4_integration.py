@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+"""Offline E2E integration & contract verification suite for VORTEX-ALFA-4.
+
+Verifies:
+- 24-symbol live_feeder_bybit.py parity (--universe v13 / --universe v4 == union + BTCUSDT)
+- 10-topic Bybit subscription chunking, 1000PEPEUSDT sub-cent E8 precision, reconnect rollover
+- deploy/v4/ scripts & systemd hardening (bash -n, --dry-run --skip-build, :8794, 64,500,2000)
+- Zero forbidden legacy/credential tokens across src/, scripts/, deploy/v4/
+- Release binary E2E (target/release/vortex-alfa(.exe) --tiers 64,500,2000 --vault-dir <tmp>)
+
+Pure Python 3 stdlib (`unittest`). Zero network calls.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import live_feeder_bybit as feeder  # noqa: E402
+from web_observatory import CAUSAL_DIFF_PAIRS, M_CUM_V4, V4_ARMS  # noqa: E402
+
+E8 = 100_000_000
+BASE_T0_MS = 1_700_000_000_000
+
+
+class CapturingStdout:
+    """In-memory NDJSON collector replacing stdout in feeder unit tests."""
+
+    def __init__(self) -> None:
+        self.broken_pipe = False
+        self.events: list[dict] = []
+        self.lines: list[str] = []
+
+    def emit(self, obj: dict, flush: bool = True) -> bool:
+        self.events.append(obj)
+        self.lines.append(json.dumps(obj, separators=(",", ":"), ensure_ascii=True))
+        return True
+
+    def flush(self) -> None:
+        return None
+
+
+def _find_git_bash() -> str | None:
+    if os.name == "nt":
+        for cand in (
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            r"C:\Program Files (x86)\Git\bin\bash.exe",
+        ):
+            if Path(cand).is_file():
+                return cand
+        return None
+    return shutil.which("bash")
+
+
+def _release_binary() -> Path:
+    names = ("vortex-alfa.exe", "vortex-alfa") if os.name == "nt" else ("vortex-alfa",)
+    for name in names:
+        p = REPO_ROOT / "target" / "release" / name
+        if p.is_file():
+            return p
+    subprocess.run(
+        ["cargo", "build", "--release", "--bin", "vortex-alfa"],
+        cwd=str(REPO_ROOT),
+        check=True,
+    )
+    for name in names:
+        p = REPO_ROOT / "target" / "release" / name
+        if p.is_file():
+            return p
+    raise FileNotFoundError("target/release/vortex-alfa binary missing after cargo build")
+
+
+def _make_24_symbol_tape() -> list[dict]:
+    """Build deterministic 24-symbol NDJSON stream opening & closing positions cleanly."""
+    syms = list(feeder.resolve_symbols("v4"))
+    events: list[dict] = []
+    for idx, sym in enumerate(syms):
+        if sym == "1000PEPEUSDT":
+            tick, step, min_qty = 100, 100 * E8, 100 * E8
+        elif sym == "DOGEUSDT":
+            tick, step, min_qty = 10_000, E8, E8
+        elif sym == "BTCUSDT":
+            tick, step, min_qty = 10_000_000, 100_000, 100_000
+        else:
+            tick, step, min_qty = 100_000, 10_000_000, 10_000_000
+        events.append(
+            {
+                "type": "Spec",
+                "recv_ns": idx + 1,
+                "exch_ns": idx + 1,
+                "symbol": sym,
+                "tick_size_e8": tick,
+                "qty_step_e8": step,
+                "min_order_qty_e8": min_qty,
+                "min_notional_e8": 5 * E8,
+                "funding_interval_mins": 480,
+            }
+        )
+
+    events.append(
+        {
+            "type": "OracleBbo",
+            "recv_ns": 1_000_000_000,
+            "exch_ns": 1_000_000_000,
+            "symbol": "BTCUSDT",
+            "bid_e8": 50_000 * E8,
+            "ask_e8": 50_001 * E8,
+            "bid_qty_e8": E8,
+            "ask_qty_e8": E8,
+        }
+    )
+
+    active_specs = [
+        ("SOLUSDT", 100 * E8, 1_000_000),
+        ("AVAXUSDT", 10 * E8, 100_000),
+        ("DOGEUSDT", 20_000_000, 10_000),
+        ("1000PEPEUSDT", 1_000_000, 100),
+    ]
+    for sym, px, tick in active_specs:
+        delta = max(tick, px // 500)
+        q0 = 50_000 * E8 if sym == "1000PEPEUSDT" else (1_000 * E8 if sym == "DOGEUSDT" else 100 * E8)
+        q1 = q0 * 2
+        events.extend(
+            [
+                {
+                    "type": "OracleBbo",
+                    "recv_ns": 1_000_000_000,
+                    "exch_ns": 1_000_000_000,
+                    "symbol": sym,
+                    "bid_e8": px,
+                    "ask_e8": px + tick,
+                    "bid_qty_e8": q0,
+                    "ask_qty_e8": q0,
+                },
+                {
+                    "type": "BookL2",
+                    "recv_ns": 1_000_000_000,
+                    "exch_ns": 1_000_000_000,
+                    "symbol": sym,
+                    "bids": [[px, q0]],
+                    "asks": [[px + tick, q0]],
+                },
+                {
+                    "type": "BookL2",
+                    "recv_ns": 2_000_000_000,
+                    "exch_ns": 2_000_000_000,
+                    "symbol": sym,
+                    "bids": [[px + delta, q0]],
+                    "asks": [[px + delta + tick, q0]],
+                },
+                {
+                    "type": "BookL2",
+                    "recv_ns": 3_000_000_000,
+                    "exch_ns": 3_000_000_000,
+                    "symbol": sym,
+                    "bids": [[px, q0]],
+                    "asks": [[px + tick, q0]],
+                },
+                {
+                    "type": "OracleBbo",
+                    "recv_ns": 3_000_000_000,
+                    "exch_ns": 3_000_000_000,
+                    "symbol": sym,
+                    "bid_e8": px,
+                    "ask_e8": px + tick,
+                    "bid_qty_e8": q0,
+                    "ask_qty_e8": q0,
+                },
+                {
+                    "type": "FundingTick",
+                    "recv_ns": 3_500_000_000,
+                    "exch_ns": 3_500_000_000,
+                    "symbol": sym,
+                    "funding_rate": 0.00010,
+                    "next_funding_ns": (BASE_T0_MS + 28_800_000) * 1_000_000,
+                    "mark_price_e8": px,
+                    "is_settlement": False,
+                },
+                {
+                    "type": "OracleBbo",
+                    "recv_ns": 5_005_000_000,
+                    "exch_ns": 5_005_000_000,
+                    "symbol": sym,
+                    "bid_e8": px + delta,
+                    "ask_e8": px + delta + tick,
+                    "bid_qty_e8": q0,
+                    "ask_qty_e8": q0,
+                },
+                {
+                    "type": "OracleTrade",
+                    "recv_ns": 5_010_000_000,
+                    "exch_ns": 5_010_000_000,
+                    "symbol": sym,
+                    "side": "Long",
+                    "price_e8": px + delta,
+                    "qty_e8": q0 // 2,
+                },
+                {
+                    "type": "BookL2",
+                    "recv_ns": 5_020_000_000,
+                    "exch_ns": 5_020_000_000,
+                    "symbol": sym,
+                    "bids": [[px, q1]],
+                    "asks": [[px + tick, E8]],
+                },
+                {
+                    "type": "Trade",
+                    "recv_ns": 5_030_000_000,
+                    "exch_ns": 5_030_000_000,
+                    "symbol": sym,
+                    "side": "Short",
+                    "price_e8": px,
+                    "qty_e8": q1 + q0,
+                },
+            ]
+        )
+
+    for idx, sym in enumerate(s for s in syms if s not in {"BTCUSDT", "SOLUSDT", "AVAXUSDT", "DOGEUSDT", "1000PEPEUSDT"}):
+        px = (20 + idx) * E8
+        events.append(
+            {
+                "type": "BookL2",
+                "recv_ns": 5_500_000_000 + idx * 1_000,
+                "exch_ns": 5_500_000_000 + idx * 1_000,
+                "symbol": sym,
+                "bids": [[px, 10 * E8]],
+                "asks": [[px + 100_000, 10 * E8]],
+            }
+        )
+
+    # Funding settlement while positions are open, then partial/full TP on SOLUSDT + EOF pulse.
+    events.extend(
+        [
+            {
+                "type": "FundingTick",
+                "recv_ns": 6_000_000_000,
+                "exch_ns": 6_000_000_000,
+                "symbol": "SOLUSDT",
+                "funding_rate": 0.00010,
+                "next_funding_ns": (BASE_T0_MS + 28_800_000) * 1_000_000,
+                "mark_price_e8": 100 * E8,
+                "is_settlement": True,
+            },
+            {
+                "type": "BookL2",
+                "recv_ns": 7_000_000_000,
+                "exch_ns": 7_000_000_000,
+                "symbol": "SOLUSDT",
+                "bids": [[100 * E8 + 2_000_000, 10 * E8]],
+                "asks": [[100 * E8 + 3_000_000, 10 * E8]],
+            },
+            {
+                "type": "Trade",
+                "recv_ns": 7_500_000_000,
+                "exch_ns": 7_500_000_000,
+                "symbol": "SOLUSDT",
+                "side": "Long",
+                "price_e8": 100 * E8 + 20_000_000,
+                "qty_e8": 100 * E8,
+            },
+            {
+                "type": "BookL2",
+                "recv_ns": 67_000_000_000,
+                "exch_ns": 67_000_000_000,
+                "symbol": "SOLUSDT",
+                "bids": [[100 * E8 + 5_000_000, 10 * E8]],
+                "asks": [[100 * E8 + 6_000_000, 10 * E8]],
+            },
+        ]
+    )
+    return sorted(events, key=lambda ev: int(ev["recv_ns"]))
+
+
+class TestV4Integration(unittest.TestCase):
+    def test_feeder_24_symbol_universe_and_cli_parity(self) -> None:
+        syms_v13 = feeder.resolve_symbols("v13")
+        syms_v4 = feeder.resolve_symbols("v4")
+        self.assertEqual(len(syms_v13), 24)
+        self.assertEqual(syms_v4, syms_v13)
+        self.assertEqual(syms_v4[0], "BTCUSDT")
+        self.assertIn("1000PEPEUSDT", syms_v4)
+        self.assertEqual(len(set(syms_v4)), 24)
+
+        args_v4 = feeder.parse_args(["--universe", "v4"])
+        args_v13 = feeder.parse_args(["--universe", "v13"])
+        self.assertEqual(args_v4.universe, "v4")
+        self.assertEqual(args_v13.universe, "v13")
+
+        rust_src = (REPO_ROOT / "src" / "domain" / "arms" / "universes.rs").read_text(encoding="utf-8")
+        rust_syms = {s for s in re.findall(r'"([A-Z0-9]+USDT)"', rust_src) if s != "BTCUSDT"}
+        self.assertEqual(len(rust_syms), 23)
+        self.assertEqual(rust_syms, set(feeder.V13_OPERABLE_SYMBOLS))
+        self.assertEqual(rust_syms | {"BTCUSDT"}, set(syms_v4))
+
+    def test_bybit_10_topic_chunking_and_binance_urls(self) -> None:
+        syms = feeder.resolve_symbols("v4")
+        frames = feeder.build_bybit_subscribe_frames(syms)
+        self.assertEqual(len(frames), 8)
+        self.assertEqual([len(f["args"]) for f in frames], [10, 10, 10, 10, 10, 10, 10, 2])
+        topics = [t for f in frames for t in f["args"]]
+        self.assertEqual(len(topics), 72)
+        self.assertEqual(len(set(topics)), 72)
+        for f in frames:
+            self.assertEqual(f["op"], "subscribe")
+        self.assertAlmostEqual(feeder.BYBIT_SUBSCRIBE_DELAY_S, 0.05, places=9)
+
+        bbo_url, tr_url = feeder.build_binance_stream_urls(syms)
+        self.assertIn("btcusdt@bookTicker", bbo_url)
+        self.assertIn("1000pepeusdt@bookTicker", bbo_url)
+        self.assertIn("1000pepeusdt@aggTrade", tr_url)
+
+    def test_1000pepeusdt_bybit_and_binance_subcent_precision(self) -> None:
+        syms = feeder.resolve_symbols("v4")
+        sym_set = frozenset(syms)
+        books = {s: feeder.OrderBookState() for s in syms}
+        tickers = {s: feeder.TickerState() for s in syms}
+        out = CapturingStdout()
+        health = feeder.FeederHealth()
+
+        feeder.handle_bybit_orderbook(
+            {
+                "type": "snapshot",
+                "ts": 1000,
+                "data": {
+                    "s": "1000PEPEUSDT",
+                    "u": 1,
+                    "b": [["0.00001234", "1000000"]],
+                    "a": [["0.00001235", "1000000"]],
+                },
+            },
+            1_000_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        feeder.handle_bybit_orderbook(
+            {
+                "type": "delta",
+                "ts": 1100,
+                "data": {
+                    "s": "1000PEPEUSDT",
+                    "u": 2,
+                    "b": [["0.00001234", "2000000"]],
+                    "a": [],
+                },
+            },
+            1_100_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        feeder.handle_bybit_trades(
+            {
+                "ts": 1200,
+                "data": [{"s": "1000PEPEUSDT", "S": "Buy", "p": "0.00001235", "v": "500000", "T": 1200}],
+            },
+            1_200_000_000,
+            out,
+            health,
+            sym_set,
+        )
+        feeder.handle_binance_bbo(
+            {"data": {"s": "1000PEPEUSDT", "b": "0.00001234", "a": "0.00001235", "B": "100000", "A": "100000", "T": 1250}},
+            1_250_000_000,
+            out,
+            health,
+            sym_set,
+        )
+        feeder.handle_binance_trade(
+            {"data": {"s": "1000PEPEUSDT", "p": "0.00001235", "q": "250000", "m": False, "T": 1300}},
+            1_300_000_000,
+            out,
+            health,
+            sym_set,
+        )
+        feeder.handle_bybit_ticker(
+            {
+                "ts": 1400,
+                "data": {
+                    "symbol": "1000PEPEUSDT",
+                    "fundingRate": "0.00010",
+                    "nextFundingTime": str(BASE_T0_MS),
+                    "markPrice": "0.00001234",
+                },
+            },
+            1_400_000_000,
+            tickers,
+            out,
+            health,
+            sym_set,
+        )
+        types = [ev["type"] for ev in out.events]
+        self.assertEqual(types, ["BookL2", "BookL2", "Trade", "OracleBbo", "OracleTrade", "FundingTick"])
+        self.assertEqual(out.events[0]["bids"][0][0], 1_234)
+        self.assertEqual(out.events[2]["price_e8"], 1_235)
+        self.assertEqual(out.events[3]["bid_e8"], 1_234)
+        self.assertEqual(out.events[5]["mark_price_e8"], 1_234)
+
+    def test_bybit_ws_reconnect_rollover_once(self) -> None:
+        t0_ms = BASE_T0_MS
+        t1_ms = t0_ms + 28_800_000
+        stop_event = asyncio.Event()
+        out = CapturingStdout()
+        health = feeder.FeederHealth()
+        f1 = json.dumps(
+            {
+                "topic": "tickers.1000PEPEUSDT",
+                "ts": 1000,
+                "data": {"symbol": "1000PEPEUSDT", "fundingRate": "0.00030", "nextFundingTime": str(t0_ms), "markPrice": "0.00001234"},
+            }
+        )
+        f2 = json.dumps(
+            {
+                "topic": "tickers.1000PEPEUSDT",
+                "ts": 2000,
+                "data": {"symbol": "1000PEPEUSDT", "fundingRate": "-0.00015", "nextFundingTime": str(t1_ms), "markPrice": "0.00001235"},
+            }
+        )
+        f3 = json.dumps(
+            {
+                "topic": "tickers.1000PEPEUSDT",
+                "ts": 2100,
+                "data": {"symbol": "1000PEPEUSDT", "fundingRate": "-0.00015", "nextFundingTime": str(t1_ms), "markPrice": "0.00001235"},
+            }
+        )
+
+        class FakeWs:
+            conns = 0
+
+            def __init__(self, *_a: object, **_kw: object) -> None:
+                FakeWs.conns += 1
+                self.cid = FakeWs.conns
+                self.step = 0
+
+            async def connect(self) -> None:
+                return None
+
+            async def send_text(self, _txt: str) -> None:
+                return None
+
+            async def recv_message(self, timeout: float = 60.0) -> str | None:
+                self.step += 1
+                if self.cid == 1:
+                    if self.step == 1:
+                        return f1
+                    raise ConnectionError("forced drop before rollover")
+                if self.step == 1:
+                    return f2
+                if self.step == 2:
+                    stop_event.set()
+                    return f3
+                return None
+
+            async def close(self) -> None:
+                return None
+
+        async def _fast_backoff(_ev: asyncio.Event, _d: float) -> bool:
+            return stop_event.is_set()
+
+        ssl_ctx = feeder.ssl.create_default_context()
+        with (
+            patch.object(feeder, "StdlibWebSocket", FakeWs),
+            patch.object(feeder, "wait_stop_or_backoff", side_effect=_fast_backoff),
+        ):
+            asyncio.run(feeder.run_bybit_feed(ssl_ctx, stop_event, out, health, False))
+
+        self.assertEqual(health.reconnect_bybit, 1)
+        settlements = [e for e in out.events if e["is_settlement"]]
+        self.assertEqual(len(settlements), 1)
+        self.assertAlmostEqual(settlements[0]["funding_rate"], 0.00030, places=12)
+        self.assertEqual(settlements[0]["next_funding_ns"], t0_ms * 1_000_000)
+
+    def test_deploy_v4_static_and_dry_run_contracts(self) -> None:
+        deploy_dir = REPO_ROOT / "deploy" / "v4"
+        expected_files = {
+            "install_v4_tokio.sh",
+            "run_v4_168h.sh",
+            "run_v4_web.sh",
+            "vortex-alfa4-168h.service",
+            "vortex-alfa4-web.service",
+        }
+        actual_files = {p.name for p in deploy_dir.iterdir() if p.is_file()}
+        self.assertEqual(actual_files, expected_files)
+
+        contents: dict[str, str] = {}
+        for name in expected_files:
+            raw = (deploy_dir / name).read_bytes()
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), msg=f"UTF-8 BOM in {name}")
+            self.assertNotIn(b"\r\n", raw, msg=f"CRLF found in {name}")
+            contents[name] = raw.decode("utf-8")
+
+        svc_168 = contents["vortex-alfa4-168h.service"]
+        for req in (
+            "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
+            "MemoryHigh=640M",
+            "MemoryMax=1024M",
+            "Restart=no",
+            "KillMode=mixed",
+            "KillSignal=SIGINT",
+            "TimeoutStopSec=30",
+            "ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local",
+        ):
+            self.assertIn(req, svc_168)
+
+        svc_web = contents["vortex-alfa4-web.service"]
+        for req in (
+            "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
+            "VORTEX_WEB_PORT=8794",
+            "VORTEX_VAULT_DIR=data_local/vault_v4_168h",
+            "ReadOnlyPaths=/home/ubuntu/vortex-alfa-4/data_local",
+        ):
+            self.assertIn(req, svc_web)
+
+        run_168 = contents["run_v4_168h.sh"]
+        self.assertIn("64,500,2000", run_168)
+        self.assertIn("data_local/vault_v4_168h", run_168)
+        self.assertIn("--tiers", run_168)
+
+        run_web = contents["run_v4_web.sh"]
+        self.assertIn("8794", run_web)
+        self.assertIn("data_local/vault_v4_168h", run_web)
+        self.assertIn("--vault-dir", run_web)
+
+        bash_exe = _find_git_bash()
+        if bash_exe is not None:
+            for sh_name in ("install_v4_tokio.sh", "run_v4_168h.sh", "run_v4_web.sh"):
+                res_syn = subprocess.run(
+                    [bash_exe, "-n", f"deploy/v4/{sh_name}"],
+                    cwd=str(REPO_ROOT),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(res_syn.returncode, 0, msg=f"bash -n {sh_name}: {res_syn.stderr}")
+
+            res_dry = subprocess.run(
+                [bash_exe, "deploy/v4/install_v4_tokio.sh", "--dry-run", "--repo-dir", ".", "--skip-build"],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_dry.returncode, 0, msg=f"dry-run failed: {res_dry.stderr}")
+            self.assertIn("vault_v4_168h", res_dry.stdout)
+            self.assertIn("8794", res_dry.stdout)
+
+    def test_zero_forbidden_tokens_across_code_scripts_and_deploy(self) -> None:
+        forbidden = (
+            re.compile("tele" + "gram", re.I),
+            re.compile("vortex-ablation-" + "tg", re.I),
+            re.compile(r"(?<![a-zA-Z0-9_])\." + "env(?![a-zA-Z0-9_])", re.I),
+            re.compile("bot" + "_" + "token", re.I),
+            re.compile("chat" + "_" + "id", re.I),
+            re.compile(("tele" + "gram") + "_" + "bot", re.I),
+        )
+        hits: list[str] = []
+        for root_sub in ("src", "scripts", "deploy/v4"):
+            base = REPO_ROOT / root_sub
+            for path in sorted(base.rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                txt = path.read_text(encoding="utf-8", errors="replace")
+                for pat in forbidden:
+                    if pat.search(txt):
+                        hits.append(f"{path.relative_to(REPO_ROOT)}:{pat.pattern}")
+        self.assertEqual(hits, [], msg=f"forbidden token matches: {hits}")
+
+    def test_release_binary_24_sym_9_arm_9_vault_27_portfolio_e2e(self) -> None:
+        bin_path = _release_binary()
+        tape_events = _make_24_symbol_tape()
+
+        with tempfile.TemporaryDirectory(prefix="va4_e2e_24sym_") as tmp:
+            tdir = Path(tmp)
+            tape_p = tdir / "tape24.ndjson"
+            vault_dir = tdir / "vault_v4"
+            sum_p = tdir / "summary.json"
+            out_p = tdir / "events.jsonl"
+            trd_p = tdir / "trades.jsonl"
+            tape_p.write_text(
+                "\n".join(json.dumps(ev, separators=(",", ":"), ensure_ascii=True) for ev in tape_events) + "\n",
+                encoding="utf-8",
+            )
+
+            proc = subprocess.run(
+                [
+                    str(bin_path),
+                    "paper-live-ablation",
+                    "--input",
+                    str(tape_p),
+                    "--rtt-ms",
+                    "0.0",
+                    "--pulse-secs",
+                    "30",
+                    "--tiers",
+                    "64,500,2000",
+                    "--vault-dir",
+                    str(vault_dir),
+                    "--out-jsonl",
+                    str(out_p),
+                    "--summary-json",
+                    str(sum_p),
+                    "--trades-jsonl",
+                    str(trd_p),
+                ],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr}")
+
+            summary = json.loads(sum_p.read_text(encoding="utf-8"))
+            self.assertEqual(summary["malformed_lines"], 0)
+            self.assertEqual(summary["specs_loaded"], 24)
+            self.assertEqual(summary["m_cum_ref"], M_CUM_V4)
+            self.assertEqual(M_CUM_V4, 321)
+            self.assertEqual(summary["global_max_abs_drift_e8"], 0)
+
+            ports = summary["portfolios"]
+            self.assertEqual(len(ports), 27)
+            expected_arms = {arm for arm, *_ in V4_ARMS}
+            expected_tiers = {"Micro64", "Tier500", "Control2000"}
+            self.assertEqual({p["arm"] for p in ports}, expected_arms)
+            self.assertEqual({p["tier"] for p in ports}, expected_tiers)
+            diff_keys = (
+                "m1_v1_minus_m1_ref",
+                "m1_v2_minus_m1_ref",
+                "m1_v3_minus_m1_ref",
+                "m4_v1_minus_m4_ref",
+                "m4_v2_minus_m4_ref",
+                "m4_v3_minus_m4_ref",
+                "m1_ref_minus_m3_ref",
+                "m4_ref_minus_m3_ref",
+            )
+            self.assertEqual(len(CAUSAL_DIFF_PAIRS), 8)
+            for dk in diff_keys:
+                self.assertIn(dk, summary)
+                self.assertEqual(len(summary[dk]), 3, msg=f"expected 3 tiers in {dk}")
+
+            sum_all_p = vault_dir / "summary_all.json"
+            latest_p = vault_dir / "latest_state.json"
+            self.assertTrue(sum_all_p.is_file())
+            self.assertTrue(latest_p.is_file())
+            sum_all = json.loads(sum_all_p.read_text(encoding="utf-8"))
+            self.assertEqual(sum_all["global_max_abs_drift_e8"], 0)
+            self.assertEqual(len(sum_all["arm_vaults"]), 9)
+
+            for arm, vdir_name, *_ in V4_ARMS:
+                vpath = vault_dir / vdir_name
+                self.assertTrue(vpath.is_dir(), msg=f"missing vault dir for {arm}: {vpath}")
+                for fname in ("summary.json", "trades.jsonl", "events.jsonl", "regime_1m.jsonl"):
+                    self.assertTrue((vpath / fname).is_file(), msg=f"missing {fname} in {vpath}")
+                arm_sum = json.loads((vpath / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(arm_sum["arm"], arm)
+                self.assertEqual(arm_sum["max_abs_drift_e8"], 0)
+                self.assertEqual(len(arm_sum["tiers"]), 3)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,18 +1,21 @@
 <#
-VORTEX-ALFA-3 Paper-Live Ablation 15m Pilot Launcher (V1.2, PowerShell 5.1)
-Arms: M0_GEN2_SV | M1_ANTILOSS_SV | M2_GREEN_OPT_SV | M3_ANTILOSS_SPRT_BOUNDED
+VORTEX-ALFA-4 Paper-Live Cycle-Flush Ablation 15m Pilot Launcher (PowerShell 5.1)
+Arms: M3Ref | M1Ref | M1CycleV1..V3 | M4Ref | M4CycleV1..V3
 Outputs:
-  - data_local/pilot_events.jsonl
-  - data_local/pilot_summary.json
-  - data_local/pilot_trades.jsonl
+  - data_local/vault_v4_pilot/ (9 isolated vaults + latest_state.json + summary_all.json)
+  - data_local/v4_pilot_events.jsonl
+  - data_local/v4_pilot_summary.json
+  - data_local/v4_pilot_trades.jsonl
 Live Web UI command:
-  python scripts/vortex_paper_ablation_web.py --port 8793 --summary-json data_local/pilot_summary.json --events-jsonl data_local/pilot_events.jsonl --trades-jsonl data_local/pilot_trades.jsonl
+  python -B scripts/vortex_paper_ablation_web.py --port 8794 --vault-dir data_local/vault_v4_pilot --summary-json data_local/v4_pilot_summary.json --events-jsonl data_local/v4_pilot_events.jsonl --trades-jsonl data_local/v4_pilot_trades.jsonl
 #>
 param(
     [int]$MaxSecs = 900,
     [double]$RttMs = 4.0,
     [int]$PulseSecs = 30,
-    [int]$Port = 8793
+    [int]$Port = 8794,
+    [string]$Tiers = "64,500,2000",
+    [string]$VaultDir = "data_local/vault_v4_pilot"
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,22 +34,25 @@ if (-not (Test-Path $exePath)) {
 if (-not (Test-Path "data_local")) {
     New-Item -ItemType Directory -Path "data_local" | Out-Null
 }
+if (-not (Test-Path $VaultDir)) {
+    New-Item -ItemType Directory -Path $VaultDir | Out-Null
+}
 
 $rttStr = $RttMs.ToString([System.Globalization.CultureInfo]::InvariantCulture)
-$feederCmd = "python scripts/live_feeder_bybit.py --max-secs $MaxSecs"
-$engineCmd = ".\target\release\vortex-alfa.exe paper-live-ablation --input - --rtt-ms $rttStr --pulse-secs $PulseSecs --out-jsonl data_local/pilot_events.jsonl --summary-json data_local/pilot_summary.json --trades-jsonl data_local/pilot_trades.jsonl"
+$feederCmd = "python -B scripts/live_feeder_bybit.py --universe v4 --max-secs $MaxSecs"
+$engineCmd = ".\target\release\vortex-alfa.exe paper-live-ablation --input - --rtt-ms $rttStr --pulse-secs $PulseSecs --tiers $Tiers --vault-dir $VaultDir --out-jsonl data_local/v4_pilot_events.jsonl --summary-json data_local/v4_pilot_summary.json --trades-jsonl data_local/v4_pilot_trades.jsonl"
 
 Write-Output "[dashboard] To launch the live web UI in another PowerShell terminal:"
-Write-Output "  python scripts/vortex_paper_ablation_web.py --port $Port --summary-json data_local/pilot_summary.json --events-jsonl data_local/pilot_events.jsonl --trades-jsonl data_local/pilot_trades.jsonl"
+Write-Output "  python -B scripts/vortex_paper_ablation_web.py --port $Port --vault-dir $VaultDir --summary-json data_local/v4_pilot_summary.json --events-jsonl data_local/v4_pilot_events.jsonl --trades-jsonl data_local/v4_pilot_trades.jsonl"
 Write-Output "[pilot] Running exact command:"
 Write-Output "  $feederCmd | $engineCmd"
 
 $ErrorActionPreference = "Continue"
-python scripts/live_feeder_bybit.py --max-secs $MaxSecs | .\target\release\vortex-alfa.exe paper-live-ablation --input - --rtt-ms $rttStr --pulse-secs $PulseSecs --out-jsonl data_local/pilot_events.jsonl --summary-json data_local/pilot_summary.json --trades-jsonl data_local/pilot_trades.jsonl
+python -B scripts/live_feeder_bybit.py --universe v4 --max-secs $MaxSecs | .\target\release\vortex-alfa.exe paper-live-ablation --input - --rtt-ms $rttStr --pulse-secs $PulseSecs --tiers $Tiers --vault-dir $VaultDir --out-jsonl data_local/v4_pilot_events.jsonl --summary-json data_local/v4_pilot_summary.json --trades-jsonl data_local/v4_pilot_trades.jsonl
 $pipeExit = $LASTEXITCODE
 if ($pipeExit -ne 0) {
     Write-Error "paper-live-ablation pipeline exited with code $pipeExit"
     exit $pipeExit
 }
 
-Write-Output "[pilot] Completed cleanly. Events -> data_local/pilot_events.jsonl | Trades -> data_local/pilot_trades.jsonl | Summary -> data_local/pilot_summary.json"
+Write-Output "[pilot] Completed cleanly. Vaults -> $VaultDir | Events -> data_local/v4_pilot_events.jsonl | Trades -> data_local/v4_pilot_trades.jsonl | Summary -> data_local/v4_pilot_summary.json"

@@ -246,7 +246,7 @@ fn t2_conservative_fifo_l1_queue_partial_postonly_and_price() -> TestResult {
 
 #[test]
 fn t3_i128_accounting_1000_fills_funding_isolated_liq_eof_zero_drift() -> TestResult {
-    let mut l = PortfolioLedger::new(ArmId::M1M2SteroidsHiVol, CapitalTier::control2000());
+    let mut l = PortfolioLedger::new(ArmId::M1Ref, CapitalTier::control2000());
     let sched = FeeSchedule::bybit_vip0();
     let mut exp_fees = 0i128;
 
@@ -425,10 +425,7 @@ fn t4_multi_slot_governance_caps_convex_imbalance_and_btc_shield() -> TestResult
 
 #[test]
 fn t5_m2_green_opt_sv_closed_form() -> TestResult {
-    check(
-        ArmId::M2GreenOptSv.as_str() == "M2_GREEN_OPT_SV",
-        "M2GreenOptSv display string",
-    )?;
+    check(ArmId::M3Ref.as_str() == "M3_REF", "M3Ref display string")?;
     check_close(green_opt_tp_bps(10.0), 10.0, 1e-12, "tp floor 10.0")?;
     check_close(green_opt_tp_bps(20.0), 12.0, 1e-12, "tp mid 12.0")?;
     check_close(green_opt_tp_bps(40.0), 16.0, 1e-12, "tp cap 16.0")?;
@@ -749,7 +746,7 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
     impl ArmPolicy for TestSprtPolicy {
         fn spec(&self) -> ArmSpec {
             ArmSpec {
-                id: ArmId::M3M2Steroids12,
+                id: ArmId::M3Ref,
                 name: "TEST_SPRT_BOUNDED",
                 symbol_mask: SymbolMask::ALL_12,
                 exit_mode: ExitMode::ActiveSprtEscape,
@@ -885,7 +882,7 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
     let m3_2k = sum
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M3M2Steroids12 && p.tier == CapitalTier::control2000())
+        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::control2000())
         .ok_or("missing m3")?;
     check(
         m3_2k.trades_closed == 1 && m3_2k.zombies_open == 0,
@@ -1138,54 +1135,48 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "classification",
     )?;
     check(
-        summary.m_cum_ref == 311 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
+        summary.m_cum_ref == 321 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
         "counts",
     )?;
     check(
-        summary.portfolios.len() == 10 && summary.global_max_abs_drift_e8 == 0,
-        "10 portfolios & zero drift",
+        summary.portfolios.len() == 18 && summary.global_max_abs_drift_e8 == 0,
+        "18 portfolios & zero drift",
     )?;
     check(
-        summary.m1_minus_m0.len() == 2
-            && summary.m2_minus_m1.len() == 2
-            && summary.m3_minus_m1.len() == 2
-            && summary.m3_minus_m2.len() == 2
-            && summary.m2_minus_m0.len() == 2
-            && summary.m1_minus_m3.len() == 2
-            && summary.m4_minus_m3.len() == 2,
-        "7 diff pairs x 2 tiers",
+        summary.m1_v1_minus_m1_ref.len() == 2
+            && summary.m1_v2_minus_m1_ref.len() == 2
+            && summary.m1_v3_minus_m1_ref.len() == 2
+            && summary.m4_v1_minus_m4_ref.len() == 2
+            && summary.m4_v2_minus_m4_ref.len() == 2
+            && summary.m4_v3_minus_m4_ref.len() == 2
+            && summary.m1_ref_minus_m3_ref.len() == 2
+            && summary.m4_ref_minus_m3_ref.len() == 2,
+        "8 diff pairs x 2 tiers",
     )?;
 
-    let m0_2k = summary
-        .portfolios
-        .iter()
-        .find(|p| p.arm == ArmId::M0Gen2Sv && p.tier == CapitalTier::control2000())
-        .ok_or("missing m0_2k")?;
     let m1_2k = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M1M2SteroidsHiVol && p.tier == CapitalTier::control2000())
+        .find(|p| p.arm == ArmId::M1Ref && p.tier == CapitalTier::control2000())
         .ok_or("missing m1_2k")?;
-    let m2_64 = summary
+    let m3_64 = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M2GreenOptSv && p.tier == CapitalTier::micro64())
-        .ok_or("missing m2_64")?;
-    let m2_2k = summary
-        .portfolios
-        .iter()
-        .find(|p| p.arm == ArmId::M2GreenOptSv && p.tier == CapitalTier::control2000())
-        .ok_or("missing m2_2k")?;
+        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::micro64())
+        .ok_or("missing m3_64")?;
     let m3_2k = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M3M2Steroids12 && p.tier == CapitalTier::control2000())
+        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::control2000())
         .ok_or("missing m3_2k")?;
+    let m4_2k = summary
+        .portfolios
+        .iter()
+        .find(|p| p.arm == ArmId::M4Ref && p.tier == CapitalTier::control2000())
+        .ok_or("missing m4_2k")?;
     check(
-        m0_2k.veto_breakdown.oracle == 0
-            && m2_2k.veto_breakdown.oracle >= 1
-            && m3_2k.veto_breakdown.oracle >= 1,
-        "M0 vs M2/M3 Oracle veto divergence",
+        m3_2k.veto_breakdown.oracle >= 1 && m4_2k.veto_breakdown.oracle >= 1,
+        "M3Ref and M4Ref enforce Oracle veto on toxic SOLUSDT/SUIUSDT tape",
     )?;
     check(
         m1_2k.trades_closed == 0
@@ -1194,8 +1185,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "M1 HiVol stays isolated from SOLUSDT/SUIUSDT standard-only tape",
     )?;
     check(
-        m2_64.tranche_collapse_count == 0 && m2_2k.tranche_collapse_count == 0,
-        "M2GreenOptSv has zero tranche collapses",
+        m3_64.tranche_collapse_count == 0 && m3_2k.tranche_collapse_count == 0,
+        "M3Ref has zero tranche collapses",
     )?;
     for p in &summary.portfolios {
         check_close(
@@ -1213,15 +1204,15 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         .map(serde_json::from_str)
         .collect::<Result<Vec<_>, _>>()?;
     check(
-        !pulses.is_empty() && pulses[0].snapshots.len() == 10,
-        "pulses.jsonl non-empty",
+        !pulses.is_empty() && pulses[0].snapshots.len() == 18,
+        "pulses.jsonl non-empty with 18 snapshots",
     )?;
     Ok(())
 }
 
 #[test]
 fn t11_full_position_closed_trade_counting_anti_wr_inflation() -> TestResult {
-    let mut l = PortfolioLedger::new(ArmId::M2GreenOptSv, CapitalTier::control2000());
+    let mut l = PortfolioLedger::new(ArmId::M3Ref, CapitalTier::control2000());
     l.apply_entry_fill(
         "SOLUSDT",
         Side::Long,
@@ -1376,87 +1367,164 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
             ask_qty_e8: E8,
         })?,
     ];
-    for &(sym, px) in &[("SOLUSDT", 100 * E8), ("AVAXUSDT", 10 * E8)] {
+    for &(sym, px, tick) in &[
+        ("SOLUSDT", 100 * E8, 1_000_000_i64),
+        ("AVAXUSDT", 10 * E8, 100_000_i64),
+    ] {
+        let ora_delta = px / 500;
+        let bq0 = 100 * E8;
+        let bq1 = 200 * E8;
+        evs.push(serde_json::to_string(&LiveEvent::OracleBbo {
+            recv_ns: 1_000_000_000,
+            exch_ns: 1_000_000_000,
+            symbol: sym.into(),
+            bid_e8: px,
+            ask_e8: px + tick,
+            bid_qty_e8: bq0,
+            ask_qty_e8: bq0,
+        })?);
         evs.push(serde_json::to_string(&LiveEvent::BookL2 {
             recv_ns: 1_000_000_000,
             exch_ns: 1_000_000_000,
             symbol: sym.into(),
-            bids: vec![[px, 20 * E8]],
-            asks: vec![[px + 1_000_000, E8]],
+            bids: vec![[px, bq0]],
+            asks: vec![[px + tick, bq0]],
         })?);
-        evs.push(serde_json::to_string(&LiveEvent::Trade {
-            recv_ns: 1_010_000_000,
-            exch_ns: 1_010_000_000,
+        evs.push(serde_json::to_string(&LiveEvent::BookL2 {
+            recv_ns: 2_000_000_000,
+            exch_ns: 2_000_000_000,
+            symbol: sym.into(),
+            bids: vec![[px + ora_delta, bq0]],
+            asks: vec![[px + ora_delta + tick, bq0]],
+        })?);
+        evs.push(serde_json::to_string(&LiveEvent::BookL2 {
+            recv_ns: 3_000_000_000,
+            exch_ns: 3_000_000_000,
+            symbol: sym.into(),
+            bids: vec![[px, bq0]],
+            asks: vec![[px + tick, bq0]],
+        })?);
+        evs.push(serde_json::to_string(&LiveEvent::OracleBbo {
+            recv_ns: 3_000_000_000,
+            exch_ns: 3_000_000_000,
+            symbol: sym.into(),
+            bid_e8: px,
+            ask_e8: px + tick,
+            bid_qty_e8: bq0,
+            ask_qty_e8: bq0,
+        })?);
+        evs.push(serde_json::to_string(&LiveEvent::OracleBbo {
+            recv_ns: 5_005_000_000,
+            exch_ns: 5_005_000_000,
+            symbol: sym.into(),
+            bid_e8: px + ora_delta,
+            ask_e8: px + ora_delta + tick,
+            bid_qty_e8: bq0,
+            ask_qty_e8: bq0,
+        })?);
+        evs.push(serde_json::to_string(&LiveEvent::OracleTrade {
+            recv_ns: 5_010_000_000,
+            exch_ns: 5_010_000_000,
             symbol: sym.into(),
             side: Side::Long,
-            price_e8: px,
+            price_e8: px + ora_delta,
             qty_e8: 50 * E8,
         })?);
+        evs.push(serde_json::to_string(&LiveEvent::BookL2 {
+            recv_ns: 5_020_000_000,
+            exch_ns: 5_020_000_000,
+            symbol: sym.into(),
+            bids: vec![[px, bq1]],
+            asks: vec![[px + tick, E8]],
+        })?);
         evs.push(serde_json::to_string(&LiveEvent::Trade {
-            recv_ns: 1_020_000_000,
-            exch_ns: 1_020_000_000,
+            recv_ns: 5_030_000_000,
+            exch_ns: 5_030_000_000,
             symbol: sym.into(),
             side: Side::Short,
             price_e8: px,
-            qty_e8: 80 * E8,
+            qty_e8: bq1 + 50 * E8,
         })?);
     }
-    // Emit Pulse #1 at t = 2.0s while SOLUSDT and AVAXUSDT positions are open.
+    // Emit Pulse #1 at t = 7.0s while SOLUSDT and AVAXUSDT positions are open.
     evs.push(serde_json::to_string(&LiveEvent::BookL2 {
-        recv_ns: 2_000_000_000,
-        exch_ns: 2_000_000_000,
+        recv_ns: 7_000_000_000,
+        exch_ns: 7_000_000_000,
         symbol: "SOLUSDT".into(),
         bids: vec![[100 * E8 + 2_000_000, 10 * E8]],
         asks: vec![[100 * E8 + 3_000_000, 10 * E8]],
     })?);
-    // Partial fill #1 then full completion fill #2 on SOLUSDT TP (100.06).
+    // Partial fill #1 then full completion fill #2 on SOLUSDT TP (clears 10-16 bps UnifiedReplace TP).
     evs.push(serde_json::to_string(&LiveEvent::Trade {
-        recv_ns: 2_500_000_000,
-        exch_ns: 2_500_000_000,
+        recv_ns: 7_500_000_000,
+        exch_ns: 7_500_000_000,
         symbol: "SOLUSDT".into(),
         side: Side::Long,
-        price_e8: 100 * E8 + 7_000_000,
+        price_e8: 100 * E8 + 20_000_000,
         qty_e8: 10_000_000,
     })?);
     evs.push(serde_json::to_string(&LiveEvent::Trade {
-        recv_ns: 2_600_000_000,
-        exch_ns: 2_600_000_000,
+        recv_ns: 7_600_000_000,
+        exch_ns: 7_600_000_000,
         symbol: "SOLUSDT".into(),
         side: Side::Long,
-        price_e8: 100 * E8 + 7_000_000,
+        price_e8: 100 * E8 + 20_000_000,
         qty_e8: 80 * E8,
     })?);
     // Drop AVAXUSDT > 20% to trigger IsolatedLiquidation, leaving any remaining open for EOF.
     evs.push(serde_json::to_string(&LiveEvent::BookL2 {
-        recv_ns: 3_100_000_000,
-        exch_ns: 3_100_000_000,
+        recv_ns: 8_100_000_000,
+        exch_ns: 8_100_000_000,
         symbol: "AVAXUSDT".into(),
         bids: vec![[8 * E8, 10 * E8]],
         asks: vec![[8 * E8 + 100_000, 10 * E8]],
     })?);
-    // Re-open SOLUSDT before EOF so EOF MTM close also emits a ClosedTradeRecord.
+    // Re-open SOLUSDT before EOF (>5s after prior trades so TFI_5S window is clean) so EOF MTM close also emits a ClosedTradeRecord.
     evs.push(serde_json::to_string(&LiveEvent::BookL2 {
-        recv_ns: 3_200_000_000,
-        exch_ns: 3_200_000_000,
+        recv_ns: 10_500_000_000,
+        exch_ns: 10_500_000_000,
         symbol: "SOLUSDT".into(),
-        bids: vec![[100 * E8, 20 * E8]],
+        bids: vec![[100 * E8, 100 * E8]],
+        asks: vec![[100 * E8 + 1_000_000, 100 * E8]],
+    })?);
+    evs.push(serde_json::to_string(&LiveEvent::BookL2 {
+        recv_ns: 13_170_000_000,
+        exch_ns: 13_170_000_000,
+        symbol: "SOLUSDT".into(),
+        bids: vec![[100 * E8, 100 * E8]],
+        asks: vec![[100 * E8 + 1_000_000, 100 * E8]],
+    })?);
+    evs.push(serde_json::to_string(&LiveEvent::OracleBbo {
+        recv_ns: 13_180_000_000,
+        exch_ns: 13_180_000_000,
+        symbol: "SOLUSDT".into(),
+        bid_e8: 100 * E8 + 20_000_000,
+        ask_e8: 100 * E8 + 21_000_000,
+        bid_qty_e8: 100 * E8,
+        ask_qty_e8: 20 * E8,
+    })?);
+    evs.push(serde_json::to_string(&LiveEvent::OracleTrade {
+        recv_ns: 13_190_000_000,
+        exch_ns: 13_190_000_000,
+        symbol: "SOLUSDT".into(),
+        side: Side::Long,
+        price_e8: 100 * E8 + 20_000_000,
+        qty_e8: 50 * E8,
+    })?);
+    evs.push(serde_json::to_string(&LiveEvent::BookL2 {
+        recv_ns: 13_200_000_000,
+        exch_ns: 13_200_000_000,
+        symbol: "SOLUSDT".into(),
+        bids: vec![[100 * E8, 200 * E8]],
         asks: vec![[100 * E8 + 1_000_000, E8]],
     })?);
     evs.push(serde_json::to_string(&LiveEvent::Trade {
-        recv_ns: 3_210_000_000,
-        exch_ns: 3_210_000_000,
-        symbol: "SOLUSDT".into(),
-        side: Side::Long,
-        price_e8: 100 * E8,
-        qty_e8: 50 * E8,
-    })?);
-    evs.push(serde_json::to_string(&LiveEvent::Trade {
-        recv_ns: 3_220_000_000,
-        exch_ns: 3_220_000_000,
+        recv_ns: 13_220_000_000,
+        exch_ns: 13_220_000_000,
         symbol: "SOLUSDT".into(),
         side: Side::Short,
         price_e8: 100 * E8,
-        qty_e8: 80 * E8,
+        qty_e8: 250 * E8,
     })?);
     fs::write(&tape_p, format!("{}\n", evs.join("\n")))?;
 
@@ -1468,7 +1536,7 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
         "--rtt-ms",
         "0.0",
         "--pulse-secs",
-        "1",
+        "6",
         "--out-jsonl",
         pulses_p.to_str().ok_or("pulses")?,
         "--summary-json",
@@ -1493,7 +1561,10 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
             "open_position entry/mark/liq valid",
         )?;
         if !policy_for(op.arm).spec().uses_sprt_exit {
-            check(op.tp_px_e8.is_some(), "M0/M1/M2 open pos has tp_px_e8")?;
+            check(
+                op.tp_px_e8.is_some(),
+                "V4 UnifiedReplace open pos has tp_px_e8",
+            )?;
         }
     }
     for snap in &p0.snapshots {

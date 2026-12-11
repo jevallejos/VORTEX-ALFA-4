@@ -1,4 +1,4 @@
-"""Observational tracker for the V1.3 Micro64 ($64 -> $95, +48.44%) milestone."""
+"""Observational tracker for the V4 Micro64 ($64 -> $95, +48.44%) milestone."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import E8_F, MICRO64_W0_E8, TARGET_95_E8, V13_ARMS, norm_tier_or_empty
+from . import E8_F, MICRO64_W0_E8, TARGET_95_E8, V4_ARMS, norm_tier_or_empty
 
 
 def fmt_utc(ts_ns: int) -> str:
@@ -67,8 +67,12 @@ def micro64_point_from_tier(ts_ns: int, tr: dict[str, Any]) -> dict[str, Any]:
     """Build normalized Micro64 MTM point dict from a regime_1m tier or snapshot dict."""
     op_w = int(tr.get("wallet_e8") or 0)
     upnl = int(tr["upnl_e8"]) if tr.get("upnl_e8") is not None else int(tr.get("unrealized_pnl_e8") or 0)
-    vl_raw = tr.get("vault_locked_e8")
-    vl = int(vl_raw) if vl_raw is not None else max(0, int(tr.get("equity_mtm_e8") or 0) - op_w - upnl)
+    cf = tr.get("cycle_flush") if isinstance(tr.get("cycle_flush"), dict) else {}
+    vl_raw = cf.get("vault_locked_e8") if cf.get("vault_locked_e8") is not None else tr.get("vault_locked_e8")
+    if vl_raw is not None and (int(vl_raw) > 0 or tr.get("equity_mtm_e8") is None):
+        vl = int(vl_raw)
+    else:
+        vl = max(0, int(tr.get("equity_mtm_e8") or 0) - op_w - upnl)
     e_tot = op_w + upnl + vl
     return {"ts_ns": ts_ns, "utc": fmt_utc(ts_ns), "e_mtm_usd": round(e_tot / E8_F, 4), "e_tot_e8": e_tot, "op_wallet_e8": op_w, "upnl_e8": upnl, "vault_locked_e8": vl}
 
@@ -112,9 +116,9 @@ def compute_goal_64_to_95(
     latest_portfolios: dict[tuple[str, str], dict[str, Any]],
     regime_cache: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Compute observational $64 -> $95 (+48.44%) Micro64 progress across all 5 V1.3 arms."""
+    """Compute observational $64 -> $95 (+48.44%) Micro64 progress across all 9 V4 arms."""
     arms_out: list[dict[str, Any]] = []
-    for arm, vdir, short, label, tr_on, _ in V13_ARMS:
+    for arm, vdir, short, label, tr_on, _, cyc_var in V4_ARMS:
         if regime_cache is not None and (arm in regime_cache or vdir in regime_cache):
             raw_items = regime_cache.get(arm) if arm in regime_cache else (regime_cache.get(vdir) or [])
         elif vault_dir is not None:
@@ -167,6 +171,7 @@ def compute_goal_64_to_95(
             "short": short,
             "label": label,
             "treasury_enabled": tr_on,
+            "cycle_variant": cyc_var,
             "current_e_mtm_usd": round(cur_usd, 4),
             "op_wallet_usd": round(cur_op / E8_F, 4),
             "upnl_usd": round(cur_upnl / E8_F, 4),

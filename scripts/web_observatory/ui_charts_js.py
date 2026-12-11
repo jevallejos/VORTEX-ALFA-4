@@ -1,14 +1,18 @@
-"""Pure offline HTML5 <canvas> chart engine for V1.3 OHLC, FIFO capacity, and $64->$95 curves."""
+"""Pure offline HTML5 <canvas> chart engine for V4 OHLC, FIFO capacity, and $64->$95 curves."""
 
 from __future__ import annotations
 
 CHARTS_JS: str = r"""
 const ARM_COLORS = {
-  M0Gen2Sv: "#94a3b8",
-  M1M2SteroidsHiVol: "#f59e0b",
-  M2GreenOptSv: "#38bdf8",
-  M3M2Steroids12: "#10b981",
-  M4M2Steroids18: "#a78bfa",
+  M3Ref: "#94a3b8",
+  M1Ref: "#38bdf8",
+  M1CycleV1: "#f59e0b",
+  M1CycleV2: "#fb923c",
+  M1CycleV3: "#10b981",
+  M4Ref: "#a78bfa",
+  M4CycleV1: "#f472b6",
+  M4CycleV2: "#e879f9",
+  M4CycleV3: "#2dd4bf",
 };
 function prepCanvas(canvas) {
   if (!canvas) return null;
@@ -314,7 +318,7 @@ function drawGoalSeriesChart(canvas, goalData) {
     maxPts = Math.max(maxPts, pts.length);
     return { arm: a.arm, short: a.short || a.arm.slice(0, 2), pts, cur: Number(a.current_e_mtm_usd ?? startUsd) };
   });
-  const pad = { l: 58, r: 78, t: 32, b: 26 };
+  const pad = { l: 58, r: 78, t: seriesList.length > 5 ? 50 : 32, b: 26 };
   const pw = Math.max(100, w - pad.l - pad.r), ph = Math.max(80, h - pad.t - pad.b);
   const yOf = (v) => pad.t + (1 - (v - yMin) / Math.max(yMax - yMin, 1)) * ph;
 
@@ -335,8 +339,9 @@ function drawGoalSeriesChart(canvas, goalData) {
   drawRef(startUsd, "#475569", "$64.00");
   drawRef(targetUsd, "#10b981", "$95 (+48.4%)");
 
-  let lx = pad.l;
-  const tagStep = Math.max(82, Math.min(118, Math.floor((w - pad.l - 8) / Math.max(1, seriesList.length))));
+  let lx = pad.l, ly = 12;
+  const colsPerRow = Math.min(5, Math.max(2, Math.ceil(seriesList.length / 2)));
+  const tagStep = Math.max(94, Math.min(130, Math.floor((w - pad.l - 12) / colsPerRow)));
   seriesList.forEach((s, si) => {
     const col = ARM_COLORS[s.arm] || "#38bdf8";
     ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
@@ -350,7 +355,8 @@ function drawGoalSeriesChart(canvas, goalData) {
     const ex = s.pts.length === 1 ? pad.l + pw * 0.5 : w - pad.r;
     const ey = yOf(last.v);
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(ex, ey, 3.8, 0, Math.PI * 2); ctx.fill();
-    drawTag(ctx, lx, 12, `${s.short}: $${s.cur.toFixed(2)}`, col, "#070b12");
+    if (lx + tagStep > w - 8) { lx = pad.l; ly += 20; }
+    drawTag(ctx, lx, ly, `${s.short}: $${s.cur.toFixed(2)}`, col, "#070b12");
     lx += tagStep;
     if (si === 0 && s.pts.length > 1) {
       const stepIdx = [0, Math.floor((s.pts.length - 1) / 2), s.pts.length - 1];

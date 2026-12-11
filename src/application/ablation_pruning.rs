@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::application::ablation_cycle_flush::submit_taker_close;
 use crate::application::ablation_fifo::{FifoDualClockEngine, OrderIntent, WireAction};
 use crate::application::ablation_forensics::SpecRegistry;
 use crate::application::ablation_hooks::{
@@ -25,6 +26,13 @@ type Bbo = Option<(i64, i64)>;
 type SpecOpt<'a> = Option<&'a InstrumentSpecE8>;
 type PruneVals = (i128, f64, f64, f64, f64, i128);
 type EmgCand = (f64, String, Side, i64, PruneVals);
+pub(crate) type PruneRt<'a> = (
+    &'a mut Fifo,
+    &'a mut BTreeMap<String, (u64, f64)>,
+    &'a mut BTreeSet<String>,
+    &'a mut ForensicTracker,
+    &'a mut PruningTracker,
+);
 
 pub(crate) struct PruneCtx<'a> {
     pub policy: &'static dyn ArmPolicy,
@@ -35,6 +43,7 @@ pub(crate) struct PruneCtx<'a> {
     pub forensics: &'a mut ForensicTracker,
     pub pruning: &'a mut PruningTracker,
     pub spec_reg: &'a SpecRegistry,
+    pub cycle_flushing_syms: &'a BTreeSet<String>,
 }
 
 fn current_tp_px(
@@ -100,6 +109,23 @@ fn eval_pos_metrics(
     Ok((mark_px, age_ns, vals))
 }
 
+fn send_stub_maker(
+    fifo: &mut Fifo,
+    p: &OpenPosition,
+    mpx: i64,
+    mkt: (Bbo, SpecOpt<'_>),
+    ts: (i64, i64),
+) {
+    let px = lim_exit_px(p.side, mpx, None, mkt.0, mkt.1);
+    let _ = put_order(
+        fifo,
+        &p.symbol,
+        (opp(p.side), px, p.qty_e8),
+        Some((ExitReason::PruneAntiStub, 2)),
+        ts,
+    );
+}
+
 fn trigger_emergency_close(
     ctx: &mut PruneCtx<'_>,
     ts: (i64, i64),
@@ -118,16 +144,9 @@ fn trigger_emergency_close(
             ctx.pruning.arm_emergency_cooldown(si, ts.0);
         }
     }
-    ctx.taker_sent.insert(sym.clone());
     cancel_evict(ctx.fifo, &sym, ts);
-    let act = WireAction::TakerClose {
-        symbol: sym.clone(),
-        side: opp(side),
-        qty_e8,
-        reason: ExitReason::PruneEmergency,
-        tranche_idx: 2,
-    };
-    let _ = ctx.fifo.submit(act, ts.0, ts.1);
+    let ord = (opp(side), qty_e8, ExitReason::PruneEmergency);
+    submit_taker_close(ctx.fifo, ctx.taker_sent, &sym, ord, ts);
     events.push(mk_ev(ts.0, sym, side, PruneRule::Emergency, action, vals));
 }
 
@@ -152,27 +171,32 @@ pub(crate) fn evaluate_surgical_pruning(
     let max_stub_cost = avg_win.max(0).saturating_mul(15) / 100;
 
     // Level 2A: unconditional survival evacuation (ignores SF, realized_net, and global cooldown).
-    let mut level2a_cands: Vec<EmgCand> = Vec::new();
-    for sym in &syms {
-        if ctx.taker_sent.contains(sym) || ctx.pruning.is_emergency_sent(sym) {
-            continue;
+    if ctx.policy.uses_emergency_pruning_2a_2b() {
+        let mut level2a_cands: Vec<EmgCand> = Vec::new();
+        for sym in &syms {
+            if ctx.taker_sent.contains(sym) || ctx.pruning.is_emergency_sent(sym) {
+                continue;
+            }
+            let Some(p) = ctx.ledger.positions.get(sym) else {
+                continue;
+            };
+            let (_, _, vals) = eval_pos_metrics(ctx.ledger, p, books, ts.0, eff_clip, sf_e8)?;
+            if vals.4 <= EMERGENCY_MAX_DIST_LIQ_PCT {
+                level2a_cands.push((vals.4, sym.clone(), p.side, p.qty_e8, vals));
+            }
         }
-        let Some(p) = ctx.ledger.positions.get(sym) else {
-            continue;
-        };
-        let (_, _, vals) = eval_pos_metrics(ctx.ledger, p, books, ts.0, eff_clip, sf_e8)?;
-        if vals.4 <= EMERGENCY_MAX_DIST_LIQ_PCT {
-            level2a_cands.push((vals.4, sym.clone(), p.side, p.qty_e8, vals));
+        level2a_cands.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for cand in level2a_cands {
+            trigger_emergency_close(ctx, ts, cand, "emergency_taker_close", true, &mut events);
         }
-    }
-    level2a_cands.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    for cand in level2a_cands {
-        trigger_emergency_close(ctx, ts, cand, "emergency_taker_close", true, &mut events);
     }
 
     // Level 0 (Anti-Stub, total entry qty vs effective clip) and Level 1 (Breakeven-Decay >= 8h).
     for sym in &syms {
-        if ctx.taker_sent.contains(sym) || ctx.pruning.is_emergency_sent(sym) {
+        if ctx.taker_sent.contains(sym)
+            || ctx.pruning.is_emergency_sent(sym)
+            || ctx.cycle_flushing_syms.contains(sym)
+        {
             continue;
         }
         let Some(p) = ctx.ledger.positions.get(sym) else {
@@ -191,16 +215,14 @@ pub(crate) fn evaluate_surgical_pruning(
                 if ts.0.saturating_sub(start_ns) >= STUB_MAKER_EVICT_TIMEOUT_NS
                     && !ctx.taker_sent.contains(sym)
                 {
-                    ctx.taker_sent.insert(sym.clone());
                     cancel_evict(ctx.fifo, sym, ts);
-                    let act = WireAction::TakerClose {
-                        symbol: sym.clone(),
-                        side: opp(p.side),
-                        qty_e8: p.qty_e8,
-                        reason: ExitReason::PruneAntiStub,
-                        tranche_idx: 2,
-                    };
-                    let _ = ctx.fifo.submit(act, ts.0, ts.1);
+                    submit_taker_close(
+                        ctx.fifo,
+                        ctx.taker_sent,
+                        sym,
+                        (opp(p.side), p.qty_e8, ExitReason::PruneAntiStub),
+                        ts,
+                    );
                     events.push(mk_ev(
                         ts.0,
                         sym.clone(),
@@ -210,14 +232,7 @@ pub(crate) fn evaluate_surgical_pruning(
                         vals,
                     ));
                 } else if !ctx.fifo.has_exit_activity(sym) && !ctx.taker_sent.contains(sym) {
-                    let px = lim_exit_px(p.side, mark_px, None, bbo, sp);
-                    let _ = put_order(
-                        ctx.fifo,
-                        sym,
-                        (opp(p.side), px, p.qty_e8),
-                        Some((ExitReason::PruneAntiStub, 2)),
-                        ts,
-                    );
+                    send_stub_maker(ctx.fifo, p, mark_px, (bbo, sp), ts);
                 }
                 continue;
             }
@@ -229,14 +244,7 @@ pub(crate) fn evaluate_surgical_pruning(
         {
             st.stub_evict_start_ns = Some(ts.0);
             cancel_evict(ctx.fifo, sym, ts);
-            let px = lim_exit_px(p.side, mark_px, None, bbo, sp);
-            let _ = put_order(
-                ctx.fifo,
-                sym,
-                (opp(p.side), px, p.qty_e8),
-                Some((ExitReason::PruneAntiStub, 2)),
-                ts,
-            );
+            send_stub_maker(ctx.fifo, p, mark_px, (bbo, sp), ts);
             events.push(mk_ev(
                 ts.0,
                 sym.clone(),
@@ -269,24 +277,16 @@ pub(crate) fn evaluate_surgical_pruning(
                 ctx.green_tp.insert(sym.clone(), (oid, BREAKEVEN_TP_BPS));
                 ctx.forensics.on_tp_placed(sym, ts.0);
                 st.breakeven_decay_active = true;
-                events.push(mk_ev(
-                    ts.0,
-                    sym.clone(),
-                    p.side,
-                    PruneRule::BreakevenDecay,
-                    "requote_breakeven_tp",
-                    vals,
-                ));
+                let (rl, ac) = (PruneRule::BreakevenDecay, "requote_breakeven_tp");
+                events.push(mk_ev(ts.0, sym.clone(), p.side, rl, ac, vals));
             }
         }
     }
 
     // Level 2B: chronic hygiene (age >= 24h && MAE >= 600 bps) keeping SF, net > 0, 1-to-1, and 15m cooldown.
-    let cool_ok = ctx
-        .pruning
-        .last_emergency_prune_ns
-        .is_none_or(|t| ts.0.saturating_sub(t) >= EMERGENCY_COOLDOWN_NS);
-    if cool_ok && ctx.ledger.treasury.is_some() {
+    let cool = ctx.pruning.last_emergency_prune_ns;
+    let cool_ok = cool.is_none_or(|t| ts.0.saturating_sub(t) >= EMERGENCY_COOLDOWN_NS);
+    if ctx.policy.uses_emergency_pruning_2a_2b() && cool_ok && ctx.ledger.treasury.is_some() {
         let net_e8 = ctx.ledger.realized_net_e8()?;
         let mut best: Option<EmgCand> = None;
         for sym in &syms {
@@ -312,4 +312,25 @@ pub(crate) fn evaluate_surgical_pruning(
         }
     }
     Ok(events)
+}
+
+pub(crate) fn run_arm_pruning(
+    policy: &'static dyn ArmPolicy,
+    ledger: &PortfolioLedger,
+    rt: PruneRt<'_>,
+    sr: (&SpecRegistry, &BTreeSet<String>),
+    env: ((i64, i64), &BboMap, &SpecMap),
+) -> Result<Vec<PruneEvent>, DomainError> {
+    let mut ctx = PruneCtx {
+        policy,
+        ledger,
+        fifo: rt.0,
+        green_tp: rt.1,
+        taker_sent: rt.2,
+        forensics: rt.3,
+        pruning: rt.4,
+        spec_reg: sr.0,
+        cycle_flushing_syms: sr.1,
+    };
+    evaluate_surgical_pruning(&mut ctx, env.0, env.1, env.2)
 }

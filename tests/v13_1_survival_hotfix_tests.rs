@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use vortex_alfa::application::ablation_pruning::PruneRule;
 use vortex_alfa::application::ablation_runner::{AblationRunner, ClosedTradeRecord};
 use vortex_alfa::application::ablation_vault_types::{VaultArmSummary, VaultTradeRecord};
-use vortex_alfa::domain::arms::m0_gen2_sv::M0_POLICY;
 use vortex_alfa::domain::arms::m1_anti_loss_sv::M1_POLICY;
-use vortex_alfa::domain::arms::m2_green_opt_sv::M2_POLICY;
+use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
 use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
+use vortex_alfa::domain::arms::m4_cycle_variants::M4_V1_POLICY;
 use vortex_alfa::domain::arms::m4_m2_steroids_18::M4_POLICY;
 use vortex_alfa::domain::arms::ArmPolicy;
 use vortex_alfa::domain::signals::ablation_types::{CapitalTier, ExitReason, LiveEvent};
@@ -292,7 +292,7 @@ fn test_1_level2a_unconditional_all_5_tiers_sf_zero_and_vault_locked() -> TestRe
         "Test 1A must run 3 arms x 5 tiers = 15 portfolios",
     )?;
 
-    for vdir in ["M1_HiVol", "M3_M2Steroids12", "M4_18Coins"] {
+    for vdir in ["M1_Ref", "M3_Ref", "M4_Ref"] {
         let trades = read_vault_trades(&dir.0, vdir)?;
         let arm_sum = read_arm_summary(&dir.0, vdir)?;
         let evs = read_vault_events(&dir.0, vdir)?;
@@ -419,10 +419,10 @@ fn test_1_level2a_unconditional_all_5_tiers_sf_zero_and_vault_locked() -> TestRe
         sum_b.global_max_abs_drift_e8 == 0,
         "Test 1B global drift must be 0",
     )?;
-    let arm_b = read_arm_summary(&dir_b.0, "M3_M2Steroids12")?;
+    let arm_b = read_arm_summary(&dir_b.0, "M3_Ref")?;
     let tt_b = &arm_b.treasury_tiers[0];
     let sn_b = &arm_b.tiers[0];
-    let evs_b = read_vault_events(&dir_b.0, "M3_M2Steroids12")?;
+    let evs_b = read_vault_events(&dir_b.0, "M3_Ref")?;
     let sweeps_ev: Vec<(i64, i128)> = evs_b
         .iter()
         .filter(|e| e["event_type"] == "vault_sweep")
@@ -435,7 +435,7 @@ fn test_1_level2a_unconditional_all_5_tiers_sf_zero_and_vault_locked() -> TestRe
         .collect();
     let locked_before = sweeps_ev.iter().map(|x| x.1).max().unwrap_or(0);
     let last_sweep_ts = sweeps_ev.iter().map(|x| x.0).max().unwrap_or(0);
-    let tr_b = read_vault_trades(&dir_b.0, "M3_M2Steroids12")?;
+    let tr_b = read_vault_trades(&dir_b.0, "M3_Ref")?;
     let emg_b: Vec<&VaultTradeRecord> = tr_b
         .iter()
         .filter(|tr| tr.exit_reason == ExitReason::PruneEmergency)
@@ -605,7 +605,7 @@ fn test_3_level2b_chronic_preserves_sf_net_1to1_and_15m_cooldown() -> TestResult
         5_000 * E8_64,
     ))?;
     let sum_a = run_a.finish(0)?;
-    let tr_a = read_vault_trades(&dir_a.0, "M3_M2Steroids12")?;
+    let tr_a = read_vault_trades(&dir_a.0, "M3_Ref")?;
     check(
         sum_a.global_max_abs_drift_e8 == 0
             && tr_a.len() == 1
@@ -763,7 +763,7 @@ fn test_3_level2b_chronic_preserves_sf_net_1to1_and_15m_cooldown() -> TestResult
 
     let sum_b = run_b.finish(0)?;
     check(sum_b.global_max_abs_drift_e8 == 0, "Test 3B zero drift")?;
-    let evs_b = read_vault_events(&dir_b.0, "M3_M2Steroids12")?;
+    let evs_b = read_vault_events(&dir_b.0, "M3_Ref")?;
     let chronic_n = evs_b
         .iter()
         .filter(|e| e["event_type"] == "prune_action" && e["action"] == "chronic_taker_close")
@@ -778,8 +778,13 @@ fn test_3_level2b_chronic_preserves_sf_net_1to1_and_15m_cooldown() -> TestResult
 #[test]
 fn test_4_per_symbol_30m_cooldown_post_emergency_event_time() -> TestResult {
     let dir = TempDirGuard::new("va3_v131_t4")?;
-    let policies: Vec<&'static dyn ArmPolicy> =
-        vec![&M0_POLICY, &M1_POLICY, &M2_POLICY, &M3_POLICY, &M4_POLICY];
+    let policies: Vec<&'static dyn ArmPolicy> = vec![
+        &M1_POLICY,
+        &M3_POLICY,
+        &M4_POLICY,
+        &M1_V1_POLICY,
+        &M4_V1_POLICY,
+    ];
     let mut run =
         AblationRunner::with_policies_and_tiers(4.0, 0, policies, &[CapitalTier::from_usd(500)]);
     run.enable_vaults(&dir.0)?;
@@ -842,7 +847,7 @@ fn test_4_per_symbol_30m_cooldown_post_emergency_event_time() -> TestResult {
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "Test 4 zero drift")?;
 
-    for vdir in ["M1_HiVol", "M3_M2Steroids12", "M4_18Coins"] {
+    for vdir in ["M1_Ref", "M3_Ref", "M4_Ref"] {
         let trs = read_vault_trades(&dir.0, vdir)?;
         let doge: Vec<&VaultTradeRecord> = trs.iter().filter(|x| x.symbol == "DOGEUSDT").collect();
         let uni: Vec<&VaultTradeRecord> = trs.iter().filter(|x| x.symbol == "UNIUSDT").collect();
@@ -864,23 +869,23 @@ fn test_4_per_symbol_30m_cooldown_post_emergency_event_time() -> TestResult {
             ),
         )?;
     }
-    // Frozen M0/M2 do NOT use V1.3 surgical pruning/cooldown (0 slot_cap vetoes and 0 PruneEmergency)
-    let m2_doge: Vec<_> = read_vault_trades(&dir.0, "M2_GreenOptSv")?
-        .into_iter()
-        .filter(|x| x.symbol == "DOGEUSDT")
-        .collect();
-    let m2_sum = read_arm_summary(&dir.0, "M2_GreenOptSv")?;
-    let m0_sum = read_arm_summary(&dir.0, "M0_Gen2Sv")?;
-    check(
-        m2_doge.len() == 1
-            && m2_doge[0].exit_reason == ExitReason::EndOfStreamMtm
-            && m2_sum.tiers[0].veto_breakdown.slot_cap == 0
-            && m0_sum.tiers[0].veto_breakdown.slot_cap == 0,
-        &format!(
-            "M0/M2 must remain unaffected by V1.3 cooldown, got m2_doge={:?} m2_slot_cap={} m0_slot_cap={}",
-            m2_doge, m2_sum.tiers[0].veto_breakdown.slot_cap, m0_sum.tiers[0].veto_breakdown.slot_cap
-        ),
-    )?;
+    // Cycle arms M1_CycleV1/M4_CycleV1 do NOT use L2A/L2B emergency pruning/cooldown (0 slot_cap vetoes and 0 PruneEmergency)
+    for vdir in ["M1_CycleV1", "M4_CycleV1"] {
+        let cyc_doge: Vec<_> = read_vault_trades(&dir.0, vdir)?
+            .into_iter()
+            .filter(|x| x.symbol == "DOGEUSDT")
+            .collect();
+        let cyc_sum = read_arm_summary(&dir.0, vdir)?;
+        check(
+            cyc_doge.len() == 1
+                && cyc_doge[0].exit_reason == ExitReason::EndOfStreamMtm
+                && cyc_sum.tiers[0].veto_breakdown.slot_cap == 0,
+            &format!(
+                "{vdir} must remain unaffected by L2A cooldown, got doge={:?} slot_cap={}",
+                cyc_doge, cyc_sum.tiers[0].veto_breakdown.slot_cap
+            ),
+        )?;
+    }
     Ok(())
 }
 
@@ -956,7 +961,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
 
     let sum_a = run_a.finish(0)?;
     check(sum_a.global_max_abs_drift_e8 == 0, "Test 5A zero drift")?;
-    for vdir in ["M1_HiVol", "M3_M2Steroids12"] {
+    for vdir in ["M1_Ref", "M3_Ref"] {
         let trs = read_vault_trades(&dir_a.0, vdir)?;
         let evs = read_vault_events(&dir_a.0, vdir)?;
         let anti_evs = evs
@@ -1105,7 +1110,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
 
     let sum_b = run_b.finish(0)?;
     check(sum_b.global_max_abs_drift_e8 == 0, "Test 5B zero drift")?;
-    let trs_b = read_vault_trades(&dir_b.0, "M1_HiVol")?;
+    let trs_b = read_vault_trades(&dir_b.0, "M1_Ref")?;
     check(
         trs_b.len() == 3
             && trs_b[0].exit_reason == ExitReason::PruneAntiStub

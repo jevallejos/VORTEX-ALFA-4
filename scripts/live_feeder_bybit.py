@@ -131,11 +131,13 @@ def resolve_symbols(
         if ORACLE_SYMBOL not in seen:
             deduped.insert(0, ORACLE_SYMBOL)
         return tuple(deduped)
-    if universe == "v13":
+    if universe in ("v13", "v4"):
         return V13_SYMBOLS
     if universe == "v12":
         return V12_SYMBOLS
-    raise ValueError(f"unsupported universe: {universe!r} (expected 'v13' or 'v12')")
+    raise ValueError(
+        f"unsupported universe: {universe!r} (expected 'v13', 'v4', or 'v12')"
+    )
 
 
 def build_bybit_subscribe_topics(
@@ -1399,9 +1401,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--universe",
-        choices=("v13", "v12"),
+        choices=("v13", "v4", "v12"),
         default="v13",
-        help="Preset symbol universe to stream (default: v13 = 24 symbols).",
+        help="Preset symbol universe to stream (default: v13 = 24 symbols; 'v4' aliases v13).",
     )
     parser.add_argument(
         "--symbols",

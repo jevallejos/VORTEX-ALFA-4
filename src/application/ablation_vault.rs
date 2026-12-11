@@ -13,6 +13,7 @@ use crate::application::{
     ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy, SymbolMask};
+use crate::domain::cycle_flush::CycleFlushEvent;
 use crate::domain::error::DomainError;
 use crate::domain::signals::{ablation_signals::SignalEngine, ablation_types::*};
 use crate::domain::treasury::{TreasurySnapshot, TreasurySweepEvent};
@@ -90,11 +91,11 @@ impl AblationVaultHub {
     }
     pub fn observe_event_ts(&mut self, ts_ns: i64) {
         if self.run_id.is_none() && ts_ns > 0 {
-            self.run_id = Some(format!("v13_run_{ts_ns}"));
+            self.run_id = Some(format!("v4_run_{ts_ns}"));
         }
     }
     fn run_id_str(&self) -> &str {
-        self.run_id.as_deref().unwrap_or("v13_run_0")
+        self.run_id.as_deref().unwrap_or("v4_run_0")
     }
     fn vmut(&mut self, i: usize) -> Result<&mut ArmVault, DomainError> {
         self.arm_vaults.get_mut(i).ok_or(BAD_IDX)
@@ -224,6 +225,16 @@ impl AblationVaultHub {
         }
         let ev = VaultEventRecord::from_prune(arm, tier, pe);
         self.log_arm_ev(arm_idx, pe.ts_ns, &ev, "prune_action")
+    }
+    pub fn on_cycle_flush(
+        &mut self,
+        arm_idx: usize,
+        tier: CapitalTier,
+        cf: &CycleFlushEvent,
+    ) -> Result<(), DomainError> {
+        let arm = self.vmut(arm_idx)?.arm_id;
+        let ev = VaultEventRecord::from_cycle_flush(arm, tier, cf);
+        self.log_arm_ev(arm_idx, cf.ts_ns, &ev, "cycle_flush")
     }
     pub fn on_feeder_status(
         &mut self,

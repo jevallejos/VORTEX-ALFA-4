@@ -417,18 +417,18 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
     check(
         sum_all.global_max_abs_drift_e8 == 0
             && sum_all.summary.specs_loaded == 25
-            && sum_all.summary.portfolios.len() == 25
-            && sum_all.arm_vaults.len() == 5,
-        "25-spec 5-tier run must yield 25 portfolios, 5 vaults, 0 drift",
+            && sum_all.summary.portfolios.len() == 45
+            && sum_all.arm_vaults.len() == 9,
+        "25-spec 5-tier run must yield 45 portfolios, 9 vaults, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 25 && latest.global_max_abs_drift_e8 == 0,
-        "latest_state 25 snaps",
+        latest.snapshots.len() == 45 && latest.global_max_abs_drift_e8 == 0,
+        "latest_state 45 snaps",
     )?;
 
-    let m1_dir = v_dir.join("M1_HiVol");
+    let m1_dir = v_dir.join("M1_Ref");
     let m1_sum: VaultArmSummary =
         serde_json::from_str(&fs::read_to_string(m1_dir.join("summary.json"))?)?;
     check(
@@ -450,22 +450,11 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
     }
 
     let vaults_spec = [
-        ("M0_Gen2Sv", "M0Gen2Sv", false, &std_set, &hivol_only),
-        ("M1_HiVol", "M1M2SteroidsHiVol", true, &hi_set, &std_only),
-        (
-            "M2_GreenOptSv",
-            "M2GreenOptSv",
-            false,
-            &std_set,
-            &hivol_only,
-        ),
-        (
-            "M3_M2Steroids12",
-            "M3M2Steroids12",
-            false,
-            &std_set,
-            &hivol_only,
-        ),
+        ("M3_Ref", "M3Ref", false, &std_set, &hivol_only),
+        ("M1_Ref", "M1Ref", true, &hi_set, &std_only),
+        ("M1_CycleV1", "M1CycleV1", true, &hi_set, &std_only),
+        ("M1_CycleV2", "M1CycleV2", true, &hi_set, &std_only),
+        ("M1_CycleV3", "M1CycleV3", true, &hi_set, &std_only),
     ];
     for (dir_name, arm_json, is_m1, allowed_set, forbidden_set) in vaults_spec {
         let adir = v_dir.join(dir_name);
@@ -562,16 +551,16 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
 
 #[test]
 fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
-    let m1 = policy_for(ArmId::M1M2SteroidsHiVol);
+    let m1 = policy_for(ArmId::M1Ref);
     check(
         m1.funding_indexed_tp()
             && m1.cancel_resting_entry_on_close()
             && (m1.min_entry_clip_ratio() - 0.50).abs() < 1e-12
             && m1.uses_treasury_option_a_plus()
             && m1.uses_surgical_pruning_v13()
-            && m1.vault_dir_name() == "M1_HiVol"
+            && m1.vault_dir_name() == "M1_Ref"
             && m1.allowed_symbols() == HIVOL_12,
-        "M1 must enable all V1.3 hooks, treasury, pruning, M1_HiVol vault, and HIVOL_12",
+        "M1Ref must enable all V1.3 hooks, treasury, pruning, M1_Ref vault, and HIVOL_12",
     )?;
     for (u_bps, sc) in [(0.0, 0.50), (1.5, 0.45), (1.5, 0.55), (2.0, 0.65)] {
         let sig = EntrySignal {
@@ -653,7 +642,7 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
         "M1 Part A 120 trades 0 drift",
     )?;
     let m1_sum_a: VaultArmSummary =
-        serde_json::from_str(&fs::read_to_string(dir_a.0.join("M1_HiVol/summary.json"))?)?;
+        serde_json::from_str(&fs::read_to_string(dir_a.0.join("M1_Ref/summary.json"))?)?;
     let tt_a = &m1_sum_a.treasury_tiers[0];
     let p_a = &m1_sum_a.tiers[0];
     check(
@@ -764,7 +753,7 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
 
     let sum_b = r_b.finish(0)?;
     check(sum_b.global_max_abs_drift_e8 == 0, "M1 Part B zero drift")?;
-    let tr_b: Vec<VaultTradeRecord> = fs::read_to_string(dir_b.0.join("M1_HiVol/trades.jsonl"))?
+    let tr_b: Vec<VaultTradeRecord> = fs::read_to_string(dir_b.0.join("M1_Ref/trades.jsonl"))?
         .lines()
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()?;
@@ -778,7 +767,7 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
         }),
         "M1 must exercise Level 0 AntiStub & Level 2 Emergency pruning",
     )?;
-    let ev_b = fs::read_to_string(dir_b.0.join("M1_HiVol/events.jsonl"))?;
+    let ev_b = fs::read_to_string(dir_b.0.join("M1_Ref/events.jsonl"))?;
     check(
         ev_b.contains("\"BreakevenDecay\""),
         "M1 must log Level 1 BreakevenDecay event",
@@ -1521,19 +1510,12 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     ])?;
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_p)?)?;
     check(
-        summary.global_max_abs_drift_e8 == 0 && summary.portfolios.len() == 10,
-        "10 portfolios 0 drift",
+        summary.global_max_abs_drift_e8 == 0
+            && summary.portfolios.len() == 18
+            && summary.m_cum_ref == 321,
+        "18 portfolios, m_cum_ref=321, 0 drift",
     )?;
 
-    let v0 = VetoCounts::default();
-    let v_m2 = VetoCounts {
-        oracle: 21,
-        hawkes: 0,
-        friction: 3,
-        btc_guard: 1,
-        slot_cap: 0,
-        imbalance_penalty: 0,
-    };
     let v_m3 = VetoCounts {
         oracle: 22,
         hawkes: 0,
@@ -1544,43 +1526,19 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     };
     let expected = [
         (
-            ArmId::M0Gen2Sv,
+            ArmId::M3Ref,
             CapitalTier::micro64(),
-            5_963_432_049_i128,
-            -436_567_951_i128,
-            5_810_026_i128,
-            200_000_i128,
-            5_u64,
-            1_u64,
+            6_385_151_989_i128,
+            -14_848_011_i128,
+            3_668_011_i128,
+            0_i128,
+            3_u64,
             0_u64,
-            v0,
+            1_u64,
+            v_m3,
         ),
         (
-            ArmId::M0Gen2Sv,
-            CapitalTier::control2000(),
-            186_444_532_760,
-            -13_555_467_240,
-            158_883_290,
-            6_000_000,
-            5,
-            1,
-            0,
-            v0,
-        ),
-        (
-            ArmId::M2GreenOptSv,
-            CapitalTier::micro64(),
-            6_385_151_989,
-            -14_848_011,
-            3_668_011,
-            0,
-            3,
-            0,
-            1,
-            v_m2,
-        ),
-        (
-            ArmId::M2GreenOptSv,
+            ArmId::M3Ref,
             CapitalTier::control2000(),
             199_596_107_060,
             -403_892_940,
@@ -1589,10 +1547,10 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
             3,
             0,
             2,
-            v_m2,
+            v_m3,
         ),
         (
-            ArmId::M3M2Steroids12,
+            ArmId::M4Ref,
             CapitalTier::micro64(),
             6_385_151_989,
             -14_848_011,
@@ -1604,7 +1562,7 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
             v_m3,
         ),
         (
-            ArmId::M3M2Steroids12,
+            ArmId::M4Ref,
             CapitalTier::control2000(),
             199_596_107_060,
             -403_892_940,
@@ -1621,7 +1579,7 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
             .portfolios
             .iter()
             .find(|x| x.arm == arm && x.tier == tier)
-            .ok_or("missing")?;
+            .ok_or("missing V4 ref")?;
         check(
             p.wallet_e8 == w
                 && p.equity_mtm_e8 == w
@@ -1633,9 +1591,26 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
                 && p.queue_aborts_count == qa
                 && p.veto_breakdown == veto
                 && p.max_abs_drift_e8 == 0,
-            &format!("frozen parity mismatch for {:?} {:?}", arm, tier),
+            &format!("V4 Ref parity mismatch for {:?} {:?}", arm, tier),
         )?;
     }
+    for p in &summary.portfolios {
+        check(p.max_abs_drift_e8 == 0, "all portfolios 0 drift")?;
+        if matches!(
+            p.arm,
+            ArmId::M1Ref | ArmId::M1CycleV1 | ArmId::M1CycleV2 | ArmId::M1CycleV3
+        ) {
+            check(
+                p.trades_closed == 1,
+                &format!(
+                    "expected 1 HiVol trade for {:?}, got {}",
+                    p.arm, p.trades_closed
+                ),
+            )?;
+        }
+    }
+    let _ = fs::read_to_string(&p_p)?;
+    let _ = fs::read_to_string(&t_p)?;
     let _ = json!({"parity": true});
     Ok(())
 }

@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-3 V1.3 168h Paper-Live Ablation Engine (24 Symbols, 5 Arms, 5 Tiers, 5 Vaults)
+Description=VORTEX-ALFA-4 168h Cycle-Flush Ablation Engine (24 Symbols, 9 Arms, 3 Tiers, 9 Vaults)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,10 +7,10 @@ Wants=network-online.target
 Type=simple
 User=ubuntu
 Group=ubuntu
-WorkingDirectory=/home/ubuntu/vortex-ablation-64u
+WorkingDirectory=/home/ubuntu/vortex-alfa-4
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/bin/bash /home/ubuntu/vortex-ablation-64u/deploy/v13/run_ablation_168h.sh
+ExecStart=/bin/bash /home/ubuntu/vortex-alfa-4/deploy/v4/run_v4_168h.sh
 Nice=15
 IOSchedulingClass=idle
 MemoryHigh=640M
@@ -18,14 +18,14 @@ MemoryMax=1024M
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=/home/ubuntu/vortex-ablation-64u/data_local
+ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local
 Restart=no
 KillMode=mixed
 KillSignal=SIGINT
 TimeoutStopSec=30
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=vortex-ablation-168h
+SyslogIdentifier=vortex-alfa4-168h
 
 [Install]
 WantedBy=multi-user.target

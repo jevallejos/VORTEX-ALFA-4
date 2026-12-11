@@ -6,8 +6,12 @@ use crate::application::ablation_telemetry::OpenPositionView;
 
 use crate::application::ablation_ledger::PortfolioLedger;
 pub use crate::application::ablation_vault_accums::{FillRatioAccum, SymbolTradeAccum};
+use crate::domain::cycle_flush::CycleFlushTelemetry;
 use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_types::{ArmId, ArmMetricsSnapshot, CapitalTier};
+use crate::domain::signals::ablation_types::{
+    ArmId, ArmMetricsSnapshot, CapitalTier, CLIP_DEN, CLIP_NUM,
+};
+use crate::domain::treasury::TreasurySnapshot;
 use crate::domain::types::{Side, BPS_PER_UNIT, SCALE_E8};
 
 const RING_CAP: usize = 4096;
@@ -141,16 +145,22 @@ pub struct AblationSummary {
     pub malformed_lines: u64,
     pub global_max_abs_drift_e8: i128,
     pub portfolios: Vec<ArmMetricsSnapshot>,
-    pub m1_minus_m0: Vec<(CapitalTier, DifferentialMetrics)>,
-    pub m2_minus_m1: Vec<(CapitalTier, DifferentialMetrics)>,
-    pub m3_minus_m1: Vec<(CapitalTier, DifferentialMetrics)>,
-    pub m3_minus_m2: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
-    pub m2_minus_m0: Vec<(CapitalTier, DifferentialMetrics)>,
+    pub m1_v1_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
-    pub m1_minus_m3: Vec<(CapitalTier, DifferentialMetrics)>,
+    pub m1_v2_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
-    pub m4_minus_m3: Vec<(CapitalTier, DifferentialMetrics)>,
+    pub m1_v3_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m4_v1_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m4_v2_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m4_v3_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m1_ref_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m4_ref_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
 }
 
 pub fn build_arm_snapshot(
@@ -214,7 +224,48 @@ pub fn build_arm_snapshot(
         markout_5s_bps: mk.mean_bps(1),
         markout_15s_bps: mk.mean_bps(2),
         veto_breakdown: l.veto_breakdown,
+        cycle_flush: None,
     })
+}
+
+pub(crate) fn build_arm_snap_cf(
+    l: &PortfolioLedger,
+    re: usize,
+    qs: (&RingQuantileBuffer, &RingQuantileBuffer, &MarkoutTracker),
+    bz: (&BTreeMap<String, (i64, i64)>, Option<usize>),
+    cf: Option<CycleFlushTelemetry>,
+) -> Result<ArmMetricsSnapshot, DomainError> {
+    let mut s = build_arm_snapshot(l, re, qs.0, qs.1, qs.2, bz.0, bz.1)?;
+    s.cycle_flush = cf;
+    Ok(s)
+}
+
+pub(crate) fn extract_tier_vault_fields(
+    t: CapitalTier,
+    tr: Option<&TreasurySnapshot>,
+    cf: Option<&CycleFlushTelemetry>,
+) -> (i128, i128, i128, String, u64) {
+    if let Some(x) = tr {
+        return (
+            x.vault_locked_e8,
+            x.compound_e8,
+            x.effective_clip_e8,
+            x.phase.as_str().into(),
+            x.sweeps_count,
+        );
+    }
+    let Some(c) = cf else {
+        return (0, 0, t.target_clip_e8(), "None".into(), 0);
+    };
+    let comp = c.w_op_e8.saturating_sub(t.initial_wallet_e8()).max(0);
+    let clip = c.w_op_e8.saturating_mul(CLIP_NUM) / CLIP_DEN;
+    (
+        c.vault_locked_e8,
+        comp,
+        clip,
+        c.cycle_state.clone(),
+        c.cycles_completed,
+    )
 }
 
 #[must_use]
@@ -273,13 +324,14 @@ pub fn build_ablation_summary(
         binance_trade_events: counts[4],
         malformed_lines,
         global_max_abs_drift_e8,
-        m1_minus_m0: df(ArmId::M1M2SteroidsHiVol, ArmId::M0Gen2Sv),
-        m2_minus_m1: df(ArmId::M2GreenOptSv, ArmId::M1M2SteroidsHiVol),
-        m3_minus_m1: df(ArmId::M3M2Steroids12, ArmId::M1M2SteroidsHiVol),
-        m3_minus_m2: df(ArmId::M3M2Steroids12, ArmId::M2GreenOptSv),
-        m2_minus_m0: df(ArmId::M2GreenOptSv, ArmId::M0Gen2Sv),
-        m1_minus_m3: df(ArmId::M1M2SteroidsHiVol, ArmId::M3M2Steroids12),
-        m4_minus_m3: df(ArmId::M4M2Steroids18, ArmId::M3M2Steroids12),
+        m1_v1_minus_m1_ref: df(ArmId::M1CycleV1, ArmId::M1Ref),
+        m1_v2_minus_m1_ref: df(ArmId::M1CycleV2, ArmId::M1Ref),
+        m1_v3_minus_m1_ref: df(ArmId::M1CycleV3, ArmId::M1Ref),
+        m4_v1_minus_m4_ref: df(ArmId::M4CycleV1, ArmId::M4Ref),
+        m4_v2_minus_m4_ref: df(ArmId::M4CycleV2, ArmId::M4Ref),
+        m4_v3_minus_m4_ref: df(ArmId::M4CycleV3, ArmId::M4Ref),
+        m1_ref_minus_m3_ref: df(ArmId::M1Ref, ArmId::M3Ref),
+        m4_ref_minus_m3_ref: df(ArmId::M4Ref, ArmId::M3Ref),
         portfolios,
     }
 }

@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::application::ablation_hooks::ClosedTradeBundle;
+use crate::application::ablation_metrics::extract_tier_vault_fields;
 use crate::application::ablation_pruning::{PruneEvent, PruneRule};
 pub use crate::application::ablation_vault_summary::*;
+use crate::domain::cycle_flush::{CycleFlushEvent, CycleFlushTelemetry, CycleFlushVariant};
 use crate::domain::signals::ablation_types::*;
 use crate::domain::treasury::{TreasurySnapshot, TreasurySweepEvent};
 use crate::domain::types::Side;
@@ -112,7 +114,7 @@ impl VaultTradeRecord {
             drift_e8: r.drift_e8,
             sinking_fund_after_e8: t.map_or(0, |x| x.sinking_fund_e8),
             vault_pending_e8: t.map_or(0, |x| x.vault_pending_e8),
-            vault_locked_e8: t.map_or(0, |x| x.vault_locked_e8),
+            vault_locked_e8: t.map_or(b.vault_locked_e8, |x| x.vault_locked_e8),
             compound_e8: t.map_or(0, |x| x.compound_e8),
             effective_clip_e8: t.map_or_else(|| r.tier.target_clip_e8(), |x| x.effective_clip_e8),
             treasury_phase: t.map_or_else(|| "None".to_string(), |x| x.phase.as_str().to_string()),
@@ -201,6 +203,27 @@ pub enum VaultEventRecord {
         dist_liq_pct: f64,
         sinking_fund_e8: i128,
     },
+    CycleFlush {
+        ts_ns: i64,
+        arm: ArmId,
+        tier: CapitalTier,
+        variant: CycleFlushVariant,
+        cycle_num: u64,
+        cycle_elapsed_secs: f64,
+        g_cycle_e8: i128,
+        actual_red_cost_e8: i128,
+        net_post_e8: i128,
+        vault_transfer_e8: i128,
+        capital_retained_e8: i128,
+        op_wallet_after_e8: i128,
+        vault_locked_after_e8: i128,
+        reds_closed: usize,
+        maker_fills: u64,
+        taker_fills: u64,
+        theta_pct: f64,
+        ratio_pct: f64,
+        drift_e8: i128,
+    },
 }
 
 impl VaultEventRecord {
@@ -233,6 +256,29 @@ impl VaultEventRecord {
             sinking_fund_e8: ev.sinking_fund_e8,
         }
     }
+    pub fn from_cycle_flush(arm: ArmId, tier: CapitalTier, ev: &CycleFlushEvent) -> Self {
+        Self::CycleFlush {
+            ts_ns: ev.ts_ns,
+            arm,
+            tier,
+            variant: ev.variant,
+            cycle_num: ev.cycle_num,
+            cycle_elapsed_secs: ev.cycle_elapsed_secs,
+            g_cycle_e8: ev.g_cycle_e8,
+            actual_red_cost_e8: ev.actual_red_cost_e8,
+            net_post_e8: ev.net_post_e8,
+            vault_transfer_e8: ev.vault_transfer_e8,
+            capital_retained_e8: ev.capital_retained_e8,
+            op_wallet_after_e8: ev.op_wallet_after_e8,
+            vault_locked_after_e8: ev.vault_locked_after_e8,
+            reds_closed: ev.reds_closed,
+            maker_fills: ev.maker_fills,
+            taker_fills: ev.taker_fills,
+            theta_pct: ev.theta_pct,
+            ratio_pct: ev.ratio_pct,
+            drift_e8: ev.drift_e8,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -253,13 +299,16 @@ pub struct VaultRegimeTier {
     pub effective_clip_e8: i128,
     #[serde(default)]
     pub treasury_phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_flush: Option<CycleFlushTelemetry>,
 }
 
 impl VaultRegimeTier {
     pub fn from_snapshot(s: &ArmMetricsSnapshot, tr: Option<TreasurySnapshot>) -> Self {
         let w0 = s.tier.initial_wallet_e8().max(1) as f64;
-        let pct = (s.unrealized_pnl_e8 as f64 / w0) * 100.0;
-        let t = tr.as_ref();
+        let (pct, t) = ((s.unrealized_pnl_e8 as f64 / w0) * 100.0, tr.as_ref());
+        let (vl, comp, clip, phase, _) =
+            extract_tier_vault_fields(s.tier, t, s.cycle_flush.as_ref());
         Self {
             tier: s.tier,
             wallet_e8: s.wallet_e8,
@@ -271,20 +320,13 @@ impl VaultRegimeTier {
             max_abs_drift_e8: s.max_abs_drift_e8,
             sinking_fund_e8: t.map_or(0, |x| x.sinking_fund_e8),
             vault_pending_e8: t.map_or(0, |x| x.vault_pending_e8),
-            vault_locked_e8: t.map_or(0, |x| x.vault_locked_e8),
-            compound_e8: t.map_or(0, |x| x.compound_e8),
-            effective_clip_e8: t.map_or_else(|| s.tier.target_clip_e8(), |x| x.effective_clip_e8),
-            treasury_phase: t.map_or_else(|| "None".to_string(), |x| x.phase.as_str().to_string()),
+            vault_locked_e8: vl,
+            compound_e8: comp,
+            effective_clip_e8: clip,
+            treasury_phase: phase,
+            cycle_flush: s.cycle_flush.clone(),
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VaultSymbolRegime {
-    pub symbol: String,
-    pub spread_bps: f64,
-    pub sigma_60s_bps: f64,
-    pub spread_bin_bps: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-"""Strict V1.3 HTTP API router and offline HTML server for the 5-vault observatory."""
+"""Strict V4 HTTP API router and offline HTML server for the 9-vault Cycle-Flush observatory."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler
@@ -7,11 +7,14 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import (
-    E8, V13_ARMS, V13_TIERS, universe_for_arm, vault_dir_for_arm,
+    E8, M_CUM_V4, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
+    universe_for_arm, vault_dir_for_arm,
 )
 from .klines_cache import KlinesCache
 from .ui_templates import render_dashboard_html, render_legacy_html
 from .vault_store import VaultObservatoryStore
+
+_TIER_META_MAP = {t: (lbl, usd) for t, lbl, usd in V4_TIERS}
 
 
 def _json_bytes(obj: Any) -> bytes:
@@ -35,7 +38,7 @@ def _qint(qs: dict[str, list[str]], key: str, default: int) -> int:
 
 
 def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
-    """Return status payload enriched with V1.3 UI/API aliases and 5x5 heatmap without mutating input."""
+    """Return status payload enriched with V4 UI/API aliases and dynamic 9xN heatmap without mutating input."""
     out = dict(raw)
     ports: list[dict[str, Any]] = []
     for p in raw.get("portfolios") or ():
@@ -54,14 +57,17 @@ def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
         row.setdefault("active_slots", act_l + act_s)
         ports.append(row)
 
+    active_set = set(raw.get("active_tiers") or V4_DEFAULT_TIERS)
+    active_tiers = [t for t, _, _ in V4_TIERS if t in active_set] or list(V4_DEFAULT_TIERS)
     by_key = {(p["arm"], p["tier"]): p for p in ports}
     ts_cands = [int(p.get("ts_ns") or 0) for p in ports]
     ts_cands.extend(int(v.get("latest_ts_ns") or 0) for v in (raw.get("vaults_health") or ()))
 
     heatmap: list[dict[str, Any]] = []
-    for arm, vdir, short, label, _, _ in V13_ARMS:
+    for arm, vdir, short, label, _, _, cyc_var in V4_ARMS:
         cells = []
-        for tier, _, usd in V13_TIERS:
+        for tier in active_tiers:
+            _, usd = _TIER_META_MAP[tier]
             p = by_key.get((arm, tier)) or {}
             cells.append({
                 "tier": tier,
@@ -72,37 +78,45 @@ def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
                 "trades_closed": int(p.get("trades_closed", 0)),
                 "liquidations": int(p.get("liquidations", 0)),
                 "drift_e8": int(p.get("max_abs_drift_e8", 0)),
+                "cycle_state": str(p.get("cycle_state") or ("N/A (Ref)" if not cyc_var else "LOCKED_24H")),
+                "ratio_pct": round(float(p.get("ratio_pct", 0.0)), 2),
+                "theta_pct": round(float(p.get("theta_pct", 0.0)), 2),
+                "cycles_completed": int(p.get("cycles_completed", 0)),
             })
-        heatmap.append({"arm": arm, "short": short, "label": label, "vault_dir": vdir, "cells": cells})
+        heatmap.append({"arm": arm, "short": short, "label": label, "vault_dir": vdir, "cycle_variant": cyc_var, "cells": cells})
 
     out["portfolios"] = ports
-    out["m_cum"] = raw.get("m_cum_ref", 314)
-    out["t_crit"] = raw.get("t_crit_ref", 4.162)
+    out["active_tiers"] = active_tiers
+    out["m_cum"] = raw.get("m_cum_ref", M_CUM_V4)
+    out["t_crit"] = raw.get("t_crit_ref", T_CRIT_V4)
     out["server_health"] = raw.get("health", {})
-    out["universes"] = {a: list(universe_for_arm(a)) for a, *_ in V13_ARMS}
+    out["universes"] = {a: list(universe_for_arm(a)) for a, *_ in V4_ARMS}
     out["arms_meta"] = [
         {
             "arm": a, "vault_dir": vd, "short": sh, "label": lb,
-            "treasury_enabled": tr, "universe_name": un, "symbols": list(universe_for_arm(a)),
+            "treasury_enabled": tr, "universe_name": un, "cycle_variant": cv,
+            "symbols": list(universe_for_arm(a)),
         }
-        for a, vd, sh, lb, tr, un in V13_ARMS
+        for a, vd, sh, lb, tr, un, cv in V4_ARMS
     ]
     out["tiers_meta"] = [
-        {"tier": t, "label": lbl, "w0_usd": float(usd), "w0_e8": usd * E8}
-        for t, lbl, usd in V13_TIERS
+        {"tier": t, "label": _TIER_META_MAP[t][0], "w0_usd": float(_TIER_META_MAP[t][1]), "w0_e8": _TIER_META_MAP[t][1] * E8}
+        for t in active_tiers
     ]
     out["ts_ns"] = max(ts_cands, default=0)
-    out["heatmap_5x5"] = heatmap
+    out["heatmap"] = heatmap
+    out["heatmap_9x3"] = heatmap
     return out
 
 
 def _build_audit_json(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "classification": raw.get("classification"),
-        "m_cum": raw.get("m_cum_ref"),
-        "t_crit": raw.get("t_crit_ref"),
-        "m_cum_ref": raw.get("m_cum_ref"),
-        "t_crit_ref": raw.get("t_crit_ref"),
+        "m_cum": raw.get("m_cum_ref", M_CUM_V4),
+        "t_crit": raw.get("t_crit_ref", T_CRIT_V4),
+        "m_cum_ref": raw.get("m_cum_ref", M_CUM_V4),
+        "t_crit_ref": raw.get("t_crit_ref", T_CRIT_V4),
+        "active_tiers": raw.get("active_tiers"),
         "run_id": raw.get("run_id"),
         "status": raw.get("status"),
         "utc_now": raw.get("utc_now"),
