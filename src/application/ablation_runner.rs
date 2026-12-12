@@ -14,7 +14,7 @@ use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals::SignalEngine;
 use crate::domain::signals::ablation_types::{CapitalTier, LiveEvent};
 
-const M_CUM_REF: usize = 321;
+const M_CUM_REF: usize = 327;
 
 pub struct AblationRunner {
     rtt_ms: f64,

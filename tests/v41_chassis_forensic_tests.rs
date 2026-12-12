@@ -138,7 +138,7 @@ fn open_long_pos(
 ) -> Result<i64, Box<dyn Error>> {
     let bq0 = 1_000 * E8;
     let bq1 = 10_000 * E8;
-    let jump = (px / 500).max(tick);
+    let jump = (px / 1000).max(tick);
     let obump = (px / 250).max(tick);
     let seq = [
         ev_obbo(t0, sym, px, px + tick),
@@ -177,7 +177,7 @@ fn open_short_pos(
 ) -> Result<i64, Box<dyn Error>> {
     let bq0 = 1_000 * E8;
     let bq1 = 10_000 * E8;
-    let jump = (ask / 500).max(tick);
+    let jump = (ask / 1000).max(tick);
     let obump = (ask / 250).max(tick);
     let seq = [
         ev_obbo(t0, sym, bid, ask),
@@ -525,7 +525,7 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
         record: ClosedTradeRecord {
             ts_ns: 1_000 * SEC,
             arm: ArmId::M3Ref,
-            tier: CapitalTier::control2000(),
+            tier: CapitalTier::tier2000(),
             symbol: "SOLUSDT".into(),
             side: Side::Long,
             qty_e8: 10 * E8,
@@ -551,7 +551,7 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
         prune_rule: PruneRule::None,
         vault_locked_e8: 0,
         compound_e8: 0,
-        effective_clip_e8: CapitalTier::control2000().target_clip_e8(),
+        effective_clip_e8: CapitalTier::tier2000().target_clip_e8(),
     };
     hub.on_trade_closed(0, Some(0), &bundle, None)?;
     let ref_px = bundle.record.markout_ref_px_e8();
@@ -561,7 +561,7 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
     }
     let summary = AblationSummary {
         classification: "TEST".into(),
-        m_cum_ref: 321,
+        m_cum_ref: 327,
         rtt_ms: 0.0,
         events_total: 1,
         specs_loaded: 1,
@@ -573,12 +573,12 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
         malformed_lines: 0,
         global_max_abs_drift_e8: 0,
         portfolios: Vec::new(),
+        m3_v1_minus_m3_ref: Vec::new(),
+        m3_v2_minus_m3_ref: Vec::new(),
         m1_v1_minus_m1_ref: Vec::new(),
         m1_v2_minus_m1_ref: Vec::new(),
-        m1_v3_minus_m1_ref: Vec::new(),
         m4_v1_minus_m4_ref: Vec::new(),
         m4_v2_minus_m4_ref: Vec::new(),
-        m4_v3_minus_m4_ref: Vec::new(),
         m1_ref_minus_m3_ref: Vec::new(),
         m4_ref_minus_m3_ref: Vec::new(),
     };
@@ -611,7 +611,7 @@ fn test_post_close_eof_partial_horizons_none() -> TestResult {
         0.0,
         0,
         vec![&M3_POLICY],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     run.enable_vaults(&dir.0)?;
     for sym in ["BTCUSDT", "SOLUSDT", "ADAUSDT"] {
@@ -737,7 +737,7 @@ fn test_last_exit_px_eliminates_vwap_partial_exit_artifact() -> TestResult {
         4.0,
         0,
         vec![&M1_V1_POLICY],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     run.enable_vaults(&dir.0)?;
 
@@ -883,7 +883,7 @@ fn test_last_exit_px_eliminates_vwap_partial_exit_artifact() -> TestResult {
     )?;
 
     // Direct PortfolioLedger + build_ledger_close verification for PruneEmergency after partial exit
-    let mut ledger = PortfolioLedger::new(ArmId::M3Ref, CapitalTier::control2000());
+    let mut ledger = PortfolioLedger::new(ArmId::M3Ref, CapitalTier::tier2000());
     ledger.apply_entry_fill("EDENUSDT", Side::Short, 7_906_000, 1_000 * E8, false, SEC)?;
     let part = ledger.apply_exit_fill(
         "EDENUSDT",
@@ -920,14 +920,14 @@ fn test_last_exit_px_eliminates_vwap_partial_exit_artifact() -> TestResult {
 #[test]
 fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult {
     let dir = TempDirGuard::new("v41_echo_zero")?;
-    let micro = CapitalTier::micro64();
+    let micro = CapitalTier::from_usd(64);
     let tier500 = CapitalTier::from_usd(500);
     let mut run =
         AblationRunner::with_policies_and_tiers(50.0, 0, vec![&M3_POLICY], &[micro, tier500]);
     run.enable_vaults(&dir.0)?;
 
     // Register BTCUSDT, SOLUSDT (min_notional=$5 -> both tiers), and 6 symbols with min_notional=$150
-    // (Micro64 max notional=$105 skips them; Tier500 clip=$164.06 enters them).
+    // (Tier64 max notional=$105 skips them; Tier500 clip=$164.06 enters them).
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
     run.process_event(&ev_spec(2, "SOLUSDT", 10_000, 10_000_000))?;
     let hi_mn = [
@@ -951,7 +951,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
         10 * E8,
     ))?;
 
-    // Fill 1 Short (XRPUSDT) + 5 Longs (ADA, AVAX, DOGE, DOT, LINK) in Tier500 ONLY (Micro64 skipped by min_notional=$150).
+    // Fill 1 Short (XRPUSDT) + 5 Longs (ADA, AVAX, DOGE, DOT, LINK) in Tier500 ONLY (Tier64 skipped by min_notional=$150).
     let mut t = 10 * SEC;
     t = open_short_pos(
         &mut run,
@@ -995,7 +995,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
     ))?;
     run.process_event(&ev_obbo(t0 + 2 * SEC, "SOLUSDT", sol_px, sol_px + sol_tk))?;
 
-    // At t_place1: Tier500 is at n_long == 5 (SlotCap vetoed!), while Micro64 places resting Long on SOLUSDT!
+    // At t_place1: Tier500 is at n_long == 5 (SlotCap vetoed!), while Tier64 places resting Long on SOLUSDT!
     let t_p1 = t0 + 5 * SEC;
     run.process_event(&ev_obbo(
         t_p1,
@@ -1018,7 +1018,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
         bq1,
         E8,
     ))?;
-    // Release Micro64 Place after 50ms RTT -> placed_ns = t_p1 + 65ms (keep bq1 so OFI has no negative dw).
+    // Release Tier64 Place after 50ms RTT -> placed_ns = t_p1 + 65ms (keep bq1 so OFI has no negative dw).
     run.process_event(&ev_book(
         t_p1 + 65 * MS,
         "SOLUSDT",
@@ -1044,7 +1044,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
         ))?;
     }
 
-    // At t_p2 = t_p1 + 1000ms: trigger Long on SOLUSDT -> Micro64 already has entry, Tier500 PLACES resting Long!
+    // At t_p2 = t_p1 + 1000ms: trigger Long on SOLUSDT -> Tier64 already has entry, Tier500 PLACES resting Long!
     let t_p2 = t_p1 + 1_000 * MS;
     run.process_event(&ev_obbo(
         t_p2,
@@ -1079,7 +1079,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
     run.process_event(&ev_obbo(t_p2 + 70 * MS, "SOLUSDT", sol_px, sol_px + sol_tk))?;
 
     // At t_toxic = t_p1 + 2100ms:
-    // - Micro64 age = 2035ms >= 2000ms (stale entry cancel fires first -> cancelled=0 in maybe_abort!)
+    // - Tier64 age = 2035ms >= 2000ms (stale entry cancel fires first -> cancelled=0 in maybe_abort!)
     // - Tier500 age = 1035ms < 2000ms (no stale cancel -> u_bps ~ -3.2 < -0.5 -> cancelled=1 in maybe_abort!)
     let t_toxic = t_p1 + 2_100 * MS;
     run.process_event(&ev_book(
@@ -1154,7 +1154,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
     check(
         has_t500_qa,
         &format!(
-            "Micro64 returning None must NOT silence Tier500 QueueAbort on the same tick; qa_evs={qa_evs:?} m_snap_slots={} t_snap_slots={} m_vetos={:?} t_vetos={:?}",
+            "Tier64 returning None must NOT silence Tier500 QueueAbort on the same tick; qa_evs={qa_evs:?} m_snap_slots={} t_snap_slots={} m_vetos={:?} t_vetos={:?}",
             summary.portfolios.first().map_or(0, |p| p.active_slots),
             summary.portfolios.get(1).map_or(0, |p| p.active_slots),
             summary.portfolios.first().map(|p| p.veto_breakdown),
@@ -1166,7 +1166,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
         .portfolios
         .iter()
         .find(|p| p.tier == micro)
-        .ok_or("missing Micro64 snapshot")?;
+        .ok_or("missing Tier64 snapshot")?;
     let t_snap = summary
         .portfolios
         .iter()
@@ -1195,7 +1195,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
         )?;
         let dummy_sum = AblationSummary {
             classification: "TEST".into(),
-            m_cum_ref: 321,
+            m_cum_ref: 327,
             rtt_ms: 0.0,
             events_total: 0,
             specs_loaded: 0,
@@ -1207,12 +1207,12 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
             malformed_lines: 0,
             global_max_abs_drift_e8: 0,
             portfolios: Vec::new(),
+            m3_v1_minus_m3_ref: Vec::new(),
+            m3_v2_minus_m3_ref: Vec::new(),
             m1_v1_minus_m1_ref: Vec::new(),
             m1_v2_minus_m1_ref: Vec::new(),
-            m1_v3_minus_m1_ref: Vec::new(),
             m4_v1_minus_m4_ref: Vec::new(),
             m4_v2_minus_m4_ref: Vec::new(),
-            m4_v3_minus_m4_ref: Vec::new(),
             m1_ref_minus_m3_ref: Vec::new(),
             m4_ref_minus_m3_ref: Vec::new(),
         };
@@ -1242,7 +1242,7 @@ fn test_per_fill_bbo_isolation_cross_symbol_release() -> TestResult {
         20.0,
         60,
         vec![&M3_POLICY],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     run.enable_vaults(&dir.0)?;
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
@@ -1655,7 +1655,7 @@ fn test_feeder_status_wired_and_cycle_compound_e8_accurate() -> TestResult {
 
     // Part B: Cycle 1 settlement -> Cycle 2 compound_e8 & effective_clip_e8 across trades, regime_1m, summary.json
     let dir_b = TempDirGuard::new("v41_cycle_compound")?;
-    let micro = CapitalTier::micro64();
+    let micro = CapitalTier::from_usd(64);
     let mut run = AblationRunner::with_policies_and_tiers(0.0, 30, vec![&M1_V1_POLICY], &[micro]);
     run.enable_vaults(&dir_b.0)?;
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;

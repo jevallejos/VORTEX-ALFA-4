@@ -11,6 +11,8 @@ use crate::domain::types::SCALE_E8;
 use crate::infrastructure::live_ndjson_reader::LiveNdjsonReader;
 use crate::interfaces::cli::{take_arg, write_json_pretty};
 
+pub const DEFAULT_TIERS_CSV: &str = "100,200,1000,2000";
+
 #[derive(Clone, Debug)]
 struct PaperLiveConfig {
     input: String,
@@ -30,7 +32,7 @@ fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
     let mut out_jsonl: Option<PathBuf> = None;
     let mut summary_json: Option<PathBuf> = None;
     let mut trades_jsonl: Option<PathBuf> = None;
-    let mut tiers = CapitalTier::ALL.to_vec();
+    let mut tiers = CapitalTier::parse_tiers_csv(DEFAULT_TIERS_CSV)?;
     let mut vault_dir: Option<PathBuf> = None;
     let mut max_secs: Option<u64> = None;
     let mut pulse_secs: u64 = 30;

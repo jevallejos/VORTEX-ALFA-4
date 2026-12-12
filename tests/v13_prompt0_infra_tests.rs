@@ -139,8 +139,8 @@ fn build_golden_v12_tape_ndjson() -> String {
         ev_book(
             3 * SEC,
             "SOLUSDT",
-            150 * E8 + 30_000_000,
-            150 * E8 + 31_000_000,
+            150 * E8 + 15_000_000,
+            150 * E8 + 16_000_000,
             10 * E8,
             10 * E8,
         ),
@@ -799,6 +799,7 @@ fn tiers_5_scales_zero_drift() -> TestResult {
     let _out = run_cli(args)?;
 
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
+    check(summary.m_cum_ref == 327, "summary.m_cum_ref must be 327")?;
     check(
         summary.portfolios.len() == 45,
         "expected 9 arms x 5 tiers = 45 portfolios",
@@ -808,10 +809,16 @@ fn tiers_5_scales_zero_drift() -> TestResult {
         "global_max_abs_drift_e8 must be 0",
     )?;
 
+    let default_labels: Vec<String> = CapitalTier::ALL.iter().map(|t| t.label()).collect();
+    check(
+        default_labels == ["Tier100", "Tier200", "Tier1000", "Tier2000"],
+        "CapitalTier::ALL must contain 4 V4.1 tiers",
+    )?;
+
     let expected_tiers = [
         (
-            CapitalTier::micro64(),
-            "Micro64",
+            CapitalTier::from_usd(64),
+            "Tier64",
             6_400_000_000_i128,
             2_100_000_000_i128,
         ),
@@ -834,8 +841,8 @@ fn tiers_5_scales_zero_drift() -> TestResult {
             32_812_500_000,
         ),
         (
-            CapitalTier::control2000(),
-            "Control2000",
+            CapitalTier::tier2000(),
+            "Tier2000",
             200_000_000_000,
             65_625_000_000,
         ),
@@ -852,28 +859,27 @@ fn tiers_5_scales_zero_drift() -> TestResult {
         )?;
     }
     for arm in ArmId::ALL {
-        let arm_tiers: Vec<String> = summary
-            .portfolios
-            .iter()
-            .filter(|p| p.arm == arm)
-            .map(|p| {
-                assert_eq!(p.max_abs_drift_e8, 0);
-                p.tier.label()
-            })
-            .collect();
+        let mut arm_tiers = Vec::new();
+        for p in summary.portfolios.iter().filter(|p| p.arm == arm) {
+            check(
+                p.max_abs_drift_e8 == 0,
+                "portfolio max_abs_drift_e8 must be 0",
+            )?;
+            arm_tiers.push(p.tier.label());
+        }
         let expected_labels: Vec<String> = expected_tiers.iter().map(|t| t.1.to_string()).collect();
         check(arm_tiers == expected_labels, "arm tier list mismatch")?;
     }
     check(
-        summary.m1_v1_minus_m1_ref.len() == 5
+        summary.m3_v1_minus_m3_ref.len() == 5
+            && summary.m3_v2_minus_m3_ref.len() == 5
+            && summary.m1_v1_minus_m1_ref.len() == 5
             && summary.m1_v2_minus_m1_ref.len() == 5
-            && summary.m1_v3_minus_m1_ref.len() == 5
             && summary.m4_v1_minus_m4_ref.len() == 5
             && summary.m4_v2_minus_m4_ref.len() == 5
-            && summary.m4_v3_minus_m4_ref.len() == 5
             && summary.m1_ref_minus_m3_ref.len() == 5
             && summary.m4_ref_minus_m3_ref.len() == 5,
-        "all 8 V4 differential pairs must include all 5 tiers",
+        "all 8 V4.1 differential pairs must include all 5 tiers",
     )?;
 
     for bad in [
@@ -923,14 +929,14 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
 
     let mut expected_root = vec![
         "M3_Ref".to_string(),
+        "M3_CycleV1".to_string(),
+        "M3_CycleV2".to_string(),
         "M1_Ref".to_string(),
         "M1_CycleV1".to_string(),
         "M1_CycleV2".to_string(),
-        "M1_CycleV3".to_string(),
         "M4_Ref".to_string(),
         "M4_CycleV1".to_string(),
         "M4_CycleV2".to_string(),
-        "M4_CycleV3".to_string(),
         "latest_state.json".to_string(),
         "summary_all.json".to_string(),
     ];
@@ -948,14 +954,14 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     ];
     let mut expected_arm_files: BTreeMap<ArmId, (&str, &str)> = BTreeMap::new();
     expected_arm_files.insert(ArmId::M3Ref, ("M3_Ref", "M3Ref"));
+    expected_arm_files.insert(ArmId::M3CycleV1, ("M3_CycleV1", "M3CycleV1"));
+    expected_arm_files.insert(ArmId::M3CycleV2, ("M3_CycleV2", "M3CycleV2"));
     expected_arm_files.insert(ArmId::M1Ref, ("M1_Ref", "M1Ref"));
     expected_arm_files.insert(ArmId::M1CycleV1, ("M1_CycleV1", "M1CycleV1"));
     expected_arm_files.insert(ArmId::M1CycleV2, ("M1_CycleV2", "M1CycleV2"));
-    expected_arm_files.insert(ArmId::M1CycleV3, ("M1_CycleV3", "M1CycleV3"));
     expected_arm_files.insert(ArmId::M4Ref, ("M4_Ref", "M4Ref"));
     expected_arm_files.insert(ArmId::M4CycleV1, ("M4_CycleV1", "M4CycleV1"));
     expected_arm_files.insert(ArmId::M4CycleV2, ("M4_CycleV2", "M4CycleV2"));
-    expected_arm_files.insert(ArmId::M4CycleV3, ("M4_CycleV3", "M4CycleV3"));
 
     for (&arm_id, &(sub, arm_json)) in &expected_arm_files {
         let adir = vault_root.join(sub);
@@ -1057,7 +1063,12 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         }
         if matches!(
             arm_id,
-            ArmId::M3Ref | ArmId::M4Ref | ArmId::M4CycleV1 | ArmId::M4CycleV2 | ArmId::M4CycleV3
+            ArmId::M3Ref
+                | ArmId::M3CycleV1
+                | ArmId::M3CycleV2
+                | ArmId::M4Ref
+                | ArmId::M4CycleV1
+                | ArmId::M4CycleV2
         ) {
             check(
                 !trades.is_empty(),
@@ -1069,14 +1080,12 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         let reg_raw = fs::read_to_string(adir.join("regime_1m.jsonl"))?;
         let reg_lines: Vec<&str> = reg_raw.lines().filter(|l| !l.trim().is_empty()).collect();
         check(!reg_lines.is_empty(), "regime_1m.jsonl non-empty")?;
-        let expected_reg_syms = if matches!(
-            arm_id,
-            ArmId::M1Ref | ArmId::M1CycleV1 | ArmId::M1CycleV2 | ArmId::M1CycleV3
-        ) {
-            STANDARD_12.iter().filter(|s| HIVOL_12.contains(s)).count()
-        } else {
-            12
-        };
+        let expected_reg_syms =
+            if matches!(arm_id, ArmId::M1Ref | ArmId::M1CycleV1 | ArmId::M1CycleV2) {
+                STANDARD_12.iter().filter(|s| HIVOL_12.contains(s)).count()
+            } else {
+                12
+            };
         for line in reg_lines {
             let v: serde_json::Value = serde_json::from_str(line)?;
             check(
@@ -1164,7 +1173,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         4.0,
         30,
         vec![&HOOK_BASE_LONG],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     runner.enable_vaults(&v2)?;
     let spec: LiveEvent = serde_json::from_str(&ev_spec(1, "SOLUSDT", 1_000_000, 10_000_000))?;
@@ -1398,7 +1407,7 @@ fn run_hook1_direction(is_long: bool) -> TestResult {
         4.0,
         0,
         vec![&HOOK_BASE_LONG, &HOOK_FUNDED],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     let (bid, ask) = (150 * E8, 150 * E8 + 1_000_000);
     let (fill_side, tp_side, entry_px, fund_rate) = if is_long {
@@ -1489,7 +1498,7 @@ fn run_hook2_cancel_and_race() -> TestResult {
         4.0,
         1,
         vec![&HOOK_BASE_UNI, &HOOK_HARDENED_UNI],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     let seq = parse_evs(vec![
         ev_spec(1, "SOLUSDT", 1_000_000, 10_000_000),
@@ -1652,7 +1661,7 @@ fn run_hook2_cancel_and_race() -> TestResult {
         4.0,
         0,
         vec![&HOOK_BASE_UNI, &HOOK_HARDENED_UNI],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     let seq2 = parse_evs(vec![
         ev_spec(1, "SOLUSDT", 1_000_000, 10_000_000),
@@ -1806,7 +1815,7 @@ fn run_hook3_min_entry_clip() -> TestResult {
         4.0,
         0,
         vec![&HOOK_BASE_LONG, &HOOK_MIN_CLIP_50],
-        &[CapitalTier::micro64()],
+        &[CapitalTier::from_usd(64)],
     );
     for s in [
         ev_spec(1, "SOLUSDT", 100_000, 10_000_000),
@@ -1929,14 +1938,14 @@ fn run_hook3_min_entry_clip() -> TestResult {
 fn dormant_v13_hooks_unit_and_integration() -> TestResult {
     let expected_dirs = [
         "M3_Ref",
+        "M3_CycleV1",
+        "M3_CycleV2",
         "M1_Ref",
         "M1_CycleV1",
         "M1_CycleV2",
-        "M1_CycleV3",
         "M4_Ref",
         "M4_CycleV1",
         "M4_CycleV2",
-        "M4_CycleV3",
     ];
     for (pol, exp_dir) in active_arm_registry().iter().zip(expected_dirs) {
         let is_ref = matches!(pol.spec().id, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref);
@@ -1959,8 +1968,9 @@ fn dormant_v13_hooks_unit_and_integration() -> TestResult {
         check(
             pol.uses_treasury_option_a_plus() == is_ref
                 && pol.uses_emergency_pruning_2a_2b() == is_ref
-                && pol.cycle_flush_variant().is_none() == is_ref,
-            "Option A+ and L2A/L2B active only on V4 Ref arms; CycleFlush only on Cycle arms",
+                && pol.cycle_flush_variant().is_none() == is_ref
+                && pol.max_entry_sigma_60s_bps() == if is_ref { None } else { Some(120.0) },
+            "Option A+ and L2A/L2B active only on V4.1 Ref arms; CycleFlush+VolCap(120) only on Cycle arms",
         )?;
         check(pol.vault_dir_name() == exp_dir, "vault_dir_name mismatch")?;
     }

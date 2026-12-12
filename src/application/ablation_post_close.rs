@@ -216,11 +216,11 @@ struct TierStr(u32);
 impl Serialize for TierStr {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self.0 {
-            64 => s.serialize_str("Micro64"),
+            100 => s.serialize_str("Tier100"),
             200 => s.serialize_str("Tier200"),
             500 => s.serialize_str("Tier500"),
             1000 => s.serialize_str("Tier1000"),
-            2000 => s.serialize_str("Control2000"),
+            2000 => s.serialize_str("Tier2000"),
             other => s.collect_str(&format_args!("Tier{other}")),
         }
     }

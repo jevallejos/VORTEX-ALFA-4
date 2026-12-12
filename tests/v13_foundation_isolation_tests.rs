@@ -177,23 +177,23 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
     let registry = active_arm_registry();
     let expected_order = [
         ArmId::M3Ref,
+        ArmId::M3CycleV1,
+        ArmId::M3CycleV2,
         ArmId::M1Ref,
         ArmId::M1CycleV1,
         ArmId::M1CycleV2,
-        ArmId::M1CycleV3,
         ArmId::M4Ref,
         ArmId::M4CycleV1,
         ArmId::M4CycleV2,
-        ArmId::M4CycleV3,
     ];
     check(
         registry.len() == expected_order.len(),
-        "active_arm_registry must contain exactly 9 V4 arms",
+        "active_arm_registry must contain exactly 9 V4.1 arms",
     )?;
     let observed_order: Vec<ArmId> = registry.iter().map(|p| p.spec().id).collect();
     check(
         observed_order == expected_order,
-        "active_arm_registry order must match V4 9-arm order",
+        "active_arm_registry order must match V4.1 9-arm order",
     )?;
     for (idx, &arm_id) in expected_order.iter().enumerate() {
         check(
@@ -258,7 +258,8 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             && m1.uses_treasury_option_a_plus()
             && m1.uses_surgical_pruning_v13()
             && m1.uses_emergency_pruning_2a_2b()
-            && m1.cycle_flush_variant().is_none(),
+            && m1.cycle_flush_variant().is_none()
+            && m1.max_entry_sigma_60s_bps().is_none(),
         "M1Ref V1.3.1 hooks, Option A+, surgical+emergency pruning must be active with no CycleFlush",
     )?;
     check(
@@ -283,11 +284,11 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
         "M1Ref tp_placement_mode must be UnifiedReplace",
     )?;
 
-    // M3_REF: V4 reference 12-pair arm on STANDARD_12
+    // M3_REF: V4.1 reference 12-pair arm on STANDARD_12
     let m3 = policy_for(ArmId::M3Ref);
     check(
-        m3.allowed_symbols() == STANDARD_12,
-        "M3Ref allowed_symbols must stay pinned to STANDARD_12",
+        m3.allowed_symbols() == STANDARD_12 && m3.symbol_mask() == SymbolMask::all_standard_12(),
+        "M3Ref allowed_symbols and symbol_mask must stay pinned to STANDARD_12",
     )?;
     check(
         m3.spec().exit_mode == ExitMode::PassiveTp(TpPlacementMode::UnifiedReplace)
@@ -318,6 +319,7 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             && m3.uses_surgical_pruning_v13()
             && m3.uses_emergency_pruning_2a_2b()
             && m3.cycle_flush_variant().is_none()
+            && m3.max_entry_sigma_60s_bps().is_none()
             && m3.vault_dir_name() == "M3_Ref",
         "M3Ref V1.3.1 hooks, Option A+, pruning, and M3_Ref vault_dir_name must all be active",
     )?;
@@ -343,10 +345,29 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             && m4.vault_dir_name() == "M4_Ref"
             && m4.uses_treasury_option_a_plus()
             && m4.uses_emergency_pruning_2a_2b()
-            && m4.cycle_flush_variant().is_none(),
+            && m4.cycle_flush_variant().is_none()
+            && m4.max_entry_sigma_60s_bps().is_none(),
         "M4Ref must expose UNIVERSE_18, Option A+, emergency pruning, and M4_Ref vault",
     )?;
+    let mut hi_vol_sig = m1_imb_pass.clone();
+    hi_vol_sig.sigma_60s_bps = 121.0;
+    check(
+        m3.check_entry(&hi_vol_sig, 0, 0, false).is_ok(),
+        "M3Ref has no Cycle VolCap at sigma=121.0",
+    )?;
     for (arm, dir, expected_var, syms) in [
+        (
+            ArmId::M3CycleV1,
+            "M3_CycleV1",
+            CycleFlushVariant::V1,
+            &STANDARD_12[..],
+        ),
+        (
+            ArmId::M3CycleV2,
+            "M3_CycleV2",
+            CycleFlushVariant::V2,
+            &STANDARD_12[..],
+        ),
         (
             ArmId::M1CycleV1,
             "M1_CycleV1",
@@ -357,12 +378,6 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             ArmId::M1CycleV2,
             "M1_CycleV2",
             CycleFlushVariant::V2,
-            &HIVOL_12[..],
-        ),
-        (
-            ArmId::M1CycleV3,
-            "M1_CycleV3",
-            CycleFlushVariant::V3,
             &HIVOL_12[..],
         ),
         (
@@ -377,12 +392,6 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             CycleFlushVariant::V2,
             &UNIVERSE_18[..],
         ),
-        (
-            ArmId::M4CycleV3,
-            "M4_CycleV3",
-            CycleFlushVariant::V3,
-            &UNIVERSE_18[..],
-        ),
     ] {
         let p = policy_for(arm);
         check(
@@ -392,9 +401,23 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
                 && !p.uses_treasury_option_a_plus()
                 && p.uses_surgical_pruning_v13()
                 && !p.uses_emergency_pruning_2a_2b()
-                && p.check_entry(&m1_imb_pass, 3, 0, false).is_ok(),
-            &format!("{arm:?} must keep L0/L1+C01, disable Option A+/2A-2B, and match {dir}"),
+                && p.max_entry_sigma_60s_bps() == Some(120.0)
+                && p.check_entry(&m1_imb_pass, 3, 0, false).is_ok()
+                && p.check_entry(&hi_vol_sig, 0, 0, false)
+                    == Err(EntryVeto {
+                        layer: VetoLayer::VolCap,
+                        is_imbalance_penalty: false,
+                    }),
+            &format!(
+                "{arm:?} must keep L0/L1+C01+VolCap(120), disable Option A+/2A-2B, and match {dir}"
+            ),
         )?;
+        if matches!(arm, ArmId::M3CycleV1 | ArmId::M3CycleV2) {
+            check(
+                p.symbol_mask() == SymbolMask::all_standard_12() && p.symbol_mask().count() == 12,
+                &format!("{arm:?} symbol_mask must be SymbolMask::all_standard_12() (12 pairs)"),
+            )?;
+        }
     }
 
     let mut sprt_abort = SprtTracker::new();
@@ -501,15 +524,16 @@ fn future_m4_18_pairs_plugin_readiness() -> TestResult {
             "all registered arms must allow indices 0..12",
         )?;
         match policy.spec().id {
-            ArmId::M4Ref | ArmId::M4CycleV1 | ArmId::M4CycleV2 | ArmId::M4CycleV3 => check(
+            ArmId::M4Ref | ArmId::M4CycleV1 | ArmId::M4CycleV2 => check(
                 (0..18).all(|idx| arm_mask.contains(idx)) && !arm_mask.contains(18),
                 "M4 family must allow indices 0..18 and reject 18 in O(1)",
             )?,
             ArmId::M3Ref
+            | ArmId::M3CycleV1
+            | ArmId::M3CycleV2
             | ArmId::M1Ref
             | ArmId::M1CycleV1
-            | ArmId::M1CycleV2
-            | ArmId::M1CycleV3 => {
+            | ArmId::M1CycleV2 => {
                 check(
                     (12..18).all(|idx| !arm_mask.contains(idx)),
                     "M1/M3 families must reject indices 12..18 in O(1)",
@@ -522,8 +546,10 @@ fn future_m4_18_pairs_plugin_readiness() -> TestResult {
     sig.u_bps = 1.5;
     sig.binance_tfi_5s = 0.15;
     check(
-        m4.spec().name == "M4_18_PAIRS_MOCK" && m4.check_entry(&sig, 0, 0, false).is_ok(),
-        "MockM4Policy trait dispatch must remain functional",
+        m4.spec().name == "M4_18_PAIRS_MOCK"
+            && m4.check_entry(&sig, 0, 0, false).is_ok()
+            && m4.max_entry_sigma_60s_bps().is_none(),
+        "MockM4Policy trait dispatch must remain functional with default max_entry_sigma_60s_bps() == None",
     )?;
     check(
         m4.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)

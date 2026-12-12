@@ -74,6 +74,9 @@ macro_rules! define_m1_cycle_arm {
             fn cycle_flush_variant(&self) -> Option<CycleFlushVariant> {
                 Some(CycleFlushVariant::$var)
             }
+            fn max_entry_sigma_60s_bps(&self) -> Option<f64> {
+                $cfg.max_entry_sigma_60s_bps
+            }
         }
     };
 }
@@ -95,13 +98,4 @@ define_m1_cycle_arm!(
     M1CycleV2,
     "M1_CYCLE_V2",
     V2
-);
-define_m1_cycle_arm!(
-    "M1 HiVol Cycle-Flush V3 (adaptive ramp + rebound/stall arming + 30s maker).",
-    M1CycleV3Policy,
-    M1_V3_POLICY,
-    M1_V3_CFG,
-    M1CycleV3,
-    "M1_CYCLE_V3",
-    V3
 );

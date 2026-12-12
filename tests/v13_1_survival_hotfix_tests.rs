@@ -120,7 +120,7 @@ fn open_long_dollar(
     let bq0 = 2_000 * E8_64;
     let bq1 = 5_000 * E8_64;
     let tk = px / 10_000;
-    let jump = px / 500;
+    let jump = px / 1000;
     let shift = px / 1000;
     let mut seq = vec![
         ev_obbo(t0, sym, px, px + tk),
@@ -242,11 +242,11 @@ fn step_emg(run: &mut AblationRunner, ev: &LiveEvent, emg: &mut Vec<String>) -> 
 
 fn all_five_tiers() -> Vec<CapitalTier> {
     vec![
-        CapitalTier::micro64(),
+        CapitalTier::from_usd(64),
         CapitalTier::from_usd(200),
         CapitalTier::from_usd(500),
         CapitalTier::from_usd(1000),
-        CapitalTier::control2000(),
+        CapitalTier::tier2000(),
     ]
 }
 
@@ -348,13 +348,13 @@ fn test_1_level2a_unconditional_all_5_tiers_sf_zero_and_vault_locked() -> TestRe
         }
     }
 
-    // Part B: Micro64 with vault_locked_e8 > 0 prior, SF drained to 0 -> 2nd emergency keeps vault_locked untouched & sweeps frozen
+    // Part B: Tier64 with vault_locked_e8 > 0 prior, SF drained to 0 -> 2nd emergency keeps vault_locked untouched & sweeps frozen
     let dir_b = TempDirGuard::new("va3_v131_t1b")?;
     let mut run_b = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
         vec![&M3_POLICY],
-        &[CapitalTier::micro64()],
+        &[CapitalTier::from_usd(64)],
     );
     run_b.enable_vaults(&dir_b.0)?;
     run_b.process_event(&ev_spec(1, "SOLUSDT", 10_000, 10_000))?;
@@ -362,7 +362,7 @@ fn test_1_level2a_unconditional_all_5_tiers_sf_zero_and_vault_locked() -> TestRe
     run_b.process_event(&ev_spec(3, "LINKUSDT", 10_000, 10_000))?;
 
     let mut tb = SEC;
-    // Earn sufficient profits on Micro64 so B_max ($2.24) is filled and vault_locked >= $0.64 sweeps
+    // Earn sufficient profits on Tier64 so B_max ($2.24) is filled and vault_locked >= $0.64 sweeps
     for _ in 0..140 {
         tb = push_long_tp_win(&mut run_b, tb, "SOLUSDT", E8_64, 50 * E8_64)?;
     }
@@ -446,8 +446,8 @@ fn test_1_level2a_unconditional_all_5_tiers_sf_zero_and_vault_locked() -> TestRe
             && tt_b.sweeps_count as usize == sweeps_ev.len()
             && last_sweep_ts < emg_b[0].close_ts_ns
             && tt_b.deficit_e8 > 0
-            && sn_b.wallet_e8 < CapitalTier::micro64().initial_wallet_e8()
-            && sn_b.wallet_e8 + tt_b.vault_locked_e8 - CapitalTier::micro64().initial_wallet_e8()
+            && sn_b.wallet_e8 < CapitalTier::from_usd(64).initial_wallet_e8()
+            && sn_b.wallet_e8 + tt_b.vault_locked_e8 - CapitalTier::from_usd(64).initial_wallet_e8()
                 == sn_b.realized_net_e8
             && emg_b.len() == 2
             && emg_b[1].symbol == "AVAXUSDT"
@@ -581,7 +581,7 @@ fn test_3_level2b_chronic_preserves_sf_net_1to1_and_15m_cooldown() -> TestResult
         4.0,
         0,
         vec![&M3_POLICY],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     run_a.enable_vaults(&dir_a.0)?;
     run_a.process_event(&ev_spec(1, "SOLUSDT", 10_000, 10_000))?;
@@ -619,14 +619,14 @@ fn test_3_level2b_chronic_preserves_sf_net_1to1_and_15m_cooldown() -> TestResult
         4.0,
         0,
         vec![&M3_POLICY],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     run_b.enable_vaults(&dir_b.0)?;
     for (idx, sym) in ["LINKUSDT", "SOLUSDT", "AVAXUSDT"].iter().enumerate() {
         run_b.process_event(&ev_spec(idx as i64 + 1, sym, 10_000, 10_000))?;
     }
     let mut tb = SEC;
-    // Build SF ~$38 (B_mid=$35, B_max=$70) on Control2000 via LINKUSDT TP wins
+    // Build SF ~$38 (B_mid=$35, B_max=$70) on Tier2000 via LINKUSDT TP wins
     for _ in 0..38 {
         tb = push_long_tp_win(&mut run_b, tb, "LINKUSDT", E8_64, 1_000 * E8_64)?;
     }
@@ -891,10 +891,10 @@ fn test_4_per_symbol_30m_cooldown_post_emergency_event_time() -> TestResult {
 
 #[test]
 fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestResult {
-    // Part A: Exact V1.3 pilot bug repro — 100%-fill Tier1000 ($328.10) & Control2000 ($656.20),
+    // Part A: Exact V1.3 pilot bug repro — 100%-fill Tier1000 ($328.10) & Tier2000 ($656.20),
     // held 35m, 92% partial TP exit fill at +18 bps leaving 8% (< 15%) in p.qty_e8 -> must NEVER trigger PruneAntiStub!
     let dir_a = TempDirGuard::new("va3_v131_t5a")?;
-    let tiers_a = vec![CapitalTier::from_usd(1000), CapitalTier::control2000()];
+    let tiers_a = vec![CapitalTier::from_usd(1000), CapitalTier::tier2000()];
     let mut run_a =
         AblationRunner::with_policies_and_tiers(4.0, 0, vec![&M1_POLICY, &M3_POLICY], &tiers_a);
     run_a.enable_vaults(&dir_a.0)?;
@@ -921,7 +921,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
         tp_px + 20_000,
         301 * E8_64,
     ))?;
-    // Wait 90s across multiple BookL2 ticks with remaining 8.3% tail in Tier1000 and 54% in Control2000
+    // Wait 90s across multiple BookL2 ticks with remaining 8.3% tail in Tier1000 and 54% in Tier2000
     for s in [10, 40, 70, 90] {
         run_a.process_event(&ev_book(
             t + s * SEC,
@@ -932,7 +932,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
             10_000 * E8_64,
         ))?;
     }
-    // Close Tier1000 tail via TP and reduce Control2000 (656.2) down to 52.2 (7.95% < 15%), then hold 90s more ticks!
+    // Close Tier1000 tail via TP and reduce Tier2000 (656.2) down to 52.2 (7.95% < 15%), then hold 90s more ticks!
     run_a.process_event(&ev_trade(
         t + 95 * SEC,
         "DOGEUSDT",
@@ -950,7 +950,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
             10_000 * E8_64,
         ))?;
     }
-    // Finish closing Control2000 tail via TP
+    // Finish closing Tier2000 tail via TP
     run_a.process_event(&ev_trade(
         t + 195 * SEC,
         "DOGEUSDT",
@@ -997,7 +997,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
         50.0,
         0,
         vec![&M1_POLICY],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     run_b.enable_vaults(&dir_b.0)?;
     run_b.process_event(&ev_spec(1, "ZETAUSDT", 10_000, 10_000_000))?;

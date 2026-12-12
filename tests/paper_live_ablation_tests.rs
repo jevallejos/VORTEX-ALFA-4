@@ -246,7 +246,7 @@ fn t2_conservative_fifo_l1_queue_partial_postonly_and_price() -> TestResult {
 
 #[test]
 fn t3_i128_accounting_1000_fills_funding_isolated_liq_eof_zero_drift() -> TestResult {
-    let mut l = PortfolioLedger::new(ArmId::M1Ref, CapitalTier::control2000());
+    let mut l = PortfolioLedger::new(ArmId::M1Ref, CapitalTier::tier2000());
     let sched = FeeSchedule::bybit_vip0();
     let mut exp_fees = 0i128;
 
@@ -801,7 +801,7 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
         0.0,
         30,
         vec![&TEST_SPRT_POLICY],
-        &[CapitalTier::control2000()],
+        &[CapitalTier::tier2000()],
     );
     run.process_event(&LiveEvent::Spec {
         recv_ns: 0,
@@ -882,7 +882,7 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
     let m3_2k = sum
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::control2000())
+        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::tier2000())
         .ok_or("missing m3")?;
     check(
         m3_2k.trades_closed == 1 && m3_2k.zombies_open == 0,
@@ -1135,44 +1135,44 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "classification",
     )?;
     check(
-        summary.m_cum_ref == 321 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
+        summary.m_cum_ref == 327 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
         "counts",
     )?;
     check(
-        summary.portfolios.len() == 18 && summary.global_max_abs_drift_e8 == 0,
-        "18 portfolios & zero drift",
+        summary.portfolios.len() == 36 && summary.global_max_abs_drift_e8 == 0,
+        "36 portfolios & zero drift",
     )?;
     check(
-        summary.m1_v1_minus_m1_ref.len() == 2
-            && summary.m1_v2_minus_m1_ref.len() == 2
-            && summary.m1_v3_minus_m1_ref.len() == 2
-            && summary.m4_v1_minus_m4_ref.len() == 2
-            && summary.m4_v2_minus_m4_ref.len() == 2
-            && summary.m4_v3_minus_m4_ref.len() == 2
-            && summary.m1_ref_minus_m3_ref.len() == 2
-            && summary.m4_ref_minus_m3_ref.len() == 2,
-        "8 diff pairs x 2 tiers",
+        summary.m3_v1_minus_m3_ref.len() == 4
+            && summary.m3_v2_minus_m3_ref.len() == 4
+            && summary.m1_v1_minus_m1_ref.len() == 4
+            && summary.m1_v2_minus_m1_ref.len() == 4
+            && summary.m4_v1_minus_m4_ref.len() == 4
+            && summary.m4_v2_minus_m4_ref.len() == 4
+            && summary.m1_ref_minus_m3_ref.len() == 4
+            && summary.m4_ref_minus_m3_ref.len() == 4,
+        "8 diff pairs x 4 tiers",
     )?;
 
     let m1_2k = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M1Ref && p.tier == CapitalTier::control2000())
+        .find(|p| p.arm == ArmId::M1Ref && p.tier == CapitalTier::tier2000())
         .ok_or("missing m1_2k")?;
-    let m3_64 = summary
+    let m3_100 = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::micro64())
-        .ok_or("missing m3_64")?;
+        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::tier100())
+        .ok_or("missing m3_100")?;
     let m3_2k = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::control2000())
+        .find(|p| p.arm == ArmId::M3Ref && p.tier == CapitalTier::tier2000())
         .ok_or("missing m3_2k")?;
     let m4_2k = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M4Ref && p.tier == CapitalTier::control2000())
+        .find(|p| p.arm == ArmId::M4Ref && p.tier == CapitalTier::tier2000())
         .ok_or("missing m4_2k")?;
     check(
         m3_2k.veto_breakdown.oracle >= 1 && m4_2k.veto_breakdown.oracle >= 1,
@@ -1185,7 +1185,7 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "M1 HiVol stays isolated from SOLUSDT/SUIUSDT standard-only tape",
     )?;
     check(
-        m3_64.tranche_collapse_count == 0 && m3_2k.tranche_collapse_count == 0,
+        m3_100.tranche_collapse_count == 0 && m3_2k.tranche_collapse_count == 0,
         "M3Ref has zero tranche collapses",
     )?;
     for p in &summary.portfolios {
@@ -1204,15 +1204,15 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         .map(serde_json::from_str)
         .collect::<Result<Vec<_>, _>>()?;
     check(
-        !pulses.is_empty() && pulses[0].snapshots.len() == 18,
-        "pulses.jsonl non-empty with 18 snapshots",
+        !pulses.is_empty() && pulses[0].snapshots.len() == 36,
+        "pulses.jsonl non-empty with 36 snapshots",
     )?;
     Ok(())
 }
 
 #[test]
 fn t11_full_position_closed_trade_counting_anti_wr_inflation() -> TestResult {
-    let mut l = PortfolioLedger::new(ArmId::M3Ref, CapitalTier::control2000());
+    let mut l = PortfolioLedger::new(ArmId::M3Ref, CapitalTier::tier2000());
     l.apply_entry_fill(
         "SOLUSDT",
         Side::Long,

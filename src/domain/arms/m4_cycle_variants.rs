@@ -74,6 +74,9 @@ macro_rules! define_m4_cycle_arm {
             fn cycle_flush_variant(&self) -> Option<CycleFlushVariant> {
                 Some(CycleFlushVariant::$var)
             }
+            fn max_entry_sigma_60s_bps(&self) -> Option<f64> {
+                $cfg.max_entry_sigma_60s_bps
+            }
         }
     };
 }
@@ -95,13 +98,4 @@ define_m4_cycle_arm!(
     M4CycleV2,
     "M4_CYCLE_V2",
     V2
-);
-define_m4_cycle_arm!(
-    "M4 Universe-18 Cycle-Flush V3 (adaptive ramp + rebound/stall arming + 30s maker).",
-    M4CycleV3Policy,
-    M4_V3_POLICY,
-    M4_V3_CFG,
-    M4CycleV3,
-    "M4_CYCLE_V3",
-    V3
 );

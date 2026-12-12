@@ -9,22 +9,13 @@ pub const LOCKED_24H_NS: i64 = 24 * NS_PER_HOUR;
 pub const THETA_CAP_BPS: i64 = 3_500;
 pub const THETA_V1_PLATEAU_BPS: i64 = 1_500;
 pub const THETA_V2_START_BPS: i64 = 1_000;
-pub const THETA_V3_START_BPS: i64 = 1_000;
-pub const THETA_V3_EARLY_BPS: i64 = 800;
-/// Divisible by 60 (mins/hr) and `10_000` bps -> zero integer rounding drift in V3 ramp.
-pub const THETA_V3_UNIT_PER_BPS: i128 = 600_000;
-pub const V3_CLEAN_BOOK_BPS: i64 = 300;
-pub const V3_REBOUND_BPS: i64 = 150;
-pub const V3_IMPROVE_BPS: i64 = 10;
-pub const V3_DISARM_BUFFER_BPS: i64 = 500;
-pub const V3_ARMED_TIMEOUT_NS: i64 = 30 * NS_PER_MIN;
-pub const V3_MAKER_WINDOW_NS: i64 = 30 * NS_PER_SEC;
+pub const BABY_IMMUNITY_MAX_AGE_NS: i64 = 30 * NS_PER_MIN;
+pub const BABY_IMMUNITY_MIN_UPNL_BPS: f64 = -250.0;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CycleFlushVariant {
     V1,
     V2,
-    V3,
 }
 
 impl CycleFlushVariant {
@@ -34,7 +25,6 @@ impl CycleFlushVariant {
         match self {
             Self::V1 => "V1",
             Self::V2 => "V2",
-            Self::V3 => "V3",
         }
     }
 
@@ -44,7 +34,6 @@ impl CycleFlushVariant {
         match self {
             Self::V1 => ExitReason::CycleFlushV1,
             Self::V2 => ExitReason::CycleFlushV2,
-            Self::V3 => ExitReason::CycleFlushV3,
         }
     }
 }
@@ -56,10 +45,6 @@ pub enum CyclePhase {
     Locked24h,
     #[serde(rename = "WATCHING")]
     Watching,
-    #[serde(rename = "ARMED")]
-    Armed,
-    #[serde(rename = "EXECUTING_MAKER")]
-    ExecutingMaker,
 }
 
 impl CyclePhase {
@@ -69,8 +54,6 @@ impl CyclePhase {
         match self {
             Self::Locked24h => "LOCKED_24H",
             Self::Watching => "WATCHING",
-            Self::Armed => "ARMED",
-            Self::ExecutingMaker => "EXECUTING_MAKER",
         }
     }
 }
@@ -79,6 +62,19 @@ impl CyclePhase {
 pub struct CycleLedgerMeta {
     pub vault_locked_e8: i128,
     pub compound_e8: i128,
+    #[serde(default)]
+    pub w_op_e8: Option<i128>,
+}
+
+impl CycleLedgerMeta {
+    #[must_use]
+    pub const fn for_w0(w0_e8: i128) -> Self {
+        Self {
+            vault_locked_e8: 0,
+            compound_e8: 0,
+            w_op_e8: Some(w0_e8),
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +82,8 @@ pub struct CycleSettlement {
     pub g_cycle_e8: i128,
     pub actual_red_cost_e8: i128,
     pub net_post_e8: i128,
+    pub debt_paid_e8: i128,
+    pub liq_debt_after_e8: i128,
     pub vault_transfer_e8: i128,
     pub capital_retained_e8: i128,
 }
@@ -97,16 +95,20 @@ pub struct CycleFlushTelemetry {
     pub cycle_start_ts_ns: i64,
     pub cycle_elapsed_secs: f64,
     pub cycle_elapsed_h: f64,
-    pub cycle_realized_net_e8: i128,
+    pub cycle_op_gain_e8: i128,
+    #[serde(default)]
+    pub liq_debt_e8: i128,
+    #[serde(default)]
+    pub debt_paid_e8: i128,
     pub g_min_e8: i128,
     pub red_positions_count: usize,
+    #[serde(default)]
+    pub babies_spared: usize,
     pub red_close_cost_e8: i128,
     pub ratio_bps: Option<i64>,
     pub ratio_pct: f64,
     pub theta_bps: Option<i64>,
     pub theta_pct: f64,
-    pub r_min_bps: Option<i64>,
-    pub entry_freeze: bool,
     pub cycles_completed: u64,
     pub limbo_secs: f64,
     pub limbo_hours: f64,
@@ -121,14 +123,21 @@ pub struct CycleFlushEvent {
     pub cycle_num: u64,
     pub cycle_elapsed_secs: f64,
     pub g_cycle_e8: i128,
+    #[serde(default)]
+    pub cycle_op_gain_e8: i128,
     pub actual_red_cost_e8: i128,
     pub net_post_e8: i128,
+    #[serde(default)]
+    pub liq_debt_e8: i128,
+    #[serde(default)]
+    pub debt_paid_e8: i128,
     pub vault_transfer_e8: i128,
     pub capital_retained_e8: i128,
     pub op_wallet_after_e8: i128,
     pub vault_locked_after_e8: i128,
     pub reds_closed: usize,
-    pub maker_fills: u64,
+    #[serde(default)]
+    pub babies_spared: usize,
     pub taker_fills: u64,
     pub theta_pct: f64,
     pub ratio_pct: f64,
@@ -138,33 +147,27 @@ pub struct CycleFlushEvent {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CycleEvalAction {
     None,
-    EnterArmed,
-    DisarmToWatch,
-    StartMakerExec,
     StartTakerExec,
 }
 
-/// Minimum gross profit `G_min = floor(W_op * bps / 10_000)` (`100` bps V1/V2, `150` bps V3).
+/// Minimum operational cycle gain `G_min = floor(W_op / 100)` (`100` bps for V1/V2).
 #[must_use]
-pub const fn g_min_e8(variant: CycleFlushVariant, w_op_e8: i128) -> i128 {
-    if w_op_e8 <= 0 {
-        return i128::MAX;
-    }
-    let bps = match variant {
-        CycleFlushVariant::V1 | CycleFlushVariant::V2 => 100,
-        CycleFlushVariant::V3 => 150,
-    };
-    w_op_e8.saturating_mul(bps) / 10_000
-}
-
-/// V3 early-surplus trigger floor before 24h: `floor(W_op * 1_000 / 10_000)` (`10.0%` of `W_op`).
-#[must_use]
-pub const fn v3_early_g_min_e8(w_op_e8: i128) -> i128 {
+pub const fn g_min_e8(_variant: CycleFlushVariant, w_op_e8: i128) -> i128 {
     if w_op_e8 <= 0 {
         i128::MAX
     } else {
-        w_op_e8.saturating_mul(1_000) / 10_000
+        w_op_e8 / 100
     }
+}
+
+/// Returns `true` when an unrealized losing position is younger than 30 min and milder than `-250` bps.
+#[must_use]
+pub fn is_protected_baby_red(age_ns: i64, upnl_e8: i128, entry_notional_e8: i128) -> bool {
+    if upnl_e8 >= 0 || !(0..BABY_IMMUNITY_MAX_AGE_NS).contains(&age_ns) || entry_notional_e8 <= 0 {
+        return false;
+    }
+    let upnl_bps = (upnl_e8 as f64 / entry_notional_e8 as f64) * 10_000.0;
+    upnl_bps.is_finite() && upnl_bps > BABY_IMMUNITY_MIN_UPNL_BPS
 }
 
 /// Exact ceiling ratio `ceil(L * 10_000 / G)` in bps; `None` if `G <= 0`, `Some(0)` if `L <= 0`.
@@ -238,70 +241,52 @@ pub const fn theta_v2_bps(elapsed_ns: i64) -> Option<i64> {
     theta_hourly_schedule_bps(elapsed_ns, THETA_V2_START_BPS, 24)
 }
 
-/// V3 per-minute ramp increment in e6 units: `(40 + 15 * min(N_red, 10)) * 10_000` (`40+15*N` bps/h).
-#[must_use]
-pub const fn v3_ramp_step_e6(n_red: usize) -> i128 {
-    let capped = if n_red > 10 { 10 } else { n_red } as i128;
-    (40 + 15 * capped) * 10_000
-}
-
-fn ratio_within_scaled(l_e8: i128, g_e8: i128, lhs_scale: u128, rhs_theta: i128) -> bool {
-    if g_e8 <= 0 || rhs_theta < 0 {
-        return false;
-    }
-    if l_e8 <= 0 {
-        return true;
-    }
-    if let (Some(a), Some(b)) = (
-        (l_e8 as u128).checked_mul(lhs_scale),
-        (g_e8 as u128).checked_mul(rhs_theta as u128),
-    ) {
-        a <= b
-    } else {
-        (l_e8 as f64) * (lhs_scale as f64) <= (g_e8 as f64) * (rhs_theta as f64)
-    }
-}
-
 /// Exact inequality `L / G <= theta_bps / 10_000` via cross-multiplication `L * 10_000 <= G * theta_bps`.
 #[must_use]
 pub fn ratio_within_theta_bps(red_close_cost_e8: i128, g_cycle_e8: i128, theta_bps: i64) -> bool {
-    ratio_within_scaled(red_close_cost_e8, g_cycle_e8, 10_000, i128::from(theta_bps))
+    if g_cycle_e8 <= 0 || theta_bps < 0 {
+        return false;
+    }
+    if red_close_cost_e8 <= 0 {
+        return true;
+    }
+    if let (Some(a), Some(b)) = (
+        (red_close_cost_e8 as u128).checked_mul(10_000),
+        (g_cycle_e8 as u128).checked_mul(theta_bps as u128),
+    ) {
+        a <= b
+    } else {
+        (red_close_cost_e8 as f64) * 10_000.0 <= (g_cycle_e8 as f64) * (theta_bps as f64)
+    }
 }
 
-/// Exact V3 inequality `L / G <= theta_e6 / 6_000_000_000` via `L * 6_000_000_000 <= G * theta_e6`.
-#[must_use]
-pub fn ratio_within_theta_e6(red_close_cost_e8: i128, g_cycle_e8: i128, theta_e6: i128) -> bool {
-    ratio_within_scaled(
-        red_close_cost_e8,
-        g_cycle_e8,
-        (THETA_V3_UNIT_PER_BPS as u128) * 10_000,
-        theta_e6,
-    )
-}
-
-/// Settles cycle cashflows: locks `min(G/2, max(0, op - W0), max(0, G + flush_cf))` into vault.
+/// Settles cycle cashflows with debt recovery and strict HWM `NET_50_50` vault sweep.
 #[must_use]
 pub fn compute_cycle_settlement(
     w0_e8: i128,
     op_after_flush_e8: i128,
-    g_cycle_e8: i128,
-    flush_exit_cashflow_e8: i128,
+    cycle_op_gain_e8: i128,
+    flush_realized_net_e8: i128,
+    liq_debt_e8: i128,
 ) -> CycleSettlement {
-    let actual_red_cost_e8 = flush_exit_cashflow_e8.saturating_neg().max(0);
-    let net_post_e8 = g_cycle_e8.saturating_add(flush_exit_cashflow_e8);
-    let vault_transfer_e8 = if op_after_flush_e8 <= w0_e8 || g_cycle_e8 <= 0 {
-        0
-    } else {
-        let safe_max = op_after_flush_e8
-            .saturating_sub(w0_e8)
-            .min(net_post_e8.max(0));
-        (g_cycle_e8 / 2).min(safe_max).max(0)
-    };
+    let actual_red_cost_e8 = flush_realized_net_e8.saturating_neg().max(0);
+    let net_post_e8 = cycle_op_gain_e8.saturating_add(flush_realized_net_e8);
+    let surplus_e8 = net_post_e8.max(0);
+    let debt_in = liq_debt_e8.max(0);
+    let debt_paid_e8 = surplus_e8.min(debt_in);
+    let liq_debt_after_e8 = debt_in.saturating_sub(debt_paid_e8);
+    let rem_surplus_e8 = surplus_e8.saturating_sub(debt_paid_e8);
+    let raw_vault_e8 = rem_surplus_e8 / 2;
+    let max_sweep_e8 = op_after_flush_e8.saturating_sub(w0_e8).max(0);
+    let vault_transfer_e8 = raw_vault_e8.min(max_sweep_e8).max(0);
+    let capital_retained_e8 = net_post_e8.saturating_sub(vault_transfer_e8);
     CycleSettlement {
-        g_cycle_e8,
+        g_cycle_e8: cycle_op_gain_e8,
         actual_red_cost_e8,
         net_post_e8,
+        debt_paid_e8,
+        liq_debt_after_e8,
         vault_transfer_e8,
-        capital_retained_e8: net_post_e8.saturating_sub(vault_transfer_e8),
+        capital_retained_e8,
     }
 }

@@ -307,13 +307,8 @@ impl ArmRuntime {
         sb: f64,
     ) {
         let prune = self.policy.uses_surgical_pruning_v13();
-        let frz = self
-            .cycle_flush
-            .as_ref()
-            .is_some_and(CycleFlushController::is_entry_frozen);
         let sym = &s.symbol;
         if !self.active_mask.contains(si)
-            || frz
             || self.ledger.positions.contains_key(sym)
             || self.fifo.has_entry_activity(sym)
             || (prune && self.fifo.has_exit_activity(sym))
@@ -326,6 +321,14 @@ impl ArmRuntime {
         if let Err(veto) = self.policy.check_entry(s, nl, ns, cool) {
             l.veto_breakdown.increment(veto.layer);
             l.veto_breakdown.imbalance_penalty += u64::from(veto.is_imbalance_penalty);
+            return;
+        }
+        if self
+            .policy
+            .max_entry_sigma_60s_bps()
+            .is_some_and(|m| !s.sigma_60s_bps.is_finite() || s.sigma_60s_bps > m)
+        {
+            l.veto_breakdown.increment(VetoLayer::VolCap);
             return;
         }
         let (free, target_clip) = (l.free_wallet_e8(pm), l.effective_clip_e8());

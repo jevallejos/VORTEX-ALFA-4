@@ -1,3 +1,6 @@
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
@@ -10,14 +13,15 @@ use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultLatestState, VaultRegimeRecord, VaultSummaryAll, VaultTradeRecord,
 };
 use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
-use vortex_alfa::domain::arms::m4_cycle_variants::{M4_V1_POLICY, M4_V2_POLICY, M4_V3_POLICY};
+use vortex_alfa::domain::arms::m3_cycle_variants::{M3_V1_POLICY, M3_V2_POLICY};
+use vortex_alfa::domain::arms::m4_cycle_variants::{M4_V1_POLICY, M4_V2_POLICY};
 use vortex_alfa::domain::arms::policy_for;
 use vortex_alfa::domain::arms::universes::{
     all_v13_tradeable_union, EXTRA_6, HIVOL_12, ORACLE_SYMBOL, STANDARD_12, UNIVERSE_18,
 };
 use vortex_alfa::domain::cycle_flush::{
-    compute_cycle_settlement, ratio_bps_ceil, ratio_within_theta_bps, ratio_within_theta_e6,
-    theta_v1_bps, theta_v2_bps, CycleEvalAction, CycleFlushState, CycleFlushVariant, CyclePhase,
+    compute_cycle_settlement, ratio_bps_ceil, ratio_within_theta_bps, theta_v1_bps, theta_v2_bps,
+    CycleEvalAction, CycleFlushState, CycleFlushVariant, CyclePhase,
 };
 use vortex_alfa::domain::signals::ablation_types::{ArmId, CapitalTier, ExitReason, LiveEvent};
 use vortex_alfa::domain::types::{Side, SCALE_E8};
@@ -31,7 +35,6 @@ const MS: i64 = 1_000_000;
 const MIN: i64 = 60 * SEC;
 const HOUR: i64 = 3_600 * SEC;
 const HOUR_24: i64 = 24 * HOUR;
-const THETA_UNIT: i128 = 600_000;
 
 struct TempDirGuard(PathBuf);
 
@@ -77,18 +80,6 @@ fn closed_form_v2_bps(elapsed_ns: i64) -> Option<i64> {
     }
     let h = elapsed_ns / (3_600 * 1_000_000_000);
     Some((1_000 + (h - 24) * 100).min(3_500))
-}
-
-/// Independent closed-form V3 adaptive threshold (in exact whole `1/600_000`-bps units -> truncated bps floor).
-fn closed_form_v3_bps(mins_past_24h: i64, n_red: usize) -> Option<i64> {
-    if mins_past_24h < 0 {
-        return None;
-    }
-    let rate_bps_per_h = 40_i128 + 15_i128 * (n_red.min(10) as i128);
-    // theta_bps = 1000 + floor(mins * rate_bps_per_h / 60), capped at 3500
-    let added_bps = (i128::from(mins_past_24h) * rate_bps_per_h) / 60;
-    let total = (1_000_i128 + added_bps).min(3_500);
-    Some(total as i64)
 }
 
 fn ev_spec(t: i64, sym: &str, tick: i64, step: i64) -> LiveEvent {
@@ -148,7 +139,7 @@ fn ev_otrade(t: i64, sym: &str, side: Side, px: i64, qty: i64) -> LiveEvent {
     }
 }
 
-/// Opens a Long position on `sym` with exact fill quantity `fill_qty` (in E8) after seeding sigma >= 12 bps & positive Binance oracle.
+/// Opens a Long position on `sym` with exact fill quantity `fill_qty` (in E8) after seeding sigma <= 120 bps & positive Binance oracle.
 fn open_long_pos(
     run: &mut AblationRunner,
     t0: i64,
@@ -222,22 +213,22 @@ fn push_long_tp_win(
 }
 
 #[test]
-fn closed_form_theta_v1_v2_v3_and_1500_min_zero_drift_ramp() -> TestResult {
-    // 1. Exact edge points for V1, V2, and V3 baseline (N_red=0, 4) across 23.99h .. 72.0h
-    type EdgeVec = (i64, Option<i64>, Option<i64>, Option<i64>);
+fn closed_form_theta_v1_v2_and_zero_drift() -> TestResult {
+    // 1. Exact edge points for V1 and V2 across 23.99h .. 72.0h
+    type EdgeVec = (i64, Option<i64>, Option<i64>);
     let h_23_99 = 24 * HOUR - 36 * SEC; // 23.99h exact (86_364s)
     let edge_points: &[EdgeVec] = &[
-        (h_23_99, None, None, None),
-        (24 * HOUR - 1, None, None, None),
-        (24 * HOUR, Some(1_500), Some(1_000), Some(1_000)),
-        (29 * HOUR, Some(1_500), Some(1_500), Some(1_500)),
-        (36 * HOUR, Some(1_500), Some(2_200), Some(2_200)),
-        (49 * HOUR, Some(2_800), Some(3_500), Some(3_500)),
-        (56 * HOUR, Some(3_500), Some(3_500), Some(3_500)),
-        (72 * HOUR, Some(3_500), Some(3_500), Some(3_500)),
+        (h_23_99, None, None),
+        (24 * HOUR - 1, None, None),
+        (24 * HOUR, Some(1_500), Some(1_000)),
+        (29 * HOUR, Some(1_500), Some(1_500)),
+        (36 * HOUR, Some(1_500), Some(2_200)),
+        (49 * HOUR, Some(2_800), Some(3_500)),
+        (56 * HOUR, Some(3_500), Some(3_500)),
+        (72 * HOUR, Some(3_500), Some(3_500)),
     ];
 
-    for &(elapsed_ns, exp_v1, exp_v2, exp_v3_n4) in edge_points {
+    for &(elapsed_ns, exp_v1, exp_v2) in edge_points {
         check(
             theta_v1_bps(elapsed_ns) == exp_v1 && exp_v1 == closed_form_v1_bps(elapsed_ns),
             &format!("theta_v1_bps mismatch at elapsed_ns={elapsed_ns}"),
@@ -246,107 +237,46 @@ fn closed_form_theta_v1_v2_v3_and_1500_min_zero_drift_ramp() -> TestResult {
             theta_v2_bps(elapsed_ns) == exp_v2 && exp_v2 == closed_form_v2_bps(elapsed_ns),
             &format!("theta_v2_bps mismatch at elapsed_ns={elapsed_ns}"),
         )?;
-        let mins_past_24 = if elapsed_ns < HOUR_24 {
-            -1
-        } else {
-            (elapsed_ns - HOUR_24) / MIN
-        };
-        check(
-            closed_form_v3_bps(mins_past_24, 4) == exp_v3_n4,
-            &format!("closed_form_v3_bps mismatch at elapsed_ns={elapsed_ns}"),
-        )?;
     }
 
-    // 2. V3 adaptive ramp stepped 1 minute at a time for 1,500 minutes across N_red = 0, 1, 4, 10 (+ N_red=25 cap)
+    // 2. Minute-by-minute V1 & V2 schedule stepping via CycleFlushState with zero drift
     let base_ts = 1_000 * SEC;
-    let test_cases: &[(usize, i64, i64, Option<i64>)] = &[
-        // (n_red, expected_at_36h_720m, expected_at_49h_1500m, cap_minute_from_24h)
-        (0, 1_480, 2_000, None), // 40 bps/h: +480 at 12h (36h), +1000 at 25h (49h)
-        (1, 1_660, 2_375, None), // 55 bps/h: +660 at 12h (36h), +1375 at 25h (49h)
-        (4, 2_200, 3_500, Some(1_500)), // 100 bps/h: +1200 at 12h (36h), +2500 -> exact 3500 cap at 1500m (49h)
-        (10, 3_280, 3_500, Some(790)), // 190 bps/h: +2280 at 12h (36h), ceil(2500*60/190)=790m -> 3500 cap
-        (25, 3_280, 3_500, Some(790)), // N_red clamped at 10
-    ];
-
-    for &(n_red, exp_36h, exp_49h, exp_cap_m) in test_cases {
-        let mut st = CycleFlushState::new(CycleFlushVariant::V3);
-        st.evaluate(base_ts, 2_000 * E8_128, 0, n_red, 0);
-        // Check 23.99h remains None and Locked24h
-        st.evaluate(base_ts + h_23_99, 2_000 * E8_128, 0, n_red, 0);
+    let w_op = 2_000 * E8_128;
+    for var in [CycleFlushVariant::V1, CycleFlushVariant::V2] {
+        let mut st = CycleFlushState::new(var);
+        st.on_operational_delta(40 * E8_128);
         check(
-            st.phase == CyclePhase::Locked24h && st.active_theta_bps(h_23_99).is_none(),
-            "V3 must stay Locked24h at 23.99h when G < G_early",
+            st.evaluate(base_ts, w_op, 1, 1, 20 * E8_128, false) == CycleEvalAction::None
+                && st.phase == CyclePhase::Locked24h,
+            "must initialize in Locked24h",
         )?;
-
-        // Exact 24.0h transition -> 1000 bps
+        check(
+            st.evaluate(base_ts + h_23_99, w_op, 1, 1, 20 * E8_128, false) == CycleEvalAction::None
+                && st.phase == CyclePhase::Locked24h
+                && st.active_theta_bps(h_23_99).is_none(),
+            "must stay Locked24h at 23.99h",
+        )?;
         let t24 = base_ts + HOUR_24;
-        st.evaluate(t24, 2_000 * E8_128, 0, n_red, 0);
+        st.evaluate(t24, w_op, 1, 1, 20 * E8_128, false);
+        let exp_24 = match var {
+            CycleFlushVariant::V1 => Some(1_500),
+            CycleFlushVariant::V2 => Some(1_000),
+        };
         check(
-            st.phase == CyclePhase::Watching && st.active_theta_bps(HOUR_24) == Some(1_000),
-            &format!("V3 N_red={n_red} at 24.0h must equal 1000 bps"),
+            st.phase == CyclePhase::Watching && st.active_theta_bps(HOUR_24) == exp_24,
+            "at 24h must transition to Watching with exact initial theta",
         )?;
-
-        // Step 1,500 individual 1-minute pulses with zero rounding drift
-        for m in 1..=1_500_i64 {
+        for m in 1..=2_880_i64 {
             let tm = t24 + m * MIN;
-            st.evaluate(tm, 2_000 * E8_128, 0, n_red, 0);
-            let expected = closed_form_v3_bps(m, n_red);
+            let elapsed = HOUR_24 + m * MIN;
+            st.evaluate(tm, w_op, 1, 1, 20 * E8_128, false);
+            let exp = match var {
+                CycleFlushVariant::V1 => closed_form_v1_bps(elapsed),
+                CycleFlushVariant::V2 => closed_form_v2_bps(elapsed),
+            };
             check(
-                st.active_theta_bps(HOUR_24 + m * MIN) == expected,
-                &format!(
-                    "V3 N_red={n_red} minute {m} drift: got {:?}, expected {:?}",
-                    st.active_theta_bps(HOUR_24 + m * MIN),
-                    expected
-                ),
-            )?;
-            if m == 720 {
-                check(
-                    expected == Some(exp_36h),
-                    &format!("V3 N_red={n_red} at 36h expected {exp_36h}, got {expected:?}"),
-                )?;
-            }
-        }
-        check(
-            st.active_theta_bps(49 * HOUR) == Some(exp_49h),
-            &format!("V3 N_red={n_red} after 1500 mins (49h) expected {exp_49h}"),
-        )?;
-        // Before jumping to 72h, verify cap timestamp matches 49h state (None for N_red=0,1; Some for N_red>=4)
-        let exp_cap_at_49h = if exp_49h >= 3_500 {
-            exp_cap_m.map(|cm| t24 + cm * MIN)
-        } else {
-            None
-        };
-        check(
-            st.v3_cap_reached_ts_ns == exp_cap_at_49h,
-            &format!(
-                "V3 N_red={n_red} 49h cap ts mismatch: got {:?}, exp {:?}",
-                st.v3_cap_reached_ts_ns, exp_cap_at_49h
-            ),
-        )?;
-
-        // Verify 72h also stays capped <= 3500
-        st.evaluate(base_ts + 72 * HOUR, 2_000 * E8_128, 0, n_red, 0);
-        check(
-            st.active_theta_bps(72 * HOUR) == Some(closed_form_v3_bps(48 * 60, n_red).unwrap_or(0)),
-            "V3 72h must stay <= 3500 cap",
-        )?;
-        let exp_cap_at_72h = if n_red == 1 {
-            Some(t24 + 2_728 * MIN) // ceil(2500*60/55) = 2728m past 24h
-        } else {
-            exp_cap_m.map(|cm| t24 + cm * MIN)
-        };
-        check(
-            st.v3_cap_reached_ts_ns == exp_cap_at_72h,
-            &format!(
-                "V3 N_red={n_red} 72h cap ts mismatch: got {:?}, exp {:?}",
-                st.v3_cap_reached_ts_ns, exp_cap_at_72h
-            ),
-        )?;
-        // Verify exact theta_v3_e6 accumulation without sub-bps residue for cap-free N_red=0,1
-        if n_red == 0 {
-            check(
-                st.theta_v3_e6 == 2_920 * THETA_UNIT, // 1000 + 40 * 48 = 2920 at 72h
-                "V3 N_red=0 72h exact e6 accumulator zero drift",
+                st.active_theta_bps(elapsed) == exp && st.phase == CyclePhase::Watching,
+                &format!("{var:?} minute {m} mismatch"),
             )?;
         }
     }
@@ -359,23 +289,69 @@ fn closed_form_theta_v1_v2_v3_and_1500_min_zero_drift_ramp() -> TestResult {
         "1 wei above 15% boundary must fail exact cross-multiplication",
     )?;
     check(
-        !ratio_within_theta_e6(100_000_001, 1_000_000_000, 1_000 * THETA_UNIT)
-            && ratio_within_theta_e6(100_000_000, 1_000_000_000, 1_000 * THETA_UNIT),
-        "1 wei above 10% V3 e6 boundary must fail",
+        ratio_bps_ceil(100_000_001, 1_000_000_000) == Some(1_001)
+            && !ratio_within_theta_bps(100_000_001, 1_000_000_000, 1_000)
+            && ratio_within_theta_bps(100_000_000, 1_000_000_000, 1_000),
+        "1 wei above 10% V2 boundary must fail exact cross-multiplication",
+    )?;
+
+    // 4. Verify 5-arg compute_cycle_settlement (NET_50_50 + Liq-Debt Carve-Out)
+    let s_clean =
+        compute_cycle_settlement(2_000 * E8_128, 2_036 * E8_128, 40 * E8_128, -4 * E8_128, 0);
+    check(
+        s_clean.actual_red_cost_e8 == 4 * E8_128
+            && s_clean.net_post_e8 == 36 * E8_128
+            && s_clean.debt_paid_e8 == 0
+            && s_clean.liq_debt_after_e8 == 0
+            && s_clean.vault_transfer_e8 == 18 * E8_128
+            && s_clean.capital_retained_e8 == 18 * E8_128,
+        "clean NET_50_50 settlement mismatch",
+    )?;
+
+    let s_debt = compute_cycle_settlement(
+        2_000 * E8_128,
+        2_016 * E8_128,
+        40 * E8_128,
+        -4 * E8_128,
+        20 * E8_128,
+    );
+    check(
+        s_debt.net_post_e8 == 36 * E8_128
+            && s_debt.debt_paid_e8 == 20 * E8_128
+            && s_debt.liq_debt_after_e8 == 0
+            && s_debt.vault_transfer_e8 == 8 * E8_128
+            && s_debt.capital_retained_e8 == 28 * E8_128,
+        "carve-out + NET_50_50 settlement mismatch",
+    )?;
+
+    let s_neg = compute_cycle_settlement(
+        2_000 * E8_128,
+        1_995 * E8_128,
+        10 * E8_128,
+        -15 * E8_128,
+        5 * E8_128,
+    );
+    check(
+        s_neg.net_post_e8 == -5 * E8_128
+            && s_neg.debt_paid_e8 == 0
+            && s_neg.liq_debt_after_e8 == 5 * E8_128
+            && s_neg.vault_transfer_e8 == 0
+            && s_neg.capital_retained_e8 == -5 * E8_128,
+        "negative net_post settlement mismatch",
     )?;
 
     Ok(())
 }
 
 #[test]
-fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> TestResult {
-    // Part A: Normal cycle closes ALL red positions (including one opened < 30 min ago!) while keeping green position open.
+fn cycle_flush_spares_baby_closes_mature_red_preserves_green_and_handles_zero_reds() -> TestResult {
+    // Part A: M3_V1_POLICY & M4_V2_POLICY spare baby red (< 30m & > -250 bps), close mature red, keep green open, settle NET_50_50.
     let dir_a = TempDirGuard::new("v4_cf_normal_green")?;
-    let tier = CapitalTier::control2000(); // W_0 = $2000, G_min = $20 (V1/V2) / $30 (V3)
+    let tier = CapitalTier::tier2000(); // W_0 = $2000, G_min = $20
     let mut r_a = AblationRunner::with_policies_and_tiers(
         0.0,
         600,
-        vec![&M4_V2_POLICY, &M4_V3_POLICY],
+        vec![&M3_V1_POLICY, &M4_V2_POLICY],
         &[tier],
     );
     r_a.enable_vaults(&dir_a.0)?;
@@ -396,8 +372,8 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
     for _ in 0..45 {
         t = push_long_tp_win(&mut r_a, t, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     }
-    // Open old red AVAXUSDT (~ 22h before flush): small loss -$0.80
-    let t_cycle_anchor = 10 * SEC; // first BookL2 timestamp in runner
+    // Open mature red AVAXUSDT (~22h before flush): -40 bps (~ -$0.91 including taker exit)
+    let t_cycle_anchor = 10 * SEC;
     t = open_long_pos(
         &mut r_a,
         t + 10 * SEC,
@@ -416,8 +392,7 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
         1_000 * E8,
     ))?;
 
-    // Advance to t_anchor + 23h40m, then open green NEARUSDT (+9 bps mid > 5.5 bps taker exit fee -> net positive GREEN uPnL >= 0, < 10 bps min TP -> stays open!)
-    // AND open young red LINKUSDT ONLY 10 minutes (< 30 min) before the 24h flush!
+    // Advance to t_anchor + 23h40m, then open green NEARUSDT (+9 bps > 5.5 bps taker exit fee -> green uPnL >= 0, < TP -> stays open!)
     t = t_cycle_anchor + HOUR_24 - 20 * MIN;
     t = open_long_pos(&mut r_a, t, "NEARUSDT", 100 * E8, 100_000, 200_000_000)?;
     t += 2 * SEC;
@@ -430,7 +405,7 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
         1_000 * E8,
     ))?;
 
-    // Young red LINKUSDT opened at 23h50m (only 10m < 30m before flush!)
+    // Baby red LINKUSDT opened at 23h50m (10m < 30m before flush, -40 bps > -250 bps -> SPARED!)
     t = t_cycle_anchor + HOUR_24 - 10 * MIN;
     t = open_long_pos(&mut r_a, t, "LINKUSDT", 100 * E8, 100_000, 200_000_000)?;
     t += 2 * SEC;
@@ -443,9 +418,7 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
         1_000 * E8,
     ))?;
 
-    // Trigger at 24h00m05s -> V2 starts TakerClose immediately; V3 starts Armed/Maker (since r ~ 4.8% = 480 bps > 300 bps, wait: let's lower LINK/AVAX red cost to ~ $1.60 / $35 = ~4.5% -> then advance +31s so V3 Maker window hits Taker or match Maker BBO!)
-    // With total red ~ -$1.60 and G_ciclo ~ $35 -> ratio r ~ 4.6% <= 10% (1000 bps).
-    // For V3: let's match V3 Maker orders with a Short Trade at BBO at +10s so V3 fills passively, then let a pulse pass!
+    // Trigger at 24h00m05s -> both V1 and V2 trigger StartTakerExec on mature AVAXUSDT ONLY, sparing baby LINKUSDT!
     let t_24 = t_cycle_anchor + HOUR_24 + 5 * SEC;
     r_a.process_event(&ev_book(
         t_24,
@@ -455,31 +428,21 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
         1_000 * E8,
         1_000 * E8,
     ))?;
-    // Next tick executes V2 TakerClose immediately; V3 enters ARMED (since r > 300 bps) -> rebound or 30m stall or 30s Maker fallback!
-    // Trigger V3 30m stall / clean book: advance 31 min on LINKUSDT still at same red price (V3 fires 30m stall timeout -> StartMakerExec)
+    // Next tick executes TakerClose for AVAXUSDT and settles cycle immediately
     r_a.process_event(&ev_book(
-        t_24 + 31 * MIN,
-        "LINKUSDT",
-        99 * E8 + 60_000_000,
-        99 * E8 + 61_000_000,
-        1_000 * E8,
-        1_000 * E8,
-    ))?;
-    // Advance +31s so V3 30s Maker window falls back cleanly to TakerClose, then 1 final tick to settle V3
-    r_a.process_event(&ev_book(
-        t_24 + 31 * MIN + 31 * SEC,
-        "AVAXUSDT",
-        99 * E8 + 60_000_000,
-        99 * E8 + 61_000_000,
-        1_000 * E8,
-        1_000 * E8,
-    ))?;
-    let final_ts = t_24 + 31 * MIN + 32 * SEC;
-    r_a.process_event(&ev_book(
-        final_ts,
+        t_24 + SEC,
         "SOLUSDT",
         100 * E8,
         100 * E8 + 100_000,
+        1_000 * E8,
+        1_000 * E8,
+    ))?;
+    // Advance one more second before EOF (LINKUSDT remains < 15m old)
+    r_a.process_event(&ev_book(
+        t_24 + 2 * SEC,
+        "LINKUSDT",
+        99 * E8 + 60_000_000,
+        99 * E8 + 61_000_000,
         1_000 * E8,
         1_000 * E8,
     ))?;
@@ -488,8 +451,8 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
     check(sum_a.global_max_abs_drift_e8 == 0, "Part A drift must be 0")?;
 
     for (vdir, exp_reason) in [
+        ("M3_CycleV1", ExitReason::CycleFlushV1),
         ("M4_CycleV2", ExitReason::CycleFlushV2),
-        ("M4_CycleV3", ExitReason::CycleFlushV3),
     ] {
         let trs: Vec<VaultTradeRecord> =
             fs::read_to_string(dir_a.0.join(vdir).join("trades.jsonl"))?
@@ -511,11 +474,11 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
             .ok_or("missing NEAR")?;
         check(
             avax.exit_reason == exp_reason
-                && link.exit_reason == exp_reason
-                && link.hold_ns < 45 * MIN // opened 10m before flush (no 30m grace exclusion)
+                && link.exit_reason == ExitReason::EndOfStreamMtm
+                && link.hold_ns < 20 * MIN
                 && near.exit_reason == ExitReason::EndOfStreamMtm,
             &format!(
-                "{vdir}: both red AVAX & young red LINK must close with {exp_reason:?}, green NEAR stays until EOF; got avax={:?} link={:?} near={:?}",
+                "{vdir}: mature red AVAX must close with {exp_reason:?}, baby red LINK & green NEAR stay until EOF; got avax={:?} link={:?} near={:?}",
                 avax.exit_reason, link.exit_reason, near.exit_reason
             ),
         )?;
@@ -555,27 +518,32 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
                 .ok_or("vault_locked_after_e8")?,
         );
         let reds = cf["reds_closed"].as_u64().ok_or("reds_closed")?;
+        let spared = cf["babies_spared"].as_u64().ok_or("babies_spared")?;
+        let tf = cf["taker_fills"].as_u64().ok_or("taker_fills")?;
         let d = i128::from(cf["drift_e8"].as_i64().ok_or("drift_e8")?);
         check(
-            reds == 2
+            reds == 1
+                && spared == 1
+                && tf == 1
                 && d == 0
-                && vt == g / 2
+                && rc > 0
                 && np == g - rc
+                && vt == np / 2
                 && cr == np - vt
                 && vl_a == vt
                 && op_a == tier.initial_wallet_e8() + np - vt,
             &format!(
-                "{vdir}: exact 50%/r/(50%-r) conservation mismatch: g={g} rc={rc} np={np} vt={vt} cr={cr} op={op_a} vl={vl_a} reds={reds} drift={d}"
+                "{vdir}: NET_50_50 baby-immunity conservation mismatch: g={g} rc={rc} np={np} vt={vt} cr={cr} op={op_a} vl={vl_a} reds={reds} spared={spared} tf={tf} drift={d}"
             ),
         )?;
     }
 
-    // Part B: Cycle with 0 red positions -> immediate flush & exact 50% Vault / 50% Capital split
+    // Part B: M1_V1_POLICY & M3_V2_POLICY with 0 red positions -> immediate flush & exact 50% / 50% split
     let dir_b = TempDirGuard::new("v4_cf_zero_red")?;
     let mut r_b = AblationRunner::with_policies_and_tiers(
         0.0,
         0,
-        vec![&M1_V1_POLICY, &M4_V3_POLICY],
+        vec![&M1_V1_POLICY, &M3_V2_POLICY],
         &[tier],
     );
     r_b.enable_vaults(&dir_b.0)?;
@@ -616,7 +584,7 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
     let sum_b = r_b.finish(0)?;
     check(sum_b.global_max_abs_drift_e8 == 0, "Part B zero drift")?;
 
-    for vdir in ["M1_CycleV1", "M4_CycleV3"] {
+    for vdir in ["M1_CycleV1", "M3_CycleV2"] {
         let cf = fs::read_to_string(dir_b.0.join(vdir).join("events.jsonl"))?
             .lines()
             .filter(|l| !l.trim().is_empty())
@@ -641,13 +609,13 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
                 .ok_or("capital_retained_e8")?,
         );
         let reds = cf["reds_closed"].as_u64().ok_or("reds_closed")?;
-        let mf = cf["maker_fills"].as_u64().ok_or("maker_fills")?;
+        let spared = cf["babies_spared"].as_u64().ok_or("babies_spared")?;
         let tf = cf["taker_fills"].as_u64().ok_or("taker_fills")?;
         let d = i128::from(cf["drift_e8"].as_i64().ok_or("drift_e8")?);
         check(
             reds == 0
+                && spared == 0
                 && rc == 0
-                && mf == 0
                 && tf == 0
                 && d == 0
                 && np == g
@@ -662,29 +630,48 @@ fn cycle_flush_closes_red_under_30m_preserves_green_and_handles_zero_reds() -> T
 
 #[test]
 fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult {
-    // 1. Direct closed-form + PortfolioLedger verification covering exact boundary transitions
+    // 1. Direct closed-form + PortfolioLedger verification covering HWM lock + Liq-Debt Carve-Out
     let w0 = 2_000 * E8_128;
     // Below W0 after IsolatedLiquidation: G = +$30, op_after = $1980 <= $2000 -> transfer = 0
-    let s1 = compute_cycle_settlement(w0, 1_980 * E8_128, 30 * E8_128, 0);
+    let s1 = compute_cycle_settlement(w0, 1_980 * E8_128, 30 * E8_128, 0, 0);
     check(
         s1.vault_transfer_e8 == 0 && s1.capital_retained_e8 == 30 * E8_128,
         "op_after <= W0 must lock vault_transfer at 0",
     )?;
-    // Partial recovery: op_after = $2010 ($10 above W0), G = +$30 (G/2 = $15) -> transfer clamped at $10
-    let s2 = compute_cycle_settlement(w0, 2_010 * E8_128, 30 * E8_128, 0);
+    // Unpaid liq_debt = $50 consumes entire +$30 surplus -> debt_paid=$30, liq_debt_after=$20, transfer=0
+    let s_debt = compute_cycle_settlement(w0, 1_980 * E8_128, 30 * E8_128, 0, 50 * E8_128);
+    check(
+        s_debt.debt_paid_e8 == 30 * E8_128
+            && s_debt.liq_debt_after_e8 == 20 * E8_128
+            && s_debt.vault_transfer_e8 == 0
+            && s_debt.capital_retained_e8 == 30 * E8_128,
+        "surplus < liq_debt must pay debt first and lock transfer at 0",
+    )?;
+    // Partial HWM recovery without liq_debt: op_after = $2010 ($10 above W0), G = +$30 -> clamped at $10
+    let s2 = compute_cycle_settlement(w0, 2_010 * E8_128, 30 * E8_128, 0, 0);
     check(
         s2.vault_transfer_e8 == 10 * E8_128 && s2.capital_retained_e8 == 20 * E8_128,
         "partial recovery must clamp vault_transfer at op_after - W0 ($10)",
     )?;
-    // Full recovery: op_after = $2035 ($35 above W0), G = +$30 (G/2 = $15) -> transfer exact $15
-    let s3 = compute_cycle_settlement(w0, 2_035 * E8_128, 30 * E8_128, 0);
+    // Carve-out clears remaining $10 debt from $26 net surplus, leaving $16 split NET_50_50 ($8 vault)
+    let s_carve =
+        compute_cycle_settlement(w0, 2_016 * E8_128, 30 * E8_128, -4 * E8_128, 10 * E8_128);
+    check(
+        s_carve.debt_paid_e8 == 10 * E8_128
+            && s_carve.liq_debt_after_e8 == 0
+            && s_carve.vault_transfer_e8 == 8 * E8_128
+            && s_carve.capital_retained_e8 == 18 * E8_128,
+        "carve-out + NET_50_50 split mismatch",
+    )?;
+    // Full recovery: op_after = $2035 ($35 above W0), G = +$30, debt = 0 -> transfer exact $15
+    let s3 = compute_cycle_settlement(w0, 2_035 * E8_128, 30 * E8_128, 0, 0);
     check(
         s3.vault_transfer_e8 == 15 * E8_128 && s3.capital_retained_e8 == 15 * E8_128,
         "full recovery must transfer exact G/2 ($15)",
     )?;
 
     // Verify PortfolioLedger HWM after IsolatedLiquidation keeps drift == 0, drops wallet < W0, clamps w_op == W0
-    let mut ledger = PortfolioLedger::new(ArmId::M4CycleV2, CapitalTier::control2000());
+    let mut ledger = PortfolioLedger::new(ArmId::M4CycleV2, CapitalTier::tier2000());
     ledger.apply_entry_fill("SOLUSDT", Side::Long, 100 * E8, 3 * E8, false, SEC)?;
     let _ = ledger.check_isolated_liquidation("SOLUSDT", 75 * E8, 2 * SEC)?;
     check(
@@ -695,11 +682,11 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         "IsolatedLiquidation must keep drift==0, drop wallet < W0, clamp w_op==W0 and compound_e8==0",
     )?;
 
-    // 2. Full E2E multi-cycle HWM Lock inside AblationRunner across 4 consecutive cycles
+    // 2. Full E2E multi-cycle Liq-Debt Carve-Out + NET_50_50 inside AblationRunner across 4 cycles
     let dir = TempDirGuard::new("v4_cf_hwm_e2e")?;
-    let tier = CapitalTier::control2000(); // W_0 = $2000, clip = $656.25, 5x margin = $131.25
+    let tier = CapitalTier::tier2000(); // W_0 = $2000, clip = $656.25, 5x margin = $131.25
     let mut run = AblationRunner::with_policies_and_tiers(
-        4.0, // 4ms RTT lets us crash AVAXUSDT during Cycle 1 TakerClose dispatch!
+        4.0, // 4ms RTT lets AVAXUSDT liquidate during Cycle 1 TakerClose dispatch
         0,
         vec![&M4_V2_POLICY],
         &[tier],
@@ -717,7 +704,7 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         10 * E8,
     ))?;
 
-    // Cycle 1: 30 TP wins (~+$23.50 >= G_min $20), open AVAXUSDT (~3.0 units = $300 notional = $60 margin) with small -10bps red
+    // Cycle 1: 30 TP wins (~+$23.40 >= G_min $20), open AVAXUSDT ($300 notional = $60 margin) with -10bps red
     let mut t = 10 * SEC;
     for _ in 0..30 {
         t = push_long_tp_win(&mut run, t, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
@@ -741,7 +728,7 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         1_000 * E8,
     ))?;
 
-    // At 24h: M4_CycleV2 triggers StartTakerExec (RTT=4ms). At +2ms before RTT fills, AVAXUSDT crashes -21% -> IsolatedLiquidation (-$60)!
+    // At 24h: M4_CycleV2 triggers StartTakerExec (RTT=4ms). At +2ms before RTT fills, AVAXUSDT crashes -22% -> IsolatedLiquidation (-$60 debt)!
     let t_c1_flush = t_c1_start + HOUR_24 + 5 * SEC;
     run.process_event(&ev_book(
         t_c1_flush,
@@ -759,7 +746,7 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         1_000 * E8,
         1_000 * E8,
     ))?;
-    // Advance > 30m cooldown so AVAXUSDT cooldown resets too, check Cycle 2 starts ~$1964 (< W_0)
+    // Advance > 30m cooldown so AVAXUSDT cooldown resets too; Cycle 2 starts ~$1963 (< W_0), liq_debt ~$36.67
     t = t_c1_flush + 35 * MIN;
     run.process_event(&ev_book(
         t,
@@ -770,7 +757,7 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         1_000 * E8,
     ))?;
 
-    // Cycle 2 (~$1964, -$36 underwater): 27 TP wins (~+$21 >= G_min $19.64), 0 reds -> op_after ~$1985 <= W_0 -> HWM Lock transfer = 0!
+    // Cycle 2: 27 TP wins (~+$20.73 >= G_min $19.63), 0 reds -> debt_paid=$20.73 < $36.67 -> liq_debt > 0, vt=0, op < W0
     let t_c2_start = t_c1_flush + 2 * MS;
     for _ in 0..27 {
         t = push_long_tp_win(&mut run, t, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
@@ -785,7 +772,7 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         1_000 * E8,
     ))?;
 
-    // Cycle 3 (~$1985, -$15 underwater): 28 TP wins (~+$22 >= G_min, G/2 ~$11), 0 reds -> op_after ~$2007 -> partial transfer clamped at ~$7 = op_after - W0!
+    // Cycle 3: 28 TP wins (~+$21.83 >= G_min), 0 reds -> pays remaining ~$15.94 liq_debt, splits ~$5.90 remainder NET_50_50 -> 0 < vt < g/2, liq_debt==0, op > W0
     t = t_c2_flush + 10 * SEC;
     for _ in 0..28 {
         t = push_long_tp_win(&mut run, t, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
@@ -800,7 +787,7 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         1_000 * E8,
     ))?;
 
-    // Cycle 4 ($2000 == W_0): 28 TP wins (~+$22, G/2 ~$11), 0 reds -> full recovery transfer == G/2!
+    // Cycle 4 (liq_debt == 0, op > W_0): 28 TP wins (~+$21.83), 0 reds -> full NET_50_50 transfer == g/2!
     t = t_c3_flush + 10 * SEC;
     for _ in 0..28 {
         t = push_long_tp_win(&mut run, t, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
@@ -821,7 +808,16 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         "E2E HWM multi-cycle zero drift",
     )?;
 
-    let mut cycles: Vec<(u64, i128, i128, i128, i128)> = Vec::new();
+    struct CycleRow {
+        num: u64,
+        g: i128,
+        debt_after: i128,
+        debt_paid: i128,
+        vt: i128,
+        op_after: i128,
+        vl_after: i128,
+    }
+    let mut cycles: Vec<CycleRow> = Vec::new();
     for line in fs::read_to_string(dir.0.join("M4_CycleV2/events.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -830,25 +826,27 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
         if ev["event_type"] == "cycle_flush" {
             let drift = i128::from(ev["drift_e8"].as_i64().ok_or("drift_e8")?);
             check(drift == 0, "CycleFlush event zero drift")?;
-            cycles.push((
-                ev["cycle_num"].as_u64().ok_or("cycle_num")?,
-                i128::from(ev["g_cycle_e8"].as_i64().ok_or("g_cycle_e8")?),
-                i128::from(
+            cycles.push(CycleRow {
+                num: ev["cycle_num"].as_u64().ok_or("cycle_num")?,
+                g: i128::from(ev["g_cycle_e8"].as_i64().ok_or("g_cycle_e8")?),
+                debt_after: i128::from(ev["liq_debt_e8"].as_i64().ok_or("liq_debt_e8")?),
+                debt_paid: i128::from(ev["debt_paid_e8"].as_i64().ok_or("debt_paid_e8")?),
+                vt: i128::from(
                     ev["vault_transfer_e8"]
                         .as_i64()
                         .ok_or("vault_transfer_e8")?,
                 ),
-                i128::from(
+                op_after: i128::from(
                     ev["op_wallet_after_e8"]
                         .as_i64()
                         .ok_or("op_wallet_after_e8")?,
                 ),
-                i128::from(
+                vl_after: i128::from(
                     ev["vault_locked_after_e8"]
                         .as_i64()
                         .ok_or("vault_locked_after_e8")?,
                 ),
-            ));
+            });
         }
     }
     check(
@@ -858,46 +856,58 @@ fn hwm_lock_after_isolated_liquidation_partial_and_full_recovery() -> TestResult
             cycles.len()
         ),
     )?;
-    // Cycle 1 (post-IsolatedLiquidation op < W0): transfer == 0
+    // Cycle 1: liquidates AVAX (-$60 debt), +$23.33 gain pays debt_paid == g, liq_debt > 0, vt == 0, op < W0
     check(
-        cycles[0].0 == 1 && cycles[0].2 == 0 && cycles[0].3 < w0 && cycles[0].4 == 0,
-        &format!("Cycle 1 post-liq HWM lock failed: {:?}", cycles[0]),
+        cycles[0].num == 1
+            && cycles[0].g > 0
+            && cycles[0].debt_paid == cycles[0].g
+            && cycles[0].debt_after > 0
+            && cycles[0].vt == 0
+            && cycles[0].op_after < w0
+            && cycles[0].vl_after == 0,
+        "Cycle 1 post-liq debt carve-out failed",
     )?;
-    // Cycle 2 (profitable G >= G_min while op_after < W0): HWM keeps transfer == 0
+    // Cycle 2: +$20.73 gain pays partial remaining debt -> debt_paid == g, liq_debt > 0, vt == 0, op < W0
     check(
-        cycles[1].0 == 2
-            && cycles[1].1 > 0
-            && cycles[1].2 == 0
-            && cycles[1].3 < w0
-            && cycles[1].4 == 0,
-        &format!("Cycle 2 underwater HWM lock failed: {:?}", cycles[1]),
+        cycles[1].num == 2
+            && cycles[1].g > 0
+            && cycles[1].debt_paid == cycles[1].g
+            && cycles[1].debt_after > 0
+            && cycles[1].vt == 0
+            && cycles[1].op_after < w0
+            && cycles[1].vl_after == 0,
+        "Cycle 2 underwater carve-out failed",
     )?;
-    // Cycle 3 (partial recovery: 0 < vt < G/2 and op_wallet_after == W0): exact clamp!
+    // Cycle 3: pays remaining debt -> liq_debt == 0, remainder split NET_50_50: 0 < vt < g/2, op > W0
     check(
-        cycles[2].0 == 3
-            && cycles[2].2 > 0
-            && cycles[2].2 < cycles[2].1 / 2
-            && cycles[2].3 == w0
-            && cycles[2].4 == cycles[2].2,
-        &format!("Cycle 3 partial HWM clamp failed: {:?}", cycles[2]),
+        cycles[2].num == 3
+            && cycles[2].g > 0
+            && cycles[2].debt_paid > 0
+            && cycles[2].debt_paid < cycles[2].g
+            && cycles[2].debt_after == 0
+            && cycles[2].vt > 0
+            && cycles[2].vt < cycles[2].g / 2
+            && cycles[2].vt == (cycles[2].g - cycles[2].debt_paid) / 2
+            && cycles[2].op_after > w0
+            && cycles[2].vl_after == cycles[2].vt,
+        "Cycle 3 debt payoff + NET_50_50 remainder split failed",
     )?;
-    // Cycle 4 (full recovery: op == W0 at start -> exact 50% G/2 transfer)
+    // Cycle 4: liq_debt == 0 -> exact vt == g/2
     check(
-        cycles[3].0 == 4
-            && cycles[3].2 == cycles[3].1 / 2
-            && cycles[3].3 == w0 + cycles[3].1 - cycles[3].2
-            && cycles[3].4 == cycles[2].4 + cycles[3].2,
-        &format!(
-            "Cycle 4 full HWM recovery exact 50% failed: {:?}",
-            cycles[3]
-        ),
+        cycles[3].num == 4
+            && cycles[3].debt_paid == 0
+            && cycles[3].debt_after == 0
+            && cycles[3].vt == cycles[3].g / 2
+            && cycles[3].op_after == cycles[2].op_after + cycles[3].g - cycles[3].vt
+            && cycles[3].vl_after == cycles[2].vl_after + cycles[3].vt,
+        "Cycle 4 full NET_50_50 recovery failed",
     )?;
     Ok(())
 }
 
 #[test]
 fn post_ceiling_limbo_regime_monotonic_without_forced_close() -> TestResult {
-    // 1. Unit tests for V1 (cap at 56h), V2 (cap at 49h), and V3 (cap at v3_cap_reached_ts_ns)
+    // 1. Unit tests for V1 (cap at 56h) and V2 (cap at 49h)
     let w_op = 2_000 * E8_128;
     let g_e8 = 40 * E8_128;
     let l_red_40pct = 16 * E8_128; // r = 40% > theta_cap = 35%
@@ -905,20 +915,21 @@ fn post_ceiling_limbo_regime_monotonic_without_forced_close() -> TestResult {
 
     // V1: cap reached at 56h
     let mut v1 = CycleFlushState::new(CycleFlushVariant::V1);
+    v1.on_operational_delta(g_e8);
     check(
-        v1.evaluate(t0, w_op, g_e8, 2, l_red_40pct) == CycleEvalAction::None,
+        v1.evaluate(t0, w_op, 2, 2, l_red_40pct, false) == CycleEvalAction::None,
         "V1 init",
     )?;
-    v1.evaluate(t0 + 55 * HOUR, w_op, g_e8, 2, l_red_40pct);
+    v1.evaluate(t0 + 55 * HOUR, w_op, 2, 2, l_red_40pct, false);
     check(
-        v1.limbo_ns == 0 && v1.phase != CyclePhase::ExecutingMaker,
+        v1.limbo_ns == 0 && v1.phase == CyclePhase::Watching,
         "V1 pre-56h limbo must stay 0 with no forced close",
     )?;
-    v1.evaluate(t0 + 56 * HOUR, w_op, g_e8, 2, l_red_40pct);
+    v1.evaluate(t0 + 56 * HOUR, w_op, 2, 2, l_red_40pct, false);
     check(v1.limbo_ns == 0, "V1 exact 56h limbo starts from 0")?;
-    v1.evaluate(t0 + 58 * HOUR, w_op, g_e8, 2, l_red_40pct);
+    v1.evaluate(t0 + 58 * HOUR, w_op, 2, 2, l_red_40pct, false);
     let t1_l = v1.limbo_ns;
-    v1.evaluate(t0 + 60 * HOUR, w_op, g_e8, 2, l_red_40pct);
+    v1.evaluate(t0 + 60 * HOUR, w_op, 2, 2, l_red_40pct, false);
     check(
         t1_l == 2 * i128::from(HOUR)
             && v1.limbo_ns == 4 * i128::from(HOUR)
@@ -929,39 +940,23 @@ fn post_ceiling_limbo_regime_monotonic_without_forced_close() -> TestResult {
 
     // V2: cap reached at 49h
     let mut v2 = CycleFlushState::new(CycleFlushVariant::V2);
-    v2.evaluate(t0, w_op, g_e8, 2, l_red_40pct);
-    v2.evaluate(t0 + 48 * HOUR, w_op, g_e8, 2, l_red_40pct);
+    v2.on_operational_delta(g_e8);
+    v2.evaluate(t0, w_op, 2, 2, l_red_40pct, false);
+    v2.evaluate(t0 + 48 * HOUR, w_op, 2, 2, l_red_40pct, false);
     check(v2.limbo_ns == 0, "V2 pre-49h limbo must stay 0")?;
-    v2.evaluate(t0 + 51 * HOUR, w_op, g_e8, 2, l_red_40pct);
+    v2.evaluate(t0 + 51 * HOUR, w_op, 2, 2, l_red_40pct, false);
     check(
         v2.limbo_ns == 2 * i128::from(HOUR) && v2.phase == CyclePhase::Watching,
         "V2 post-49h limbo equals exact 2h without forced close",
     )?;
 
-    // V3 with N_red = 10 -> cap reached at 24h + 790m (37h10m), NOT 49h!
-    let mut v3 = CycleFlushState::new(CycleFlushVariant::V3);
-    v3.evaluate(t0, w_op, g_e8, 10, l_red_40pct);
-    let expected_cap = t0 + HOUR_24 + 790 * MIN;
-    v3.evaluate(expected_cap - MIN, w_op, g_e8, 10, l_red_40pct);
-    check(
-        v3.v3_cap_reached_ts_ns.is_none() && v3.limbo_ns == 0,
-        "V3 before v3_cap_reached_ts_ns must have limbo == 0",
-    )?;
-    v3.evaluate(expected_cap + 60 * MIN, w_op, g_e8, 10, l_red_40pct);
-    check(
-        v3.v3_cap_reached_ts_ns == Some(expected_cap)
-            && v3.limbo_ns == i128::from(HOUR)
-            && v3.phase == CyclePhase::Watching,
-        "V3 limbo starts monotonically from exact v3_cap_reached_ts_ns",
-    )?;
-
-    // 2. E2E Runner limbo verification (V1 vs V2 vs V3 at t=72h with red cost ~45% > 35% cap -> 0 forced closes, monotonic limbo_secs)
+    // 2. E2E Runner limbo verification (V1 vs V2 at t=72h with mature red ~45% > 35% cap -> 0 forced closes, monotonic limbo_secs)
     let dir = TempDirGuard::new("v4_cf_limbo_e2e")?;
-    let tier = CapitalTier::control2000();
+    let tier = CapitalTier::tier2000();
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         3_600,
-        vec![&M4_V1_POLICY, &M4_V2_POLICY, &M4_V3_POLICY],
+        vec![&M4_V1_POLICY, &M4_V2_POLICY],
         &[tier],
     );
     run.enable_vaults(&dir.0)?;
@@ -982,7 +977,7 @@ fn post_ceiling_limbo_regime_monotonic_without_forced_close() -> TestResult {
     for _ in 0..45 {
         tr = push_long_tp_win(&mut run, tr, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     }
-    // Open red AVAXUSDT losing ~ -$15.75 vs G ~ $35 (r ~ 45% > 35% cap, Dist.Liq ~ 15% safe from liquidation)
+    // Open mature red AVAXUSDT at t ~ 1.6h losing ~ -$17.70 vs G ~ $35 (r ~ 50% > 35% cap, Dist.Liq ~ 14.4% safe)
     tr = open_long_pos(
         &mut run,
         tr + 10 * SEC,
@@ -1032,11 +1027,12 @@ fn post_ceiling_limbo_regime_monotonic_without_forced_close() -> TestResult {
         check(
             tel.cycles_completed == 0
                 && tel.red_positions_count == 1
+                && tel.babies_spared == 0
                 && tel.theta_bps == Some(3_500)
                 && tel.ratio_bps.is_some_and(|rb| rb > 3_500)
                 && tel.limbo_secs > 0.0,
             &format!(
-                "{:?} pulse@72h: expected open red post-ceiling limbo without flush, got {:?}",
+                "{:?} pulse@72h: expected open mature red post-ceiling limbo without flush, got {:?}",
                 snap.arm, tel
             ),
         )?;
@@ -1052,13 +1048,6 @@ fn post_ceiling_limbo_regime_monotonic_without_forced_close() -> TestResult {
                 (tel.limbo_hours - 23.0).abs() < 0.01,
                 &format!(
                     "M4CycleV2 expected 23.0h limbo at 72h, got {}",
-                    tel.limbo_hours
-                ),
-            )?,
-            ArmId::M4CycleV3 => check(
-                (tel.limbo_hours - (152.0 / 60.0)).abs() < 0.05,
-                &format!(
-                    "M4CycleV3 N_red=1 expected ~2.53h limbo at 72h, got {}",
                     tel.limbo_hours
                 ),
             )?,
@@ -1079,13 +1068,9 @@ fn post_ceiling_limbo_regime_monotonic_without_forced_close() -> TestResult {
 }
 
 #[test]
-fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
-    let dir = TempDirGuard::new("v4_27_portfolios_e2e")?;
-    let tiers = [
-        CapitalTier::micro64(),
-        CapitalTier::from_usd(500),
-        CapitalTier::control2000(),
-    ];
+fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
+    let dir = TempDirGuard::new("v4_36_portfolios_e2e")?;
+    let tiers = CapitalTier::ALL; // [Tier100, Tier200, Tier1000, Tier2000]
     let mut run = AblationRunner::with_tiers(0.0, 600, &tiers);
     run.enable_vaults(&dir.0)?;
 
@@ -1141,7 +1126,7 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
         t = push_long_tp_win(&mut run, t, "ZETAUSDT", E8, 10_000, 5_000 * E8)?;
         t = push_long_tp_win(&mut run, t, "AAVEUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     }
-    // Emit pulse and cross 24h past ALL universes' anchor timestamps (M1 anchors at ZETAUSDT ~145s later than SOLUSDT)
+    // Emit pulse and cross 24h past ALL universes' anchor timestamps
     let t24 = t_anchor + HOUR_24 + 600 * SEC;
     run.process_event(&ev_book(
         t24,
@@ -1170,12 +1155,12 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
 
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 321
+        summary.m_cum_ref == 327
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 27
+            && summary.portfolios.len() == 36
             && summary.global_max_abs_drift_e8 == 0,
         &format!(
-            "24-sym 9x3 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
+            "24-sym 9x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
             summary.m_cum_ref,
             summary.specs_loaded,
             summary.portfolios.len(),
@@ -1183,8 +1168,20 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
         ),
     )?;
 
-    // All 8 causal differentials populated across all 3 tiers with exact arithmetic reconciliation
+    // All 8 V4.1 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
     let diffs = [
+        (
+            "m3_v1_minus_m3_ref",
+            ArmId::M3CycleV1,
+            ArmId::M3Ref,
+            &summary.m3_v1_minus_m3_ref,
+        ),
+        (
+            "m3_v2_minus_m3_ref",
+            ArmId::M3CycleV2,
+            ArmId::M3Ref,
+            &summary.m3_v2_minus_m3_ref,
+        ),
         (
             "m1_v1_minus_m1_ref",
             ArmId::M1CycleV1,
@@ -1198,12 +1195,6 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
             &summary.m1_v2_minus_m1_ref,
         ),
         (
-            "m1_v3_minus_m1_ref",
-            ArmId::M1CycleV3,
-            ArmId::M1Ref,
-            &summary.m1_v3_minus_m1_ref,
-        ),
-        (
             "m4_v1_minus_m4_ref",
             ArmId::M4CycleV1,
             ArmId::M4Ref,
@@ -1214,12 +1205,6 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
             ArmId::M4CycleV2,
             ArmId::M4Ref,
             &summary.m4_v2_minus_m4_ref,
-        ),
-        (
-            "m4_v3_minus_m4_ref",
-            ArmId::M4CycleV3,
-            ArmId::M4Ref,
-            &summary.m4_v3_minus_m4_ref,
         ),
         (
             "m1_ref_minus_m3_ref",
@@ -1236,8 +1221,8 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
     ];
     for (lbl, arm_a, arm_b, dvec) in diffs {
         check(
-            dvec.len() == 3,
-            &format!("differential {lbl} expected 3 tiers, got {}", dvec.len()),
+            dvec.len() == 4,
+            &format!("differential {lbl} expected 4 tiers, got {}", dvec.len()),
         )?;
         for (tier, dm) in dvec {
             let pa = summary
@@ -1260,14 +1245,21 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
         }
     }
 
-    let sum_all: VaultSummaryAll =
-        serde_json::from_str(&fs::read_to_string(dir.0.join("summary_all.json"))?)?;
-    let latest: VaultLatestState =
-        serde_json::from_str(&fs::read_to_string(dir.0.join("latest_state.json"))?)?;
+    let sum_all_raw = fs::read_to_string(dir.0.join("summary_all.json"))?;
+    let latest_raw = fs::read_to_string(dir.0.join("latest_state.json"))?;
+    check(
+        !sum_all_raw.contains("Micro64")
+            && !sum_all_raw.contains("Control2000")
+            && !latest_raw.contains("Micro64")
+            && !latest_raw.contains("Control2000"),
+        "legacy Micro64/Control2000 tier labels leaked into summary_all.json or latest_state.json",
+    )?;
+    let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_raw)?;
+    let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     check(
         sum_all.arm_vaults.len() == 9
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 27
+            && latest.snapshots.len() == 36
             && latest.global_max_abs_drift_e8 == 0,
         "9-vault summary_all / latest_state checks failed",
     )?;
@@ -1280,8 +1272,13 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
         let adir = dir.0.join(vdir);
         let allowed: BTreeSet<&str> = pol.allowed_symbols().iter().copied().collect();
 
-        // Zero cross-vault contamination in trades.jsonl + universe isolation
-        let trs: Vec<VaultTradeRecord> = fs::read_to_string(adir.join("trades.jsonl"))?
+        // Zero cross-vault contamination in trades.jsonl + universe isolation + zero legacy tier labels
+        let trs_raw = fs::read_to_string(adir.join("trades.jsonl"))?;
+        check(
+            !trs_raw.contains("Micro64") && !trs_raw.contains("Control2000"),
+            &format!("legacy tier label in {vdir}/trades.jsonl"),
+        )?;
+        let trs: Vec<VaultTradeRecord> = trs_raw
             .lines()
             .filter(|l| !l.trim().is_empty())
             .map(|l| -> Result<VaultTradeRecord, Box<dyn Error>> {
@@ -1301,12 +1298,14 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
             )?;
         }
 
-        // events.jsonl: CycleFlush emitted ONLY on Cycle arms (all 3 tiers!), never on Ref arms
+        // events.jsonl: CycleFlush emitted ONLY on Cycle arms (all 4 tiers!), never on Ref arms
         let mut cf_tiers = BTreeSet::new();
-        for line in fs::read_to_string(adir.join("events.jsonl"))?
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-        {
+        let evs_raw = fs::read_to_string(adir.join("events.jsonl"))?;
+        check(
+            !evs_raw.contains("Micro64") && !evs_raw.contains("Control2000"),
+            &format!("legacy tier label in {vdir}/events.jsonl"),
+        )?;
+        for line in evs_raw.lines().filter(|l| !l.trim().is_empty()) {
             let raw: serde_json::Value = serde_json::from_str(line)?;
             check(
                 raw["arm"] == arm_json,
@@ -1316,9 +1315,10 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
                 let tier_val: CapitalTier = serde_json::from_value(raw["tier"].clone())?;
                 let vt = i128::from(raw["vault_transfer_e8"].as_i64().ok_or("vt")?);
                 let gc = i128::from(raw["g_cycle_e8"].as_i64().ok_or("gc")?);
+                let np = i128::from(raw["net_post_e8"].as_i64().ok_or("np")?);
                 let dr = i128::from(raw["drift_e8"].as_i64().ok_or("dr")?);
                 check(
-                    dr == 0 && vt == gc / 2,
+                    dr == 0 && np == gc && vt == np / 2,
                     &format!("{vdir} CycleFlush conservation mismatch"),
                 )?;
                 cf_tiers.insert(tier_val);
@@ -1326,9 +1326,9 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
         }
         if is_cycle {
             check(
-                cf_tiers.len() == 3,
+                cf_tiers.len() == 4,
                 &format!(
-                    "{vdir} expected CycleFlush event across all 3 tiers, got {}",
+                    "{vdir} expected CycleFlush event across all 4 tiers, got {}",
                     cf_tiers.len()
                 ),
             )?;
@@ -1339,12 +1339,14 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
             )?;
         }
 
-        // regime_1m.jsonl + summary.json zero contamination & zero drift
+        // regime_1m.jsonl + summary.json zero contamination, zero drift, zero legacy tier labels
+        let reg_raw = fs::read_to_string(adir.join("regime_1m.jsonl"))?;
+        check(
+            !reg_raw.contains("Micro64") && !reg_raw.contains("Control2000"),
+            &format!("legacy tier label in {vdir}/regime_1m.jsonl"),
+        )?;
         let mut has_reg = false;
-        for line in fs::read_to_string(adir.join("regime_1m.jsonl"))?
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-        {
+        for line in reg_raw.lines().filter(|l| !l.trim().is_empty()) {
             has_reg = true;
             let raw: serde_json::Value = serde_json::from_str(line)?;
             check(
@@ -1353,15 +1355,19 @@ fn full_9_arms_9_vaults_27_portfolios_24_symbols_e2e() -> TestResult {
             )?;
             let reg: VaultRegimeRecord = serde_json::from_str(line)?;
             check(
-                reg.tiers.len() == 3 && reg.symbols.len() == allowed.len(),
+                reg.tiers.len() == 4 && reg.symbols.len() == allowed.len(),
                 &format!("{vdir} regime tiers/symbols mismatch"),
             )?;
         }
         check(has_reg, &format!("{vdir} missing regime_1m.jsonl records"))?;
-        let asum: VaultArmSummary =
-            serde_json::from_str(&fs::read_to_string(adir.join("summary.json"))?)?;
+        let asum_raw = fs::read_to_string(adir.join("summary.json"))?;
         check(
-            asum.arm == arm && asum.tiers.len() == 3 && asum.max_abs_drift_e8 == 0,
+            !asum_raw.contains("Micro64") && !asum_raw.contains("Control2000"),
+            &format!("legacy tier label in {vdir}/summary.json"),
+        )?;
+        let asum: VaultArmSummary = serde_json::from_str(&asum_raw)?;
+        check(
+            asum.arm == arm && asum.tiers.len() == 4 && asum.max_abs_drift_e8 == 0,
             &format!("{vdir} summary.json mismatch"),
         )?;
     }

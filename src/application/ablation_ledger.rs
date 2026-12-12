@@ -68,7 +68,7 @@ impl PortfolioLedger {
             cumulative_funding_e8: 0,
             max_abs_drift_e8: 0,
             treasury: None,
-            cycle_meta: CycleLedgerMeta::default(),
+            cycle_meta: CycleLedgerMeta::for_w0(w),
             positions: BTreeMap::new(),
             trades_closed: 0,
             wins: 0,
@@ -97,9 +97,10 @@ impl PortfolioLedger {
         c_sub(g_f, self.cumulative_funding_e8, "rn2")
     }
     pub fn w_op_e8(&self) -> i128 {
-        let w = self
+        let fb = self
             .initial_wallet_e8
             .saturating_add(self.cycle_meta.compound_e8);
+        let w = self.cycle_meta.w_op_e8.unwrap_or(fb);
         self.treasury.map_or(w, |t| t.w_op_e8())
     }
     pub fn effective_clip_e8(&self) -> i128 {
@@ -111,6 +112,7 @@ impl PortfolioLedger {
             let cm = &mut self.cycle_meta;
             cm.vault_locked_e8 = c_add(cm.vault_locked_e8, amt, "cyc_vl")?;
         }
+        self.cycle_meta.w_op_e8 = Some(self.wallet_e8.max(0));
         self.cycle_meta.compound_e8 = self.wallet_e8.saturating_sub(self.initial_wallet_e8).max(0);
         self.update_max_drift()
     }

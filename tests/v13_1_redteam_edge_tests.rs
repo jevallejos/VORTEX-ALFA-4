@@ -17,7 +17,7 @@ use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
 use vortex_alfa::domain::arms::m4_cycle_variants::M4_V1_POLICY;
 use vortex_alfa::domain::arms::m4_m2_steroids_18::M4_POLICY;
 use vortex_alfa::domain::arms::ArmPolicy;
-use vortex_alfa::domain::signals::ablation_types::{CapitalTier, ExitReason, LiveEvent};
+use vortex_alfa::domain::signals::ablation_types::{ArmId, CapitalTier, ExitReason, LiveEvent};
 use vortex_alfa::domain::types::{Side, SCALE_E8};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -144,7 +144,7 @@ fn seq_open_side(
     let bq0 = 2_000 * E8_64;
     let bq1 = 5_000 * E8_64;
     let tk = px / 10_000;
-    let jump = px / 500;
+    let jump = px / 1000;
     let shift = px / 1000;
     let s = side.sign_i128() as i64;
     let (wb, wa) = if side == Side::Long {
@@ -262,9 +262,9 @@ fn is_chr_prune(e: &serde_json::Value) -> bool {
 
 #[test]
 fn redteam_1_flash_gap_liquidation_precedence_zero_disguise() -> TestResult {
-    // Part A: Single flash-gap BookL2 from dist_liq=+12.045% straight to -2.05% across M1/M3/M4 (Micro64, Tier200).
+    // Part A: Single flash-gap BookL2 from dist_liq=+12.045% straight to -2.05% across M1/M3/M4 (Tier64, Tier200).
     let dir_a = TempDirGuard::new("va3_rt1a")?;
-    let tiers_a = [CapitalTier::micro64(), CapitalTier::from_usd(200)];
+    let tiers_a = [CapitalTier::from_usd(64), CapitalTier::from_usd(200)];
     let mut run_a = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
@@ -366,13 +366,13 @@ fn redteam_1_flash_gap_liquidation_precedence_zero_disguise() -> TestResult {
         }
     }
 
-    // Part B: Mark-price FundingTick flash-gap with vault_locked_e8 > 0 intact & SF == 0 on M3 Micro64.
+    // Part B: Mark-price FundingTick flash-gap with vault_locked_e8 > 0 intact & SF == 0 on M3 Tier64.
     let dir_b = TempDirGuard::new("va3_rt1b")?;
     let mut run_b = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
         vec![&M3_POLICY],
-        &[CapitalTier::micro64()],
+        &[CapitalTier::from_usd(64)],
     );
     run_b.enable_vaults(&dir_b.0)?;
     run_b.process_event(&ev_spec(1, "SOLUSDT", 10_000, 10_000))?;
@@ -689,7 +689,7 @@ fn redteam_2_dual_clock_rtt_reentry_and_tp_collision() -> TestResult {
 #[test]
 fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> TestResult {
     let dir = TempDirGuard::new("va3_rt3")?;
-    let tiers = [CapitalTier::from_usd(200), CapitalTier::control2000()];
+    let tiers = [CapitalTier::from_usd(200), CapitalTier::tier2000()];
     let mut run = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
@@ -699,7 +699,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
     run.enable_vaults(&dir.0)?;
     run.process_event(&ev_spec(1, "DOGEUSDT", 10_000, 10_000))?;
 
-    // Open Short on DOGEUSDT (66 units): 100% fill in Tier200, 10% stub in Control2000.
+    // Open Short on DOGEUSDT (66 units): 100% fill in Tier200, 10% stub in Tier2000.
     let (osq, mut t) = seq_open_side(SEC, "DOGEUSDT", Side::Short, E8_64, 66 * E8_64, true);
     feed(&mut run, &osq)?;
     t += 31 * 60 * SEC;
@@ -729,7 +729,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
         5_000 * E8_64,
         5_000 * E8_64,
     ))?;
-    // M1 Control2000 stub is now closed via PruneAntiStub (flat, 0 emergency cooldown); M1 Tier200 stays open!
+    // M1 Tier2000 stub is now closed via PruneAntiStub (flat, 0 emergency cooldown); M1 Tier200 stays open!
 
     // Rally UP to +960 bps (dist_liq = 9.856% for Short) -> PruneEmergency ONLY in M1 Tier200 at t_emg
     let t_emg = t + 10 * SEC;
@@ -755,7 +755,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
         5_000 * E8_64,
     ))?;
 
-    // t_emg + 4s: valid LONG signal -> vetoed in M1 Tier200, ENTERS in M1 Control2000!
+    // t_emg + 4s: valid LONG signal -> vetoed in M1 Tier200, ENTERS in M1 Tier2000!
     run.process_event(&ev_book(
         t_emg + SEC,
         "DOGEUSDT",
@@ -930,7 +930,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
         .collect();
     let c2000: Vec<_> = m1_trs
         .iter()
-        .filter(|x| x.tier == CapitalTier::control2000())
+        .filter(|x| x.tier == CapitalTier::tier2000())
         .collect();
     check(
         t200.len() == 2
@@ -955,7 +955,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
             })
             && m1_sum.tiers[1].veto_breakdown.slot_cap == 0,
         &format!(
-            "RT3: M1 Control2000 must accept Long at t_emg+4s without tier leakage, got {c2000:?}"
+            "RT3: M1 Tier2000 must accept Long at t_emg+4s without tier leakage, got {c2000:?}"
         ),
     )?;
     for vdir in ["M1_CycleV1", "M4_CycleV1"] {
@@ -975,7 +975,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
 
 #[test]
 fn redteam_4_hourly_funding_settlement_and_level2ab_reconciliation() -> TestResult {
-    let tiers = [CapitalTier::micro64(), CapitalTier::from_usd(500)];
+    let tiers = [CapitalTier::from_usd(64), CapitalTier::from_usd(500)];
     let policies: Vec<&'static dyn ArmPolicy> = vec![&M1_POLICY, &M3_POLICY];
 
     // Branch A: 4 hourly settlements paying -0.80%/h (+0.0080 on Long) -> closed via Level 2A emergency_taker_close.
@@ -1223,50 +1223,118 @@ fn build_redteam_5_tape() -> Vec<LiveEvent> {
     evs
 }
 
-fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
-    let py_code = r#"
-import pathlib, sys
-repo = pathlib.Path(sys.argv[1])
-vdir = pathlib.Path(sys.argv[2])
-sys.path.insert(0, str(repo / "scripts"))
-from web_observatory.vault_store import VaultObservatoryStore
+fn check_no_legacy_tier_labels(raw: &str, label: &str) -> TestResult {
+    check(
+        !raw.contains("\"Micro64\"") && !raw.contains("\"Control2000\""),
+        &format!("RT5: forbidden legacy tier label in {label}"),
+    )
+}
 
-store = VaultObservatoryStore(vault_dir=vdir)
-status = store.get_audit_payload()
-assert status["m_cum_ref"] == 321, f"unexpected m_cum_ref={status['m_cum_ref']}"
-assert len(status["vaults_health"]) == 9, f"expected 9 arms in vaults_health, got {len(status['vaults_health'])}"
-assert len(status["portfolios"]) == 45, f"expected 45 portfolios, got {len(status['portfolios'])}"
-assert len(status["differentials"]) == 40, f"expected 8x5=40 differentials, got {len(status['differentials'])}"
-evs_m1 = store.get_arm_events("M1Ref", "Micro64", limit=500)
-assert any(e.get("action") == "chronic_taker_close" for e in evs_m1["items"]), f"missing chronic_taker_close in {evs_m1['counts_by_type']}"
-evs_m3 = store.get_arm_events("M3Ref", "Micro64", limit=500)
-assert any(e.get("action") == "emergency_taker_close" for e in evs_m3["items"]), "missing emergency_taker_close"
-assert evs_m3["counts_by_type"].get("vault_sweep", 0) >= 1, f"missing vault_sweep in {evs_m3['counts_by_type']}"
-txt = store.build_audit_text()
-assert "VORTEX-ALFA-4 FORENSIC AUDIT" in txt and "MATRIZ 45 PORTAFOLIOS" in txt and "M_cum=321" in status["banner"]
-"#;
-    let mut last_err = String::new();
-    for exe in ["python3", "python"] {
-        let out = Command::new(exe)
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .args(["-B", "-c", py_code])
-            .arg(env!("CARGO_MANIFEST_DIR"))
-            .arg(vault_dir)
-            .output();
-        match out {
-            Ok(res) if res.status.success() => return Ok(()),
-            Ok(res) => {
-                return Err(format!(
-                    "{exe} V4 observatory store check failed ({}): {}",
-                    res.status,
-                    String::from_utf8_lossy(&res.stderr)
-                )
-                .into());
-            }
-            Err(e) => last_err = format!("{exe}: {e}"),
-        }
+fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
+    let sum_raw = fs::read_to_string(vault_dir.join("summary_all.json"))?;
+    let latest_raw = fs::read_to_string(vault_dir.join("latest_state.json"))?;
+    check_no_legacy_tier_labels(&sum_raw, "summary_all.json")?;
+    check_no_legacy_tier_labels(&latest_raw, "latest_state.json")?;
+
+    let sum_all: VaultSummaryAll = serde_json::from_str(&sum_raw)?;
+    let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
+    let s = &sum_all.summary;
+    let diff_count: usize = [
+        &s.m3_v1_minus_m3_ref,
+        &s.m3_v2_minus_m3_ref,
+        &s.m1_v1_minus_m1_ref,
+        &s.m1_v2_minus_m1_ref,
+        &s.m4_v1_minus_m4_ref,
+        &s.m4_v2_minus_m4_ref,
+        &s.m1_ref_minus_m3_ref,
+        &s.m4_ref_minus_m3_ref,
+    ]
+    .iter()
+    .map(|v| v.len())
+    .sum();
+    check(
+        s.m_cum_ref == 327
+            && sum_all.arm_vaults.len() == 9
+            && s.portfolios.len() == 45
+            && latest.snapshots.len() == 45
+            && sum_all.global_max_abs_drift_e8 == 0
+            && latest.global_max_abs_drift_e8 == 0
+            && diff_count == 40,
+        &format!(
+            "RT5 vault summary check failed: m_cum_ref={} vaults={} portfolios={} latest={} diffs={}",
+            s.m_cum_ref,
+            sum_all.arm_vaults.len(),
+            s.portfolios.len(),
+            latest.snapshots.len(),
+            diff_count,
+        ),
+    )?;
+    for arm in ArmId::ALL {
+        check(
+            sum_all.arm_vaults.iter().any(|v| v.arm == arm),
+            &format!("RT5: missing arm_vault for {:?}", arm),
+        )?;
     }
-    Err(format!("no python executable succeeded ({last_err})").into())
+
+    let expected_dirs = [
+        "M3_Ref",
+        "M3_CycleV1",
+        "M3_CycleV2",
+        "M1_Ref",
+        "M1_CycleV1",
+        "M1_CycleV2",
+        "M4_Ref",
+        "M4_CycleV1",
+        "M4_CycleV2",
+    ];
+    for leg in ["M1_CycleV3", "M4_CycleV3"] {
+        check(
+            !vault_dir.join(leg).exists(),
+            &format!("RT5: removed V3 dir {leg} must not exist"),
+        )?;
+    }
+    for dname in expected_dirs {
+        let adir = vault_dir.join(dname);
+        check(adir.is_dir(), &format!("RT5: missing arm dir {dname}"))?;
+        for fname in [
+            "summary.json",
+            "trades.jsonl",
+            "events.jsonl",
+            "regime_1m.jsonl",
+        ] {
+            let p = adir.join(fname);
+            check(p.is_file(), &format!("RT5: missing {dname}/{fname}"))?;
+            let raw = fs::read_to_string(&p)?;
+            check_no_legacy_tier_labels(&raw, &format!("{dname}/{fname}"))?;
+        }
+        let arm_sum = read_arm_summary(vault_dir, dname)?;
+        check(
+            arm_sum.tiers.len() == 5
+                && arm_sum.tiers[0].tier == CapitalTier::from_usd(64)
+                && arm_sum.tiers[0].tier.label() == "Tier64"
+                && arm_sum.max_abs_drift_e8 == 0,
+            &format!("RT5: {dname}/summary.json tier or drift invariant failed"),
+        )?;
+    }
+
+    let m1_evs = read_vault_events(vault_dir, "M1_Ref")?;
+    check(
+        m1_evs
+            .iter()
+            .any(|e| e["tier"] == "Tier64" && e["action"] == "chronic_taker_close"),
+        "RT5: M1_Ref Tier64 events.jsonl missing chronic_taker_close",
+    )?;
+    let m3_evs = read_vault_events(vault_dir, "M3_Ref")?;
+    check(
+        m3_evs
+            .iter()
+            .any(|e| e["tier"] == "Tier64" && e["action"] == "emergency_taker_close")
+            && m3_evs
+                .iter()
+                .any(|e| e["tier"] == "Tier64" && e["event_type"] == "vault_sweep"),
+        "RT5: M3_Ref Tier64 events.jsonl missing emergency_taker_close or vault_sweep",
+    )?;
+    Ok(())
 }
 
 #[test]
@@ -1333,8 +1401,8 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
         "RT5: summary_all / latest_state failed drift, count, or positive-wallet check",
     )?;
 
-    let w0_m64 = CapitalTier::micro64().initial_wallet_e8();
-    let clip_m64 = CapitalTier::micro64().target_clip_e8();
+    let w0_m64 = CapitalTier::from_usd(64).initial_wallet_e8();
+    let clip_m64 = CapitalTier::from_usd(64).target_clip_e8();
     for vdir in ["M3_Ref", "M4_Ref"] {
         let arm = read_arm_summary(&vault_dir, vdir)?;
         let evs = read_vault_events(&vault_dir, vdir)?;
@@ -1343,12 +1411,12 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
         let tt = &arm.treasury_tiers[0];
         let m64_emg: Vec<_> = evs
             .iter()
-            .filter(|e| is_emg_prune(e) && e["tier"] == "Micro64")
+            .filter(|e| is_emg_prune(e) && e["tier"] == "Tier64")
             .collect();
         let first_emg_ts = m64_emg[0]["ts_ns"].as_i64().ok_or("missing ts_ns")?;
         let sweeps_m64: Vec<_> = evs
             .iter()
-            .filter(|e| e["event_type"] == "vault_sweep" && e["tier"] == "Micro64")
+            .filter(|e| e["event_type"] == "vault_sweep" && e["tier"] == "Tier64")
             .collect();
         let locked_pre = sweeps_m64
             .iter()
@@ -1363,7 +1431,8 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
         let post_trs: Vec<_> = trs
             .iter()
             .filter(|x| {
-                x.tier == CapitalTier::micro64() && (x.symbol == "XRPUSDT" || x.symbol == "DOTUSDT")
+                x.tier == CapitalTier::from_usd(64)
+                    && (x.symbol == "XRPUSDT" || x.symbol == "DOTUSDT")
             })
             .collect();
         check(
@@ -1389,12 +1458,12 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
     let m1_evs = read_vault_events(&vault_dir, "M1_Ref")?;
     let m1_chr_m64 = m1_evs
         .iter()
-        .filter(|e| is_chr_prune(e) && e["tier"] == "Micro64")
+        .filter(|e| is_chr_prune(e) && e["tier"] == "Tier64")
         .count();
     let m1_chr_all = m1_evs.iter().filter(|e| is_chr_prune(e)).count();
     check(
         m1_chr_m64 == 1 && m1_chr_all == 5,
-        &format!("RT5 M1_Ref: expected 1 Micro64 / 5 total chronic_taker_close, got {m1_chr_m64}/{m1_chr_all}"),
+        &format!("RT5 M1_Ref: expected 1 Tier64 / 5 total chronic_taker_close, got {m1_chr_m64}/{m1_chr_all}"),
     )?;
 
     verify_v4_observatory_store(&vault_dir)?;

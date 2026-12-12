@@ -158,7 +158,7 @@ fn push_long_cycle(
     fill_qty: i64,
 ) -> i64 {
     let (bq0, bq1) = (50 * E8, 200 * E8);
-    let jump = (px / 500).max(20 * tk);
+    let jump = (px / 1000).max(10 * tk);
     let ask0 = px + tk;
     let obid = px + (px / 2_000).max(5 * tk);
     evs.extend([
@@ -219,7 +219,7 @@ fn push_open_hold(
     fill_qty: i64,
 ) -> i64 {
     let (bq0, bq1) = (50 * E8, 200 * E8);
-    let jump = (px / 500).max(20 * tk);
+    let jump = (px / 1000).max(10 * tk);
     let ask0 = px + tk;
     evs.extend([
         j(ev_obbo(t0, sym, px, ask0)),
@@ -474,10 +474,11 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
         serde_json::from_str(&fs::read_to_string(v_dir.join("summary_all.json"))?)?;
     check(
         sum_all.global_max_abs_drift_e8 == 0
+            && sum_all.summary.m_cum_ref == 327
             && sum_all.summary.specs_loaded == all_syms.len()
             && sum_all.summary.portfolios.len() == 45
             && sum_all.arm_vaults.len() == 9,
-        "5-tier multi-universe run must yield 45 portfolios, 9 vaults, 0 drift",
+        "5-tier multi-universe run must yield 45 portfolios, 9 vaults, m_cum_ref=327, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
@@ -497,14 +498,14 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
                 && arm_sum.max_abs_drift_e8 == 0,
             &format!("{dir_name} must hold 5 treasury tiers"),
         )?;
-        let locked_map: BTreeMap<CapitalTier, i128> = arm_sum
-            .treasury_tiers
-            .iter()
-            .map(|tt| {
-                assert_ne!(tt.treasury_phase, "None");
-                (tt.tier, tt.vault_locked_e8)
-            })
-            .collect();
+        let mut locked_map = BTreeMap::new();
+        for tt in &arm_sum.treasury_tiers {
+            check(
+                tt.treasury_phase != "None",
+                &format!("{dir_name}: Option A+ treasury must be active"),
+            )?;
+            locked_map.insert(tt.tier, tt.vault_locked_e8);
+        }
         for ts in &arm_sum.tiers {
             let vl = *locked_map.get(&ts.tier).ok_or("missing tier")?;
             check(
@@ -522,14 +523,14 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
 
     let vaults_spec = [
         ("M3_Ref", "M3Ref", &std_set, 12usize),
+        ("M3_CycleV1", "M3CycleV1", &std_set, 12usize),
+        ("M3_CycleV2", "M3CycleV2", &std_set, 12usize),
         ("M1_Ref", "M1Ref", &hi_set, 12usize),
         ("M1_CycleV1", "M1CycleV1", &hi_set, 12usize),
         ("M1_CycleV2", "M1CycleV2", &hi_set, 12usize),
-        ("M1_CycleV3", "M1CycleV3", &hi_set, 12usize),
         ("M4_Ref", "M4Ref", &u18_set, 18usize),
         ("M4_CycleV1", "M4CycleV1", &u18_set, 18usize),
         ("M4_CycleV2", "M4CycleV2", &u18_set, 18usize),
-        ("M4_CycleV3", "M4CycleV3", &u18_set, 18usize),
     ];
     for (dir_name, arm_json, allowed_set, exp_regime_syms) in vaults_spec {
         let adir = v_dir.join(dir_name);
@@ -553,13 +554,13 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
             tr_syms.insert(tr.symbol);
         }
         match dir_name {
-            "M4_Ref" | "M4_CycleV1" | "M4_CycleV2" | "M4_CycleV3" => check(
+            "M4_Ref" | "M4_CycleV1" | "M4_CycleV2" => check(
                 tr_syms.contains("SOLUSDT")
                     && tr_syms.contains(extra_excl)
                     && !tr_syms.contains(hivol_only),
                 "M4 family must trade SOLUSDT & extra_excl and exclude hivol_only",
             )?,
-            "M1_Ref" | "M1_CycleV1" | "M1_CycleV2" | "M1_CycleV3" => check(
+            "M1_Ref" | "M1_CycleV1" | "M1_CycleV2" => check(
                 tr_syms.contains(hivol_only) && !tr_syms.contains("SOLUSDT"),
                 "M1 family must trade hivol_only and exclude SOLUSDT",
             )?,
@@ -567,7 +568,7 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
                 tr_syms.contains("SOLUSDT")
                     && !tr_syms.contains(extra_excl)
                     && !tr_syms.contains(hivol_only),
-                "M3Ref must trade SOLUSDT and exclude EXTRA_6 & HIVOL_12",
+                "M3 family must trade SOLUSDT and exclude EXTRA_6 & HIVOL_12",
             )?,
         }
 
@@ -593,10 +594,7 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
                 }
             }
         }
-        if matches!(
-            dir_name,
-            "M4_Ref" | "M4_CycleV1" | "M4_CycleV2" | "M4_CycleV3"
-        ) {
+        if matches!(dir_name, "M4_Ref" | "M4_CycleV1" | "M4_CycleV2") {
             check(
                 has_fund_extra,
                 "M4 family must log FundingSettlement for extra_excl",
@@ -773,15 +771,15 @@ fn m4_slot_cap_parity_with_m3_and_causal_diffs_present() -> TestResult {
 
     for s_obj in [&summary, &sum_all.summary] {
         check(
-            s_obj.m1_v1_minus_m1_ref.len() == 1
+            s_obj.m3_v1_minus_m3_ref.len() == 1
+                && s_obj.m3_v2_minus_m3_ref.len() == 1
+                && s_obj.m1_v1_minus_m1_ref.len() == 1
                 && s_obj.m1_v2_minus_m1_ref.len() == 1
-                && s_obj.m1_v3_minus_m1_ref.len() == 1
                 && s_obj.m4_v1_minus_m4_ref.len() == 1
                 && s_obj.m4_v2_minus_m4_ref.len() == 1
-                && s_obj.m4_v3_minus_m4_ref.len() == 1
                 && s_obj.m1_ref_minus_m3_ref.len() == 1
                 && s_obj.m4_ref_minus_m3_ref.len() == 1,
-            "summary & summary_all must populate all 8 V4 differentials",
+            "summary & summary_all must populate all 8 V4.1 differentials",
         )?;
         let exp_net = ((m4.realized_net_e8 - m3.realized_net_e8) as f64) / (SCALE_E8 as f64);
         let exp_eq = ((m4.equity_mtm_e8 - m3.equity_mtm_e8) as f64) / (SCALE_E8 as f64);
@@ -1531,28 +1529,41 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_p)?)?;
     check(
         summary.global_max_abs_drift_e8 == 0
-            && summary.portfolios.len() == 18
-            && summary.m_cum_ref == 321,
-        "default mode must yield 18 portfolios, m_cum_ref=321, and 0 drift",
+            && summary.portfolios.len() == 36
+            && summary.m_cum_ref == 327,
+        "default mode must yield 36 portfolios (9 arms x 4 tiers), m_cum_ref=327, and 0 drift",
     )?;
+    for arm in ArmId::ALL {
+        for tier in CapitalTier::ALL {
+            check(
+                summary
+                    .portfolios
+                    .iter()
+                    .any(|x| x.arm == arm && x.tier == tier),
+                &format!("missing default portfolio for {:?} {:?}", arm, tier),
+            )?;
+        }
+    }
 
     let v_m1 = VetoCounts {
         oracle: 1,
+        vol_cap: 0,
         ..Default::default()
     };
     let v_m3 = VetoCounts {
         oracle: 22,
         friction: 2,
+        vol_cap: 0,
         btc_guard: 1,
         ..Default::default()
     };
-    let expected = [
+    let expected_2k = [
         (
             ArmId::M1Ref,
-            CapitalTier::micro64(),
-            6_398_844_769_i128,
-            -1_155_231_i128,
-            1_575_231_i128,
+            CapitalTier::tier2000(),
+            199_983_496_700_i128,
+            -16_503_300_i128,
+            22_503_300_i128,
             0_i128,
             1_u64,
             0_u64,
@@ -1560,32 +1571,8 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
             v_m1,
         ),
         (
-            ArmId::M1Ref,
-            CapitalTier::control2000(),
-            199_983_496_700,
-            -16_503_300,
-            22_503_300,
-            0,
-            1,
-            0,
-            0,
-            v_m1,
-        ),
-        (
             ArmId::M3Ref,
-            CapitalTier::micro64(),
-            6_385_151_989,
-            -14_848_011,
-            3_668_011,
-            0,
-            3,
-            0,
-            1,
-            v_m3,
-        ),
-        (
-            ArmId::M3Ref,
-            CapitalTier::control2000(),
+            CapitalTier::tier2000(),
             199_596_107_060,
             -403_892_940,
             93_092_940,
@@ -1597,19 +1584,7 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
         ),
         (
             ArmId::M4Ref,
-            CapitalTier::micro64(),
-            6_385_151_989,
-            -14_848_011,
-            3_668_011,
-            0,
-            3,
-            0,
-            1,
-            v_m3,
-        ),
-        (
-            ArmId::M4Ref,
-            CapitalTier::control2000(),
+            CapitalTier::tier2000(),
             199_596_107_060,
             -403_892_940,
             93_092_940,
@@ -1620,12 +1595,12 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
             v_m3,
         ),
     ];
-    for (arm, tier, w, net, fee, fund, tr_c, liq, qa, veto) in expected {
+    for (arm, tier, w, net, fee, fund, tr_c, liq, qa, veto) in expected_2k {
         let p = summary
             .portfolios
             .iter()
             .find(|x| x.arm == arm && x.tier == tier)
-            .ok_or("missing V4 ref portfolio")?;
+            .ok_or("missing V4.1 default Tier2000 ref portfolio")?;
         check(
             p.wallet_e8 == w
                 && p.equity_mtm_e8 == w
@@ -1637,7 +1612,7 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
                 && p.queue_aborts_count == qa
                 && p.veto_breakdown == veto
                 && p.max_abs_drift_e8 == 0,
-            &format!("V4 Ref parity mismatch for {:?} {:?}", arm, tier),
+            &format!("default Tier2000 parity mismatch for {:?}", arm),
         )?;
     }
     let ref_lines = fs::read_to_string(&t_p)?
@@ -1645,8 +1620,140 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
         .filter(|l| l.contains("\"M1Ref\"") || l.contains("\"M3Ref\"") || l.contains("\"M4Ref\""))
         .count();
     check(
-        ref_lines == 14,
-        &format!("expected 14 trades across M1Ref/M3Ref/M4Ref, got {ref_lines}"),
+        ref_lines == 28,
+        &format!("expected 28 trades (7 x 4 tiers) across M1Ref/M3Ref/M4Ref, got {ref_lines}"),
+    )?;
+
+    // Explicit 2-tier (64,2000) pass -> 18 portfolios & exact frozen Tier64/Tier2000 parity
+    let p_64 = dir.0.join("pulses_64.jsonl");
+    let s_64 = dir.0.join("summary_64.json");
+    let t_64 = dir.0.join("trades_64.jsonl");
+    run_cli([
+        "vortex-alfa",
+        "paper-live-ablation",
+        "--input",
+        tape_p.to_str().ok_or("tape")?,
+        "--rtt-ms",
+        "4.0",
+        "--pulse-secs",
+        "30",
+        "--tiers",
+        "64,2000",
+        "--out-jsonl",
+        p_64.to_str().ok_or("p64")?,
+        "--summary-json",
+        s_64.to_str().ok_or("s64")?,
+        "--trades-jsonl",
+        t_64.to_str().ok_or("t64")?,
+    ])?;
+    let summary_64: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_64)?)?;
+    check(
+        summary_64.global_max_abs_drift_e8 == 0
+            && summary_64.portfolios.len() == 18
+            && summary_64.m_cum_ref == 327,
+        "2-tier mode must yield 18 portfolios, m_cum_ref=327, and 0 drift",
+    )?;
+    let expected = [
+        (
+            ArmId::M1Ref,
+            CapitalTier::from_usd(64),
+            6_398_844_769_i128,
+            -1_155_231_i128,
+            1_575_231_i128,
+            0_i128,
+            1_u64,
+            0_u64,
+            0_u64,
+            v_m1,
+        ),
+        (
+            ArmId::M1Ref,
+            CapitalTier::tier2000(),
+            199_983_496_700,
+            -16_503_300,
+            22_503_300,
+            0,
+            1,
+            0,
+            0,
+            v_m1,
+        ),
+        (
+            ArmId::M3Ref,
+            CapitalTier::from_usd(64),
+            6_385_151_989,
+            -14_848_011,
+            3_668_011,
+            0,
+            3,
+            0,
+            1,
+            v_m3,
+        ),
+        (
+            ArmId::M3Ref,
+            CapitalTier::tier2000(),
+            199_596_107_060,
+            -403_892_940,
+            93_092_940,
+            0,
+            3,
+            0,
+            2,
+            v_m3,
+        ),
+        (
+            ArmId::M4Ref,
+            CapitalTier::from_usd(64),
+            6_385_151_989,
+            -14_848_011,
+            3_668_011,
+            0,
+            3,
+            0,
+            1,
+            v_m3,
+        ),
+        (
+            ArmId::M4Ref,
+            CapitalTier::tier2000(),
+            199_596_107_060,
+            -403_892_940,
+            93_092_940,
+            0,
+            3,
+            0,
+            2,
+            v_m3,
+        ),
+    ];
+    for (arm, tier, w, net, fee, fund, tr_c, liq, qa, veto) in expected {
+        let p = summary_64
+            .portfolios
+            .iter()
+            .find(|x| x.arm == arm && x.tier == tier)
+            .ok_or("missing V4.1 ref 2-tier portfolio")?;
+        check(
+            p.wallet_e8 == w
+                && p.equity_mtm_e8 == w
+                && p.realized_net_e8 == net
+                && p.fees_e8 == fee
+                && p.funding_e8 == fund
+                && p.trades_closed == tr_c
+                && p.liquidations_count == liq
+                && p.queue_aborts_count == qa
+                && p.veto_breakdown == veto
+                && p.max_abs_drift_e8 == 0,
+            &format!("V4.1 Ref parity mismatch for {:?} {:?}", arm, tier),
+        )?;
+    }
+    let ref_lines_64 = fs::read_to_string(&t_64)?
+        .lines()
+        .filter(|l| l.contains("\"M1Ref\"") || l.contains("\"M3Ref\"") || l.contains("\"M4Ref\""))
+        .count();
+    check(
+        ref_lines_64 == 14,
+        &format!("expected 14 trades across M1Ref/M3Ref/M4Ref in 2-tier mode, got {ref_lines_64}"),
     )?;
     Ok(())
 }

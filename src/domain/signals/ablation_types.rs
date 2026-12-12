@@ -38,11 +38,22 @@ pub fn operable_symbol_index(symbol: &str) -> Option<usize> {
 #[serde(into = "String", try_from = "String")]
 pub struct CapitalTier(i128);
 impl CapitalTier {
-    pub const ALL: [Self; 2] = [Self::micro64(), Self::control2000()];
-    pub const fn micro64() -> Self {
-        Self(64 * SCALE_E8)
+    pub const ALL: [Self; 4] = [
+        Self::tier100(),
+        Self::tier200(),
+        Self::tier1000(),
+        Self::tier2000(),
+    ];
+    pub const fn tier100() -> Self {
+        Self(100 * SCALE_E8)
     }
-    pub const fn control2000() -> Self {
+    pub const fn tier200() -> Self {
+        Self(200 * SCALE_E8)
+    }
+    pub const fn tier1000() -> Self {
+        Self(1000 * SCALE_E8)
+    }
+    pub const fn tier2000() -> Self {
         Self(2000 * SCALE_E8)
     }
     pub const fn from_usd(usd: u64) -> Self {
@@ -56,8 +67,6 @@ impl CapitalTier {
     }
     pub fn label(self) -> String {
         match self.0 {
-            v if v == 64 * SCALE_E8 => "Micro64".into(),
-            v if v == 2000 * SCALE_E8 => "Control2000".into(),
             v if v > 0 && v % SCALE_E8 == 0 => format!("Tier{}", v / SCALE_E8),
             v => format!("TierE8_{v}"),
         }
@@ -100,16 +109,12 @@ impl From<CapitalTier> for String {
 impl TryFrom<String> for CapitalTier {
     type Error = String;
     fn try_from(s: String) -> Result<Self, Self::Error> {
-        match s.as_str() {
-            "Micro64" => Ok(Self::micro64()),
-            "Control2000" => Ok(Self::control2000()),
-            _ => s
-                .strip_prefix("Tier")
-                .and_then(|r| r.parse::<u64>().ok())
-                .filter(|&n| n >= 1)
-                .map(Self::from_usd)
-                .ok_or_else(|| format!("invalid CapitalTier '{s}'")),
-        }
+        let raw = s.strip_prefix("Tier").unwrap_or(&s);
+        raw.parse::<u64>()
+            .ok()
+            .filter(|&n| n >= 1)
+            .map(Self::from_usd)
+            .ok_or_else(|| format!("invalid CapitalTier '{s}'"))
     }
 }
 

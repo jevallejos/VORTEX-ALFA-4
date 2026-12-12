@@ -146,17 +146,17 @@ pub struct AblationSummary {
     pub global_max_abs_drift_e8: i128,
     pub portfolios: Vec<ArmMetricsSnapshot>,
     #[serde(default)]
+    pub m3_v1_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m3_v2_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
     pub m1_v1_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
     pub m1_v2_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
-    pub m1_v3_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
-    #[serde(default)]
     pub m4_v1_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
     pub m4_v2_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
-    #[serde(default)]
-    pub m4_v3_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
     pub m1_ref_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
@@ -324,12 +324,12 @@ pub fn build_ablation_summary(
         binance_trade_events: counts[4],
         malformed_lines,
         global_max_abs_drift_e8,
+        m3_v1_minus_m3_ref: df(ArmId::M3CycleV1, ArmId::M3Ref),
+        m3_v2_minus_m3_ref: df(ArmId::M3CycleV2, ArmId::M3Ref),
         m1_v1_minus_m1_ref: df(ArmId::M1CycleV1, ArmId::M1Ref),
         m1_v2_minus_m1_ref: df(ArmId::M1CycleV2, ArmId::M1Ref),
-        m1_v3_minus_m1_ref: df(ArmId::M1CycleV3, ArmId::M1Ref),
         m4_v1_minus_m4_ref: df(ArmId::M4CycleV1, ArmId::M4Ref),
         m4_v2_minus_m4_ref: df(ArmId::M4CycleV2, ArmId::M4Ref),
-        m4_v3_minus_m4_ref: df(ArmId::M4CycleV3, ArmId::M4Ref),
         m1_ref_minus_m3_ref: df(ArmId::M1Ref, ArmId::M3Ref),
         m4_ref_minus_m3_ref: df(ArmId::M4Ref, ArmId::M3Ref),
         portfolios,

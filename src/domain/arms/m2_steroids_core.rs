@@ -14,6 +14,7 @@ pub const GREEN_OPT_MIN_BIN_TFI: f64 = 0.10;
 pub const GREEN_OPT_TP_MIN_BPS: f64 = 10.0;
 pub const GREEN_OPT_TP_MAX_BPS: f64 = 16.0;
 pub const V13_MIN_ENTRY_CLIP_RATIO: f64 = 0.50;
+pub const CYCLE_MAX_ENTRY_SIGMA_60S_BPS: f64 = 120.0;
 
 /// Strict-positive oracle and score filter shared by V1.3/V4 entry policies.
 pub fn green_opt_entry_passes(
@@ -87,6 +88,7 @@ pub struct M2SteroidsConfig {
     pub min_entry_clip_ratio: f64,
     pub uses_treasury: bool,
     pub uses_pruning: bool,
+    pub max_entry_sigma_60s_bps: Option<f64>,
 }
 
 impl M2SteroidsConfig {
@@ -105,6 +107,7 @@ impl M2SteroidsConfig {
             min_entry_clip_ratio: V13_MIN_ENTRY_CLIP_RATIO,
             uses_treasury: true,
             uses_pruning: true,
+            max_entry_sigma_60s_bps: None,
         }
     }
 
@@ -126,11 +129,22 @@ impl M2SteroidsConfig {
         Self::for_arm(id, name, SymbolMask::from_count(18))
     }
 
+    /// Standard 12-pair V4 Cycle-Flush profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
+    #[must_use]
+    pub const fn standard_12_cycle(id: ArmId, name: &'static str) -> Self {
+        Self {
+            uses_treasury: false,
+            max_entry_sigma_60s_bps: Some(CYCLE_MAX_ENTRY_SIGMA_60S_BPS),
+            ..Self::standard_12(id, name)
+        }
+    }
+
     /// HiVol 12-pair V4 Cycle-Flush profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
     #[must_use]
     pub const fn hivol_12_cycle(id: ArmId, name: &'static str) -> Self {
         Self {
             uses_treasury: false,
+            max_entry_sigma_60s_bps: Some(CYCLE_MAX_ENTRY_SIGMA_60S_BPS),
             ..Self::hivol_12(id, name)
         }
     }
@@ -140,6 +154,7 @@ impl M2SteroidsConfig {
     pub const fn universe_18_cycle(id: ArmId, name: &'static str) -> Self {
         Self {
             uses_treasury: false,
+            max_entry_sigma_60s_bps: Some(CYCLE_MAX_ENTRY_SIGMA_60S_BPS),
             ..Self::universe_18(id, name)
         }
     }
@@ -183,6 +198,11 @@ impl M2SteroidsConfig {
             || (e.eta_t >= HAWKES_CRIT_ETA && e.deta_dt > 0.0 && s * e.r_signed <= 0.0)
         {
             return veto(VetoLayer::Hawkes, false);
+        }
+        if let Some(max_sig) = self.max_entry_sigma_60s_bps {
+            if !e.sigma_60s_bps.is_finite() || e.sigma_60s_bps > max_sig {
+                return veto(VetoLayer::VolCap, false);
+            }
         }
         if !fin(&[e.spread_bps, e.sigma_60s_bps, e.score_3f])
             || e.spread_bps < 0.0
