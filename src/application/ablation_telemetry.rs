@@ -1,7 +1,4 @@
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +75,8 @@ pub struct ClosedTradeRecord {
     pub qty_e8: i64,
     pub entry_px_e8: i64,
     pub exit_px_e8: i64,
+    #[serde(default)]
+    pub last_exit_px_e8: i128,
     pub gross_e8: i128,
     pub fees_e8: i128,
     pub funding_e8: i128,
@@ -87,6 +86,18 @@ pub struct ClosedTradeRecord {
     pub exit_reason: ExitReason,
     pub wallet_after_e8: i128,
     pub drift_e8: i128,
+}
+
+impl ClosedTradeRecord {
+    /// Canonical price of the final exit tranche for markout/post-close tracking (never blended VWAP).
+    #[must_use]
+    pub fn markout_ref_px_e8(&self) -> i64 {
+        if self.last_exit_px_e8 > 0 {
+            self.last_exit_px_e8.min(i128::from(i64::MAX)) as i64
+        } else {
+            self.exit_px_e8
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +210,7 @@ pub fn build_ledger_close(
             qty_e8,
             entry_px_e8: p.entry_px_e8,
             exit_px_e8,
+            last_exit_px_e8: i128::from(xpx),
             gross_e8,
             fees_e8,
             funding_e8,
@@ -286,59 +298,4 @@ pub fn build_open_positions(
     Ok(out)
 }
 
-pub fn open_jsonl(path: &Path) -> Result<BufWriter<File>, DomainError> {
-    File::create(path)
-        .map(BufWriter::new)
-        .map_err(|e| DomainError::Io(format!("create {}: {e}", path.display())))
-}
-
-pub fn open_vault_writers(dir: &Path) -> Result<[BufWriter<File>; 3], DomainError> {
-    fs::create_dir_all(dir)
-        .map_err(|e| DomainError::Io(format!("mkdir {}: {e}", dir.display())))?;
-    Ok([
-        open_jsonl(&dir.join("trades.jsonl"))?,
-        open_jsonl(&dir.join("events.jsonl"))?,
-        open_jsonl(&dir.join("regime_1m.jsonl"))?,
-    ])
-}
-
-pub fn write_jsonl_line<T: Serialize>(
-    w: &mut BufWriter<File>,
-    val: &T,
-    ctx: &str,
-) -> Result<(), DomainError> {
-    let s = serde_json::to_string(val).map_err(|e| DomainError::Io(format!("ser {ctx}: {e}")))?;
-    w.write_all(s.as_bytes())
-        .and_then(|_| w.write_all(b"\n"))
-        .and_then(|_| w.flush())
-        .map_err(|e| DomainError::Io(format!("write {ctx}: {e}")))
-}
-
-pub fn write_json_pretty_atomic<T: Serialize>(path: &Path, val: &T) -> Result<(), DomainError> {
-    let json = serde_json::to_string_pretty(val)
-        .map_err(|e| DomainError::Io(format!("ser {}: {e}", path.display())))?;
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
-    let mut f = File::create(&tmp)
-        .map_err(|e| DomainError::Io(format!("create {}: {e}", tmp.display())))?;
-    f.write_all(json.as_bytes())
-        .and_then(|_| f.write_all(b"\n"))
-        .and_then(|_| f.flush())
-        .map_err(|e| DomainError::Io(format!("write {}: {e}", tmp.display())))?;
-    drop(f);
-    for attempt in 0..10u64 {
-        let Err(e) = fs::rename(&tmp, path) else {
-            return Ok(());
-        };
-        let retry = matches!(
-            e.kind(),
-            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
-        ) || matches!(e.raw_os_error(), Some(5 | 32));
-        if retry && attempt < 9 {
-            std::thread::sleep(std::time::Duration::from_millis((attempt + 1) * 2));
-            continue;
-        }
-        let _ = fs::remove_file(&tmp);
-        return Err(DomainError::Io(format!("rename {}: {e}", path.display())));
-    }
-    Ok(())
-}
+pub use crate::application::ablation_io::*;

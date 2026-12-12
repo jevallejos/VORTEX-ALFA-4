@@ -1,13 +1,12 @@
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 pub use crate::application::ablation_forensics::{SymbolArmBreakdown, VaultSymbolRegime};
 use crate::application::{
-    ablation_forensics::SpecRegistry, ablation_hooks::ClosedTradeBundle, ablation_metrics::*,
-    ablation_policy::*, ablation_telemetry::*, ablation_vault::AblationVaultHub,
-    ablation_vault_types::*,
+    ablation_forensics::SpecRegistry, ablation_hooks::ClosedTradeBundle,
+    ablation_io::write_json_pretty_atomic, ablation_metrics::*, ablation_policy::*,
+    ablation_telemetry::*, ablation_vault::AblationVaultHub, ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, universes::ORACLE_SYMBOL, ArmPolicy};
 use crate::domain::{
@@ -218,19 +217,28 @@ pub(crate) fn build_symbol_regimes(
     spec_syms: &[String],
     sig_eng: &SignalEngine,
     bin_spread_bps: &BTreeMap<String, f64>,
+    last_mids: &[Option<i128>],
 ) -> Vec<VaultSymbolRegime> {
     let fin = |v: f64| [0.0, v][usize::from(v.is_finite())];
     let mut out = Vec::new();
     for (si, sym) in spec_syms.iter().enumerate() {
-        if mask.contains(si) && sym.as_str() != ORACLE_SYMBOL {
-            let st = sig_eng.symbol_state(sym);
-            out.push(VaultSymbolRegime {
-                symbol: sym.clone(),
-                spread_bps: fin(st.map_or(0.0, |s| s.spread_bps())),
-                sigma_60s_bps: fin(st.map_or(0.0, |s| s.sigma_60s_bps())),
-                spread_bin_bps: fin(bin_spread_bps.get(sym.as_str()).copied().unwrap_or(0.0)),
-            });
+        if !mask.contains(si) || sym.as_str() == ORACLE_SYMBOL {
+            continue;
         }
+        let st = sig_eng.symbol_state(sym);
+        let bbo = st
+            .and_then(|s| s.latest_bbo())
+            .filter(|&(b, a, _, _)| b > 0 && a >= b);
+        let mid_e8 = bbo
+            .map(|(b, a, _, _)| (i128::from(b) + i128::from(a)) >> 1)
+            .or_else(|| last_mids.get(si).copied().flatten());
+        out.push(VaultSymbolRegime {
+            symbol: sym.clone(),
+            spread_bps: fin(st.map_or(0.0, |s| s.spread_bps())),
+            sigma_60s_bps: fin(st.map_or(0.0, |s| s.sigma_60s_bps())),
+            spread_bin_bps: fin(bin_spread_bps.get(sym.as_str()).copied().unwrap_or(0.0)),
+            mid_e8,
+        });
     }
     out
 }
@@ -296,17 +304,15 @@ pub(crate) fn sync_spec_masks(
     vaults: Option<&mut AblationVaultHub>,
     policies: &[&'static dyn ArmPolicy],
 ) {
-    let sp_opt = match ev {
-        LiveEvent::Spec { symbol, .. } => specs.get(symbol),
-        _ => None,
-    };
-    if let Some(sp) = sp_opt {
-        reg.register(sp);
-        for a in arms {
-            a.active_mask = build_mask_for_list(reg.specs(), a.policy.allowed_symbols());
-        }
-        if let Some(v) = vaults {
-            v.sync_masks(reg.specs(), reg.symbols(), policies);
+    if let LiveEvent::Spec { symbol, .. } = ev {
+        if let Some(sp) = specs.get(symbol) {
+            reg.register(sp);
+            for a in arms {
+                a.active_mask = build_mask_for_list(reg.specs(), a.policy.allowed_symbols());
+            }
+            if let Some(v) = vaults {
+                v.sync_masks(reg.specs(), reg.symbols(), policies);
+            }
         }
     }
 }

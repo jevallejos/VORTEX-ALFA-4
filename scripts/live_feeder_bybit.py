@@ -368,6 +368,24 @@ class NdjsonStdout:
             self._stop_event.set()
 
 
+def emit_feeder_status(
+    out: NdjsonStdout,
+    status: str,
+    detail: str,
+    recv_ns: int | None = None,
+) -> bool:
+    ts = time.time_ns() if recv_ns is None else recv_ns
+    return out.emit(
+        {
+            "type": "feeder_status",
+            "recv_ns": ts,
+            "exch_ns": ts,
+            "status": status,
+            "detail": detail,
+        }
+    )
+
+
 class WsProtocolError(Exception):
     """Raised on invalid RFC 6455 handshake or framing."""
 
@@ -1045,6 +1063,7 @@ async def run_bybit_feed(
     health: FeederHealth,
     rtt_probe: bool,
     symbols: tuple[str, ...] | None = None,
+    emit_status: bool = False,
 ) -> None:
     """Run Bybit Linear v5 WS feed with <=10 topic batches and 20s JSON ping."""
     active_symbols = ALL_SYMBOLS if symbols is None else tuple(symbols)
@@ -1173,6 +1192,12 @@ async def run_bybit_feed(
         if time.monotonic() - conn_start >= 10.0:
             backoff = 1.0
         health.reconnect_bybit += 1
+        if emit_status:
+            emit_feeder_status(
+                out,
+                "RECONNECT",
+                f"bybit_linear reconnect={health.reconnect_bybit} backoff={backoff:.1f}s",
+            )
         if await wait_stop_or_backoff(stop_event, backoff):
             break
         backoff = min(15.0, backoff * 2.0)
@@ -1188,6 +1213,7 @@ async def run_binance_feed(
     health: FeederHealth,
     rtt_probe: bool,
     symbol_set: frozenset[str] | None = None,
+    emit_status: bool = False,
 ) -> None:
     """Run Binance Futures combined WS stream (bookTicker or aggTrade)."""
     active_set = SYMBOL_SET if symbol_set is None else symbol_set
@@ -1260,20 +1286,33 @@ async def run_binance_feed(
             health.reconnect_binance_bbo += 1
         else:
             health.reconnect_binance_trade += 1
+        if emit_status:
+            emit_feeder_status(
+                out,
+                "RECONNECT",
+                f"{name} reconnects_bbo={health.reconnect_binance_bbo} reconnects_trade={health.reconnect_binance_trade} backoff={backoff:.1f}s",
+            )
         if await wait_stop_or_backoff(stop_event, backoff):
             break
         backoff = min(15.0, backoff * 2.0)
 
 
 async def run_health_logger(
-    stop_event: asyncio.Event, health: FeederHealth, health_secs: float
+    stop_event: asyncio.Event,
+    health: FeederHealth,
+    health_secs: float,
+    out: NdjsonStdout | None = None,
+    emit_status: bool = False,
 ) -> None:
     if health_secs <= 0.0:
         return
     while not stop_event.is_set():
         if await wait_stop_or_backoff(stop_event, health_secs):
             break
-        print(health.format_line(), file=sys.stderr, flush=True)
+        line = health.format_line()
+        print(line, file=sys.stderr, flush=True)
+        if emit_status and out is not None:
+            emit_feeder_status(out, "HEALTH", line)
 
 
 async def run_deadline(stop_event: asyncio.Event, max_secs: float) -> None:
@@ -1319,6 +1358,7 @@ async def async_main(args: argparse.Namespace) -> int:
             except (ValueError, OSError):
                 pass
 
+    emit_status = not getattr(args, "no_feeder_status", False)
     ssl_ctx = ssl.create_default_context()
     tasks = [
         asyncio.create_task(
@@ -1329,6 +1369,7 @@ async def async_main(args: argparse.Namespace) -> int:
                 health,
                 args.rtt_probe,
                 active_symbols,
+                emit_status=emit_status,
             )
         ),
         asyncio.create_task(
@@ -1342,6 +1383,7 @@ async def async_main(args: argparse.Namespace) -> int:
                 health,
                 args.rtt_probe,
                 active_set,
+                emit_status=emit_status,
             )
         ),
         asyncio.create_task(
@@ -1355,10 +1397,17 @@ async def async_main(args: argparse.Namespace) -> int:
                 health,
                 args.rtt_probe,
                 active_set,
+                emit_status=emit_status,
             )
         ),
         asyncio.create_task(
-            run_health_logger(stop_event, health, args.health_secs)
+            run_health_logger(
+                stop_event,
+                health,
+                args.health_secs,
+                out=out,
+                emit_status=emit_status,
+            )
         ),
     ]
     if args.max_secs > 0.0:
@@ -1409,6 +1458,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--symbols",
         default="",
         help="Optional comma-separated symbol override (auto-includes BTCUSDT oracle).",
+    )
+    parser.add_argument(
+        "--no-feeder-status",
+        action="store_true",
+        help="Disable emitting periodic/reconnect feeder_status NDJSON events on stdout.",
     )
     return parser.parse_args(argv)
 

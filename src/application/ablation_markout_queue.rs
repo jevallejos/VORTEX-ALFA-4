@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use crate::application::ablation_telemetry::ClosedTradeRecord;
 use crate::application::ablation_vault_types::VaultEventRecord;
-use crate::domain::signals::ablation_types::{operable_symbol_index, ArmId, CapitalTier};
+use crate::domain::signals::ablation_types::{ArmId, CapitalTier};
 use crate::domain::types::{Side, BPS_PER_UNIT};
 
 pub const MARKOUT_QUEUE_CAP: usize = 8192;
@@ -34,7 +34,7 @@ impl PendingTradeMarkout {
             symbol: rec.symbol.clone(),
             side: rec.side,
             ref_ts_ns,
-            ref_px_e8: rec.exit_px_e8,
+            ref_px_e8: rec.markout_ref_px_e8(),
             horizons: [None; 4],
         }
     }
@@ -103,7 +103,7 @@ impl TradeMarkoutQueue {
         rec: &ClosedTradeRecord,
         ref_ts_ns: i64,
     ) -> Option<VaultEventRecord> {
-        let si = sym_idx.or_else(|| operable_symbol_index(&rec.symbol))?;
+        let si = sym_idx?;
         self.push(PendingTradeMarkout::new(si, trade_id, rec, ref_ts_ns))
     }
 
@@ -142,21 +142,27 @@ impl TradeMarkoutQueue {
             return Vec::new();
         }
         let mut completed = Vec::new();
-        let old = std::mem::take(&mut self.queue);
-        for item in old {
-            if item.horizons.iter().all(Option::is_some) {
-                completed.push(item.into_event(now_ns, true));
-            } else {
-                self.queue.push_back(item);
+        let n = self.queue.len();
+        for _ in 0..n {
+            if let Some(item) = self.queue.pop_front() {
+                if item.horizons.iter().all(Option::is_some) {
+                    completed.push(item.into_event(now_ns, true));
+                } else {
+                    self.queue.push_back(item);
+                }
             }
+        }
+        if self.queue.is_empty() && self.queue.capacity() > 1024 {
+            self.queue.shrink_to(256);
         }
         completed
     }
 
     /// Drains all remaining items at EOF, leaving unelapsed horizons as `None` (`null` in JSON).
     pub fn drain_eof(&mut self, eof_ts_ns: i64) -> Vec<VaultEventRecord> {
-        let mut out = Vec::with_capacity(self.queue.len());
-        while let Some(item) = self.queue.pop_front() {
+        let old = std::mem::take(&mut self.queue);
+        let mut out = Vec::with_capacity(old.len());
+        for item in old {
             let completed = item.horizons.iter().all(Option::is_some);
             out.push(item.into_event(eof_ts_ns, completed));
         }

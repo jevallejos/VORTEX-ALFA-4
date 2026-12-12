@@ -210,6 +210,9 @@ pub(crate) fn abort_resting_queue_if_needed(
             .flatten()
     })?;
     let cancelled = fifo.cancel_entries_for_symbol(s, ts.0, ts.1) as u64;
+    if cancelled == 0 {
+        return None;
+    }
     ledger.queue_aborts_count += cancelled;
     Some((reason, cancelled))
 }

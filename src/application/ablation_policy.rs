@@ -7,7 +7,7 @@ use crate::application::{
 use crate::domain::arms::{ArmPolicy, SymbolMask, TpPlacementMode};
 use crate::domain::cycle_flush::CycleFlushEvent;
 use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_signals::SymbolMicroState;
+use crate::domain::signals::ablation_signals::{SignalEngine, SymbolMicroState};
 use crate::domain::signals::ablation_types::*;
 use crate::domain::types::BPS_PER_UNIT;
 use {ExitReason::*, OrderIntent::*};
@@ -15,6 +15,7 @@ use {ExitReason::*, OrderIntent::*};
 pub type BboMap = BTreeMap<String, (i64, i64)>;
 pub type SpecMap = BTreeMap<String, InstrumentSpecE8>;
 pub type Ts = (i64, i64);
+pub(crate) type FillMkt<'a> = (&'a SpecMap, &'a BboMap, &'a SpecRegistry, &'a SignalEngine);
 type Bbo = Option<(i64, i64)>;
 type SpecOpt<'a> = Option<&'a InstrumentSpecE8>;
 type Res<T> = Result<T, DomainError>;
@@ -78,7 +79,10 @@ impl ArmRuntime {
             self.ledger.treasury_snapshot(),
         );
         let mut b = self.forensics.finalize_close(rec, tsnp, rule);
-        b.vault_locked_e8 = self.ledger.vault_locked_e8();
+        let l = &self.ledger;
+        b.vault_locked_e8 = l.vault_locked_e8();
+        b.compound_e8 = l.w_op_e8().saturating_sub(l.initial_wallet_e8).max(0);
+        b.effective_clip_e8 = l.effective_clip_e8();
         b
     }
 
@@ -116,15 +120,18 @@ impl ArmRuntime {
 
     pub(crate) fn fills(
         &mut self,
-        si: usize,
         fs: &[FillReport],
-        spm: &SpecMap,
-        cx: (Bbo, i64, f64),
+        mkt: FillMkt<'_>,
+        ex_ns: i64,
         out: &mut Vec<ClosedTradeBundle>,
     ) -> Res<()> {
-        let (bbo, ex, sg) = cx;
+        let (spm, books, sreg, sig_eng) = mkt;
         for f in fs {
-            let (s, t, ts) = (&f.symbol, f.fill_recv_ns, (f.fill_recv_ns, ex));
+            let (s, t, ts) = (&f.symbol, f.fill_recv_ns, (f.fill_recv_ns, ex_ns));
+            let f_bbo = books.get(s).copied();
+            let f_sg = sig_eng
+                .symbol_state(s)
+                .map_or(15.0, |st| st.sigma_60s_bps());
             let prev = self.ledger.realized_net_e8()?;
             match f.intent {
                 Entry => {
@@ -135,11 +142,13 @@ impl ArmRuntime {
                     self.pruning
                         .on_entry_fill(s, first, &self.ledger, &mut self.taker_sent);
                     self.forensics.on_entry_fill(s, t, first);
-                    self.markouts.push(si, t, sd, px);
+                    if let Some(f_si) = sreg.index_of(s) {
+                        self.markouts.push(f_si, t, sd, px);
+                    }
                     if !self.is_flushing(s) {
                         if let (Some(sp), Some(p)) = (spm.get(s), self.ledger.positions.get(s)) {
                             let rt = (&mut self.fifo, &mut self.green_tp, &mut self.forensics);
-                            place_entry_tp(self.policy, p, q, rt, (sg, bbo, Some(sp), ts));
+                            place_entry_tp(self.policy, p, q, rt, (f_sg, f_bbo, Some(sp), ts));
                         }
                     }
                 }
@@ -156,12 +165,8 @@ impl ArmRuntime {
                         self.on_closed(s, rec, ts, out);
                     } else if let Some(p) = self.ledger.positions.get(s).filter(|_| sync) {
                         let rt = (&mut self.fifo, &mut self.green_tp, &mut self.forensics);
-                        sync_unified_tp_after_partial_exit(
-                            self.policy,
-                            p,
-                            rt,
-                            (sg, bbo, spm.get(s), ts),
-                        );
+                        let cx = (f_sg, f_bbo, spm.get(s), ts);
+                        sync_unified_tp_after_partial_exit(self.policy, p, rt, cx);
                     }
                 }
             }

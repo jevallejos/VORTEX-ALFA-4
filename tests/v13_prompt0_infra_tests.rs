@@ -1041,7 +1041,8 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 VaultEventRecord::FeederStatus { .. }
                 | VaultEventRecord::VaultSweep { .. }
                 | VaultEventRecord::PruneAction { .. }
-                | VaultEventRecord::CycleFlush { .. } => {}
+                | VaultEventRecord::CycleFlush { .. }
+                | VaultEventRecord::PostCloseUpdate { .. } => {}
             }
         }
         check(

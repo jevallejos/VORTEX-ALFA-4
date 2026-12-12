@@ -2,11 +2,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::ablation_hooks::ClosedTradeBundle;
 use crate::application::ablation_metrics::extract_tier_vault_fields;
-use crate::application::ablation_pruning::{PruneEvent, PruneRule};
+pub use crate::application::ablation_vault_events::*;
 pub use crate::application::ablation_vault_summary::*;
-use crate::domain::cycle_flush::{CycleFlushEvent, CycleFlushTelemetry, CycleFlushVariant};
+use crate::domain::cycle_flush::CycleFlushTelemetry;
 use crate::domain::signals::ablation_types::*;
-use crate::domain::treasury::{TreasurySnapshot, TreasurySweepEvent};
+use crate::domain::treasury::TreasurySnapshot;
 use crate::domain::types::Side;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -20,6 +20,8 @@ pub struct VaultTradeRecord {
     pub qty_e8: i64,
     pub entry_px_e8: i64,
     pub exit_px_e8: i64,
+    #[serde(default)]
+    pub last_exit_px_e8: i128,
     pub signal_ts_ns: i64,
     pub order_sent_ts_ns: i64,
     pub first_fill_ts_ns: i64,
@@ -78,6 +80,7 @@ impl VaultTradeRecord {
             qty_e8: r.qty_e8,
             entry_px_e8: r.entry_px_e8,
             exit_px_e8: r.exit_px_e8,
+            last_exit_px_e8: r.last_exit_px_e8,
             signal_ts_ns: f.signal_ts_ns,
             order_sent_ts_ns: f.order_sent_ts_ns,
             first_fill_ts_ns: f.first_fill_ts_ns,
@@ -115,168 +118,19 @@ impl VaultTradeRecord {
             sinking_fund_after_e8: t.map_or(0, |x| x.sinking_fund_e8),
             vault_pending_e8: t.map_or(0, |x| x.vault_pending_e8),
             vault_locked_e8: t.map_or(b.vault_locked_e8, |x| x.vault_locked_e8),
-            compound_e8: t.map_or(0, |x| x.compound_e8),
-            effective_clip_e8: t.map_or_else(|| r.tier.target_clip_e8(), |x| x.effective_clip_e8),
+            compound_e8: t.map_or(b.compound_e8, |x| x.compound_e8),
+            effective_clip_e8: t.map_or_else(
+                || {
+                    if b.effective_clip_e8 > 0 {
+                        b.effective_clip_e8
+                    } else {
+                        r.tier.target_clip_e8()
+                    }
+                },
+                |x| x.effective_clip_e8,
+            ),
             treasury_phase: t.map_or_else(|| "None".to_string(), |x| x.phase.as_str().to_string()),
             prune_rule: b.prune_rule.as_str().to_string(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "event_type", rename_all = "snake_case")]
-pub enum VaultEventRecord {
-    QueueAbort {
-        ts_ns: i64,
-        arm: ArmId,
-        tier: CapitalTier,
-        symbol: String,
-        reason: QueueAbortReason,
-        cancelled_orders: u64,
-    },
-    Liquidation {
-        ts_ns: i64,
-        arm: ArmId,
-        tier: CapitalTier,
-        symbol: String,
-        side: Side,
-        qty_e8: i64,
-        entry_px_e8: i64,
-        mark_px_e8: i64,
-        margin_lost_e8: i64,
-        net_e8: i64,
-        trade_id: u64,
-    },
-    FundingSettlement {
-        ts_ns: i64,
-        arm: ArmId,
-        tier: CapitalTier,
-        symbol: String,
-        funding_rate: f64,
-        mark_price_e8: i64,
-        funding_cost_e8: i64,
-        cumulative_position_funding_e8: i64,
-    },
-    MarkoutUpdate {
-        ts_ns: i64,
-        arm: ArmId,
-        tier: CapitalTier,
-        trade_id: u64,
-        symbol: String,
-        side: Side,
-        ref_ts_ns: i64,
-        ref_px_e8: i64,
-        markout_1s_bps: Option<f64>,
-        markout_5s_bps: Option<f64>,
-        markout_15s_bps: Option<f64>,
-        markout_60s_bps: Option<f64>,
-        completed: bool,
-    },
-    FeederStatus {
-        ts_ns: i64,
-        arm: ArmId,
-        status: String,
-        detail: String,
-    },
-    VaultSweep {
-        ts_ns: i64,
-        arm: ArmId,
-        tier: CapitalTier,
-        amount_e8: i128,
-        op_wallet_after_e8: i128,
-        vault_pending_after_e8: i128,
-        vault_locked_after_e8: i128,
-        phase_after: String,
-    },
-    PruneAction {
-        ts_ns: i64,
-        arm: ArmId,
-        tier: CapitalTier,
-        symbol: String,
-        side: Side,
-        rule: PruneRule,
-        action: String,
-        cost_e8: i128,
-        fill_ratio: f64,
-        age_secs: f64,
-        mae_bps: f64,
-        dist_liq_pct: f64,
-        sinking_fund_e8: i128,
-    },
-    CycleFlush {
-        ts_ns: i64,
-        arm: ArmId,
-        tier: CapitalTier,
-        variant: CycleFlushVariant,
-        cycle_num: u64,
-        cycle_elapsed_secs: f64,
-        g_cycle_e8: i128,
-        actual_red_cost_e8: i128,
-        net_post_e8: i128,
-        vault_transfer_e8: i128,
-        capital_retained_e8: i128,
-        op_wallet_after_e8: i128,
-        vault_locked_after_e8: i128,
-        reds_closed: usize,
-        maker_fills: u64,
-        taker_fills: u64,
-        theta_pct: f64,
-        ratio_pct: f64,
-        drift_e8: i128,
-    },
-}
-
-impl VaultEventRecord {
-    pub fn from_sweep(arm: ArmId, tier: CapitalTier, ev: &TreasurySweepEvent) -> Self {
-        Self::VaultSweep {
-            ts_ns: ev.ts_ns,
-            arm,
-            tier,
-            amount_e8: ev.amount_e8,
-            op_wallet_after_e8: ev.op_wallet_after_e8,
-            vault_pending_after_e8: ev.vault_pending_after_e8,
-            vault_locked_after_e8: ev.vault_locked_after_e8,
-            phase_after: ev.phase_after.as_str().to_string(),
-        }
-    }
-    pub fn from_prune(arm: ArmId, tier: CapitalTier, ev: &PruneEvent) -> Self {
-        Self::PruneAction {
-            ts_ns: ev.ts_ns,
-            arm,
-            tier,
-            symbol: ev.symbol.clone(),
-            side: ev.side,
-            rule: ev.rule,
-            action: ev.action.to_string(),
-            cost_e8: ev.cost_e8,
-            fill_ratio: ev.fill_ratio,
-            age_secs: ev.age_secs,
-            mae_bps: ev.mae_bps,
-            dist_liq_pct: ev.dist_liq_pct,
-            sinking_fund_e8: ev.sinking_fund_e8,
-        }
-    }
-    pub fn from_cycle_flush(arm: ArmId, tier: CapitalTier, ev: &CycleFlushEvent) -> Self {
-        Self::CycleFlush {
-            ts_ns: ev.ts_ns,
-            arm,
-            tier,
-            variant: ev.variant,
-            cycle_num: ev.cycle_num,
-            cycle_elapsed_secs: ev.cycle_elapsed_secs,
-            g_cycle_e8: ev.g_cycle_e8,
-            actual_red_cost_e8: ev.actual_red_cost_e8,
-            net_post_e8: ev.net_post_e8,
-            vault_transfer_e8: ev.vault_transfer_e8,
-            capital_retained_e8: ev.capital_retained_e8,
-            op_wallet_after_e8: ev.op_wallet_after_e8,
-            vault_locked_after_e8: ev.vault_locked_after_e8,
-            reds_closed: ev.reds_closed,
-            maker_fills: ev.maker_fills,
-            taker_fills: ev.taker_fills,
-            theta_pct: ev.theta_pct,
-            ratio_pct: ev.ratio_pct,
-            drift_e8: ev.drift_e8,
         }
     }
 }

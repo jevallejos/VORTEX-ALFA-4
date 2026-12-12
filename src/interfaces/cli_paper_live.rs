@@ -3,11 +3,10 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde::Serialize;
-
 use crate::application::ablation_runner::{AblationRunner, AblationSummary, ClosedTradeRecord};
+use crate::application::ablation_telemetry::{write_jsonl_buffered, write_jsonl_line};
 use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_types::CapitalTier;
+use crate::domain::signals::ablation_types::{CapitalTier, LiveEvent};
 use crate::domain::types::SCALE_E8;
 use crate::infrastructure::live_ndjson_reader::LiveNdjsonReader;
 use crate::interfaces::cli::{take_arg, write_json_pretty};
@@ -119,20 +118,6 @@ fn ensure_parent_dir(path: &Path) -> Result<(), DomainError> {
     Ok(())
 }
 
-fn write_jsonl_line<T: Serialize>(
-    writer: &mut BufWriter<File>,
-    value: &T,
-    ctx: &str,
-) -> Result<(), DomainError> {
-    let line = serde_json::to_string(value)
-        .map_err(|e| DomainError::Io(format!("serialize {ctx}: {e}")))?;
-    writer
-        .write_all(line.as_bytes())
-        .and_then(|_| writer.write_all(b"\n"))
-        .and_then(|_| writer.flush())
-        .map_err(|e| DomainError::Io(format!("write {ctx}: {e}")))
-}
-
 pub fn run_paper_live_ablation(args: &[String]) -> Result<String, DomainError> {
     let cfg = parse_args(args)?;
     ensure_parent_dir(&cfg.out_jsonl)?;
@@ -160,15 +145,29 @@ pub fn run_paper_live_ablation(args: &[String]) -> Result<String, DomainError> {
     let mut pulses_written: u64 = 0;
 
     while let Some(ev) = reader.next_event()? {
-        let mut on_trade = |tr: &ClosedTradeRecord| -> Result<(), DomainError> {
-            if let Some(tw) = trades_writer.as_mut() {
-                write_jsonl_line(tw, tr, "trade")?;
+        if let LiveEvent::FeederStatus {
+            recv_ns,
+            ref status,
+            ref detail,
+            ..
+        } = ev
+        {
+            runner.record_feeder_status(recv_ns, status, detail)?;
+        } else {
+            let mut on_trade = |tr: &ClosedTradeRecord| -> Result<(), DomainError> {
+                if let Some(tw) = trades_writer.as_mut() {
+                    write_jsonl_buffered(tw, tr, "trade")?;
+                }
+                Ok(())
+            };
+            if let Some(pulse) = runner.process_event_with(&ev, &mut on_trade)? {
+                write_jsonl_line(&mut pulse_writer, &pulse, "pulse")?;
+                if let Some(tw) = trades_writer.as_mut() {
+                    tw.flush()
+                        .map_err(|e| DomainError::Io(format!("flush trades: {e}")))?;
+                }
+                pulses_written = pulses_written.saturating_add(1);
             }
-            Ok(())
-        };
-        if let Some(pulse) = runner.process_event_with(&ev, &mut on_trade)? {
-            write_jsonl_line(&mut pulse_writer, &pulse, "pulse")?;
-            pulses_written = pulses_written.saturating_add(1);
         }
         if cfg
             .max_secs
@@ -183,7 +182,7 @@ pub fn run_paper_live_ablation(args: &[String]) -> Result<String, DomainError> {
 
     let summary = runner.finish_with(reader.malformed_lines(), &mut |tr| {
         if let Some(tw) = trades_writer.as_mut() {
-            write_jsonl_line(tw, tr, "trade")?;
+            write_jsonl_buffered(tw, tr, "trade")?;
         }
         Ok(())
     })?;

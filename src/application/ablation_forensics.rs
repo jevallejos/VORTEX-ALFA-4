@@ -32,6 +32,8 @@ pub struct VaultSymbolRegime {
     pub spread_bps: f64,
     pub sigma_60s_bps: f64,
     pub spread_bin_bps: f64,
+    #[serde(default)]
+    pub mid_e8: Option<i128>,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -80,6 +82,10 @@ pub struct ClosedTradeBundle {
     pub prune_rule: PruneRule,
     #[serde(default)]
     pub vault_locked_e8: i128,
+    #[serde(default)]
+    pub compound_e8: i128,
+    #[serde(default)]
+    pub effective_clip_e8: i128,
 }
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -186,6 +192,8 @@ impl ForensicTracker {
             treasury,
             prune_rule,
             vault_locked_e8: 0,
+            compound_e8: 0,
+            effective_clip_e8: 0,
         }
     }
 }
@@ -327,5 +335,6 @@ pub(crate) fn ingest_runner_event(
             }
         }
         LiveEvent::OracleTrade { .. } => counts[4] += 1,
+        LiveEvent::FeederStatus { .. } => {}
     }
 }

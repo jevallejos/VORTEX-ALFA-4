@@ -201,15 +201,65 @@ pub enum LiveEvent {
         price_e8: i64,
         qty_e8: i64,
     },
+    #[serde(rename = "feeder_status", alias = "FeederStatus")]
+    FeederStatus {
+        recv_ns: i64,
+        #[serde(default)]
+        exch_ns: i64,
+        status: String,
+        #[serde(default)]
+        detail: String,
+    },
 }
-macro_rules! impl_ev_meta {
-    ($($v:ident),+) => { impl LiveEvent {
-        pub const fn recv_ns(&self) -> i64 { match self { $(Self::$v { recv_ns, .. } => *recv_ns),+ } }
-        pub const fn exch_ns(&self) -> i64 { match self { $(Self::$v { exch_ns, .. } => *exch_ns),+ } }
-        pub fn symbol(&self) -> &str { match self { $(Self::$v { symbol, .. } => symbol.as_str()),+ } }
-    } };
+
+impl LiveEvent {
+    #[must_use]
+    pub const fn recv_ns(&self) -> i64 {
+        match self {
+            Self::Spec { recv_ns, .. }
+            | Self::BookL2 { recv_ns, .. }
+            | Self::Trade { recv_ns, .. }
+            | Self::FundingTick { recv_ns, .. }
+            | Self::OracleBbo { recv_ns, .. }
+            | Self::OracleTrade { recv_ns, .. }
+            | Self::FeederStatus { recv_ns, .. } => *recv_ns,
+        }
+    }
+
+    #[must_use]
+    pub const fn exch_ns(&self) -> i64 {
+        match self {
+            Self::Spec { exch_ns, .. }
+            | Self::BookL2 { exch_ns, .. }
+            | Self::Trade { exch_ns, .. }
+            | Self::FundingTick { exch_ns, .. }
+            | Self::OracleBbo { exch_ns, .. }
+            | Self::OracleTrade { exch_ns, .. } => *exch_ns,
+            Self::FeederStatus {
+                recv_ns, exch_ns, ..
+            } => {
+                if *exch_ns > 0 {
+                    *exch_ns
+                } else {
+                    *recv_ns
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn symbol(&self) -> &str {
+        match self {
+            Self::Spec { symbol, .. }
+            | Self::BookL2 { symbol, .. }
+            | Self::Trade { symbol, .. }
+            | Self::FundingTick { symbol, .. }
+            | Self::OracleBbo { symbol, .. }
+            | Self::OracleTrade { symbol, .. } => symbol.as_str(),
+            Self::FeederStatus { .. } => "",
+        }
+    }
 }
-impl_ev_meta!(Spec, BookL2, Trade, FundingTick, OracleBbo, OracleTrade);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EntrySignal {
