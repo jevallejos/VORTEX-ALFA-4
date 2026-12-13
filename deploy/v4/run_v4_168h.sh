@@ -5,11 +5,9 @@ MAX_SECS="${VORTEX_MAX_SECS:-604800}"
 HEALTH_SECS="${VORTEX_HEALTH_SECS:-60}"
 PULSE_SECS="${VORTEX_PULSE_SECS:-60}"
 RTT_MS="${VORTEX_RTT_MS:-4.0}"
-TIERS="${VORTEX_TIERS:-64,500,2000}"
+TIERS="${VORTEX_TIERS:-100,200,1000,2000}"
 VAULT_DIR="${VORTEX_VAULT_DIR:-data_local/vault_v4_168h}"
-OUT_JSONL="${VORTEX_OUT_JSONL:-data_local/v4_168h_events.jsonl}"
 SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
-TRADES_JSONL="${VORTEX_TRADES_JSONL:-data_local/v4_168h_trades.jsonl}"
 UNIVERSE="${VORTEX_UNIVERSE:-v4}"
 BIN="${VORTEX_BIN:-./target/release/vortex-alfa}"
 FEEDER="${VORTEX_FEEDER:-scripts/live_feeder_bybit.py}"
@@ -29,9 +27,7 @@ if ! command -v "$PY" >/dev/null 2>&1 && [ ! -x "$PY" ]; then
 fi
 
 mkdir -p data_local "$VAULT_DIR" \
-    "$(dirname "$OUT_JSONL")" \
-    "$(dirname "$SUMMARY_JSON")" \
-    "$(dirname "$TRADES_JSONL")"
+    "$(dirname "$SUMMARY_JSON")"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vortex-alfa4-168h.XXXXXX")"
 FIFO_PATH="${TMP_DIR}/feeder.ndjson.fifo"
@@ -89,9 +85,8 @@ fi
     --pulse-secs "$PULSE_SECS" \
     --tiers "$TIERS" \
     --vault-dir "$VAULT_DIR" \
-    --out-jsonl "$OUT_JSONL" \
+    --out-jsonl /dev/null \
     --summary-json "$SUMMARY_JSON" \
-    --trades-jsonl "$TRADES_JSONL" \
     < "$FIFO_PATH" &
 ENGINE_PID=$!
 

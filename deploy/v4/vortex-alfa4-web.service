@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4 Loopback Cycle-Flush Web Observatory (127.0.0.1:8794)
+Description=VORTEX-ALFA-4.1 Loopback Cycle-Flush Web Observatory (127.0.0.1:8794)
 After=vortex-alfa4-168h.service
 Wants=vortex-alfa4-168h.service
 
@@ -12,11 +12,12 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=VORTEX_VAULT_DIR=data_local/vault_v4_168h
 Environment=VORTEX_WEB_PORT=8794
+Environment="MALLOC_ARENA_MAX=2"
 ExecStart=/bin/bash /home/ubuntu/vortex-alfa-4/deploy/v4/run_v4_web.sh
 Nice=15
 IOSchedulingClass=idle
-MemoryHigh=200M
-MemoryMax=300M
+MemoryHigh=160M
+MemoryMax=256M
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

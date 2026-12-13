@@ -1,4 +1,4 @@
-"""Observational tracker for the V4 Micro64 ($64 -> $95, +48.44%) milestone."""
+"""Observational tracker for the V4.1 Tier100 ($100 -> $150, +50.00%) milestone."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import E8_F, MICRO64_W0_E8, TARGET_95_E8, V4_ARMS, norm_tier_or_empty
+from . import E8_F, GOAL_START_USD, GOAL_TARGET_USD, V4_ARMS, norm_tier_or_empty
 
 
 def fmt_utc(ts_ns: int) -> str:
@@ -16,55 +16,53 @@ def fmt_utc(ts_ns: int) -> str:
     return datetime.fromtimestamp(ts_ns / 1e9, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
 
 
-def compress_series(points: list[dict[str, Any]], max_points: int = 300) -> list[dict[str, Any]]:
-    """Deterministically downsample an MTM series preserving endpoints, peak, and first >= $95."""
-    if max_points <= 0:
-        return []
-    if len(points) <= max_points:
-        return list(points)
-    pts = sorted(points, key=lambda p: int(p.get("ts_ns") or 0))
-    n = len(pts)
-    peak_idx = max(range(n), key=lambda i: float(pts[i].get("e_mtm_usd") or 0.0))
-    hit_idx = next((i for i, p in enumerate(pts) if float(p.get("e_mtm_usd") or 0.0) >= 95.0), None)
+def _fmt_utc_s(ts_s: int) -> str:
+    if ts_s <= 0:
+        return "-"
+    return datetime.fromtimestamp(float(ts_s), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+
+
+def _pick_keep_indices(n: int, peak_idx: int, hit_idx: int | None, max_points: int) -> list[int]:
     mandatory = [0, n - 1, peak_idx] + ([hit_idx] if hit_idx is not None else [])
     if max_points < 4:
-        picked = list(dict.fromkeys(mandatory))[:max_points]
-        return [pts[i] for i in sorted(picked)]
+        return sorted(list(dict.fromkeys(mandatory))[:max_points])
     keep = set(mandatory)
     grid = [round(k * (n - 1) / (max_points - 1)) for k in range(max_points)]
     candidates = [idx for idx in dict.fromkeys(grid) if idx not in keep]
     need = max_points - len(keep)
-    if len(candidates) > need:
-        extra = [candidates[int(j * len(candidates) / need)] for j in range(need)]
-    else:
-        extra = candidates
+    extra = [candidates[int(j * len(candidates) / need)] for j in range(need)] if len(candidates) > need else candidates
     keep.update(extra)
-    return [pts[i] for i in sorted(keep)]
+    return sorted(keep)
 
 
-def _read_regime_records(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
+def compress_compact_series(points: list[tuple[int, float]], max_points: int = 300) -> list[tuple[int, float]]:
+    """Deterministically downsample (ts_s, e_mtm_usd) tuples preserving endpoints, peak, and first >= $150."""
+    if max_points <= 0:
         return []
-    out: list[dict[str, Any]] = []
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
-            for ln in fh:
-                s = ln.strip()
-                if not s:
-                    continue
-                try:
-                    obj = json.loads(s)
-                except ValueError:
-                    continue
-                if isinstance(obj, dict):
-                    out.append(obj)
-    except OSError:
+    if len(points) <= max_points:
+        return list(points)
+    pts = sorted(points, key=lambda p: p[0])
+    n = len(pts)
+    peak_idx = max(range(n), key=lambda i: pts[i][1])
+    hit_idx = next((i for i, p in enumerate(pts) if p[1] >= GOAL_TARGET_USD), None)
+    return [pts[i] for i in _pick_keep_indices(n, peak_idx, hit_idx, max_points)]
+
+
+def compress_series(points: list[dict[str, Any]], max_points: int = 300) -> list[dict[str, Any]]:
+    """Deterministically downsample an MTM dict series preserving endpoints, peak, and first >= $150."""
+    if max_points <= 0:
         return []
-    return out
+    if len(points) <= max_points:
+        return list(points)
+    pts = sorted(points, key=lambda p: int(p.get("ts_ns") or (int(p.get("ts_s") or 0) * 1_000_000_000)))
+    n = len(pts)
+    peak_idx = max(range(n), key=lambda i: float(pts[i].get("e_mtm_usd") or 0.0))
+    hit_idx = next((i for i, p in enumerate(pts) if float(p.get("e_mtm_usd") or 0.0) >= GOAL_TARGET_USD), None)
+    return [pts[i] for i in _pick_keep_indices(n, peak_idx, hit_idx, max_points)]
 
 
-def micro64_point_from_tier(ts_ns: int, tr: dict[str, Any]) -> dict[str, Any]:
-    """Build normalized Micro64 MTM point dict from a regime_1m tier or snapshot dict."""
+def tier100_compact_from_tier(ts_ns: int, tr: dict[str, Any]) -> tuple[int, float]:
+    """Return compact (ts_s, e_mtm_usd) from a regime_1m tier or snapshot dict without double-counting."""
     op_w = int(tr.get("wallet_e8") or 0)
     upnl = int(tr["upnl_e8"]) if tr.get("upnl_e8") is not None else int(tr.get("unrealized_pnl_e8") or 0)
     cf = tr.get("cycle_flush") if isinstance(tr.get("cycle_flush"), dict) else {}
@@ -74,97 +72,134 @@ def micro64_point_from_tier(ts_ns: int, tr: dict[str, Any]) -> dict[str, Any]:
     else:
         vl = max(0, int(tr.get("equity_mtm_e8") or 0) - op_w - upnl)
     e_tot = op_w + upnl + vl
-    return {"ts_ns": ts_ns, "utc": fmt_utc(ts_ns), "e_mtm_usd": round(e_tot / E8_F, 4), "e_tot_e8": e_tot, "op_wallet_e8": op_w, "upnl_e8": upnl, "vault_locked_e8": vl}
+    return (ts_ns // 1_000_000_000, round(e_tot / E8_F, 4))
 
 
-def _extract_micro64_points(items: list[dict[str, Any]]) -> list[tuple[int, int, int, int, int]]:
-    """Return sorted deduplicated tuples (ts_ns, e_tot_e8, op_w_e8, upnl_e8, vl_e8)."""
-    by_ts: dict[int, tuple[int, int, int, int, int]] = {}
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        ts_ns = int(item.get("ts_ns") or 0)
-        if "e_mtm_usd" in item:
-            e_tot = int(item["e_tot_e8"]) if "e_tot_e8" in item else round(float(item["e_mtm_usd"]) * E8_F)
-            op_w = int(item["op_wallet_e8"]) if "op_wallet_e8" in item else e_tot
-            by_ts[ts_ns] = (ts_ns, e_tot, op_w, int(item.get("upnl_e8") or 0), int(item.get("vault_locked_e8") or 0))
-            continue
-        for tr in item.get("tiers") or ():
-            if isinstance(tr, dict) and norm_tier_or_empty(tr.get("tier")) == "Micro64":
-                pt = micro64_point_from_tier(ts_ns, tr)
-                by_ts[ts_ns] = (ts_ns, pt["e_tot_e8"], pt["op_wallet_e8"], pt["upnl_e8"], pt["vault_locked_e8"])
-                break
-    return [by_ts[k] for k in sorted(by_ts)]
+def _stream_tier100_compact(path: Path) -> list[tuple[int, float]]:
+    """Stream regime_1m.jsonl line-by-line into bounded compact (ts_s, e_mtm_usd) tuples."""
+    if not path.is_file():
+        return []
+    pts: list[tuple[int, float]] = []
+    try:
+        with path.open("rb") as fh:
+            for raw_ln in fh:
+                s = raw_ln.decode("utf-8", errors="replace").strip()
+                if not s:
+                    continue
+                try:
+                    obj = json.loads(s)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                ts_ns = int(obj.get("ts_ns") or 0)
+                for tr in obj.get("tiers") or ():
+                    if isinstance(tr, dict) and norm_tier_or_empty(tr.get("tier")) == "Tier100":
+                        pt = tier100_compact_from_tier(ts_ns, tr)
+                        if pts and pt[0] == pts[-1][0]:
+                            pts[-1] = pt
+                        else:
+                            pts.append(pt)
+                        if len(pts) > 600:
+                            pts = compress_compact_series(pts, 300)
+                        break
+    except OSError:
+        return []
+    return compress_compact_series(pts, 300)
 
 
-def _live_micro64_tuple(live: dict[str, Any]) -> tuple[int, int, int, int, int]:
-    ts_ns = int(live.get("ts_ns") or 0)
-    op_w = int(live["op_wallet_e8"]) if "op_wallet_e8" in live else round(float(live.get("op_wallet_usd") or live.get("wallet_usd") or 0.0) * E8_F)
-    upnl = int(live["upnl_e8"]) if "upnl_e8" in live else round(float(live.get("upnl_usd") or 0.0) * E8_F)
-    vl = int(live["vault_locked_e8"]) if "vault_locked_e8" in live else round(float(live.get("vault_locked_usd") or 0.0) * E8_F)
+def _normalize_compact_points(raw_items: list[Any]) -> list[tuple[int, float]]:
+    """Normalize cached compact tuples (or dicts) into sorted deduplicated (ts_s, e_mtm_usd)."""
+    by_ts: dict[int, float] = {}
+    for item in raw_items:
+        if isinstance(item, (tuple, list)) and len(item) >= 2:
+            ts_s = int(item[0] or 0)
+            by_ts[ts_s] = round(float(item[1]), 4)
+        elif isinstance(item, dict):
+            if "e_mtm_usd" in item:
+                ts_s = int(item["ts_s"]) if item.get("ts_s") is not None else int(item.get("ts_ns") or 0) // 1_000_000_000
+                by_ts[ts_s] = round(float(item["e_mtm_usd"]), 4)
+            else:
+                ts_ns = int(item.get("ts_ns") or 0)
+                for tr in item.get("tiers") or ():
+                    if isinstance(tr, dict) and norm_tier_or_empty(tr.get("tier")) == "Tier100":
+                        ts_s, val = tier100_compact_from_tier(ts_ns, tr)
+                        by_ts[ts_s] = val
+                        break
+    return [(k, by_ts[k]) for k in sorted(by_ts)]
+
+
+def _live_tier100_metrics(live: dict[str, Any]) -> tuple[int, float, float, float, float]:
+    ts_s = int(live.get("ts_ns") or 0) // 1_000_000_000
+    op_w = int(live["op_wallet_e8"]) / E8_F if "op_wallet_e8" in live else float(live.get("op_wallet_usd") or live.get("wallet_usd") or 0.0)
+    upnl = int(live["upnl_e8"]) / E8_F if "upnl_e8" in live else float(live.get("upnl_usd") or 0.0)
+    vl = int(live["vault_locked_e8"]) / E8_F if "vault_locked_e8" in live else float(live.get("vault_locked_usd") or 0.0)
     if "e_total_mtm_e8" in live:
-        e_tot = int(live["e_total_mtm_e8"])
+        e_tot = int(live["e_total_mtm_e8"]) / E8_F
     elif "e_total_mtm_usd" in live:
-        e_tot = round(float(live["e_total_mtm_usd"]) * E8_F)
+        e_tot = float(live["e_total_mtm_usd"])
     else:
         e_tot = op_w + upnl + vl
-    return (ts_ns, e_tot, op_w, upnl, vl)
+    return (ts_s, round(e_tot, 4), round(op_w, 4), round(upnl, 4), round(vl, 4))
 
 
-def compute_goal_64_to_95(
+def compute_goal_100_to_150(
     vault_dir: Path | None,
     latest_portfolios: dict[tuple[str, str], dict[str, Any]],
-    regime_cache: dict[str, list[dict[str, Any]]] | None = None,
+    tier100_cache: dict[str, list[tuple[int, float]]] | None = None,
 ) -> dict[str, Any]:
-    """Compute observational $64 -> $95 (+48.44%) Micro64 progress across all 9 V4 arms."""
+    """Compute observational $100 -> $150 (+50.00%) Tier100 progress across all 9 V4.1 arms."""
     arms_out: list[dict[str, Any]] = []
+    target_delta = GOAL_TARGET_USD - GOAL_START_USD
     for arm, vdir, short, label, tr_on, _, cyc_var in V4_ARMS:
-        if regime_cache is not None and (arm in regime_cache or vdir in regime_cache):
-            raw_items = regime_cache.get(arm) if arm in regime_cache else (regime_cache.get(vdir) or [])
+        if tier100_cache is not None and (arm in tier100_cache or vdir in tier100_cache):
+            raw_pts = tier100_cache.get(arm) if arm in tier100_cache else (tier100_cache.get(vdir) or [])
+            pts = _normalize_compact_points(raw_pts)
         elif vault_dir is not None:
-            raw_items = _read_regime_records(vault_dir / vdir / "regime_1m.jsonl")
+            pts = _stream_tier100_compact(vault_dir / vdir / "regime_1m.jsonl")
         else:
-            raw_items = []
+            pts = []
 
-        pts = _extract_micro64_points(raw_items)
-        live = latest_portfolios.get((arm, "Micro64"))
+        live = latest_portfolios.get((arm, "Tier100"))
         if live is not None:
-            l_ts, l_tot, l_op, l_upnl, l_vl = _live_micro64_tuple(live)
+            l_ts, l_tot, l_op, l_upnl, l_vl = _live_tier100_metrics(live)
             if l_ts > 0:
                 if not pts or l_ts > pts[-1][0]:
-                    pts.append((l_ts, l_tot, l_op, l_upnl, l_vl))
+                    pts.append((l_ts, l_tot))
                 elif l_ts == pts[-1][0]:
-                    pts[-1] = (l_ts, l_tot, l_op, l_upnl, l_vl)
+                    pts[-1] = (l_ts, l_tot)
             if l_ts == 0 or not pts or l_ts >= pts[-1][0]:
-                cur_tot, cur_op, cur_upnl, cur_vl = l_tot, l_op, l_upnl, l_vl
+                cur_usd, cur_op, cur_upnl, cur_vl = l_tot, l_op, l_upnl, l_vl
             else:
-                _, cur_tot, cur_op, cur_upnl, cur_vl = pts[-1]
+                cur_usd = pts[-1][1]
+                cur_op, cur_upnl, cur_vl = cur_usd, 0.0, 0.0
         elif pts:
-            _, cur_tot, cur_op, cur_upnl, cur_vl = pts[-1]
+            cur_usd = pts[-1][1]
+            cur_op, cur_upnl, cur_vl = cur_usd, 0.0, 0.0
         else:
-            cur_tot, cur_op, cur_upnl, cur_vl = MICRO64_W0_E8, MICRO64_W0_E8, 0, 0
+            cur_usd, cur_op, cur_upnl, cur_vl = GOAL_START_USD, GOAL_START_USD, 0.0, 0.0
 
+        comp_pts = compress_compact_series(pts, max_points=300)
         series = [
-            {"ts_ns": t, "utc": fmt_utc(t), "e_mtm_usd": round(tot / E8_F, 4)}
-            for t, tot, _, _, _ in pts
+            {"ts_ns": t * 1_000_000_000, "ts_s": t, "utc": _fmt_utc_s(t), "e_mtm_usd": v}
+            for t, v in comp_pts
         ]
-        cur_usd = cur_tot / E8_F
-        peak_e8 = max([tot for _, tot, _, _, _ in pts] + [cur_tot])
-        first_hit_ts = next((t for t, tot, _, _, _ in pts if t > 0 and tot >= TARGET_95_E8), None)
-        first_hit_utc = fmt_utc(first_hit_ts) if first_hit_ts is not None else None
-        delta_usd = cur_usd - 64.0
-        pct_from_64 = (delta_usd / 64.0) * 100.0
-        progress_pct = max(-100.0, min(999.0, (delta_usd / 31.0) * 100.0))
-        remaining_usd = max(0.0, 95.0 - cur_usd)
-        hit_95 = cur_usd >= 95.0 or first_hit_utc is not None
+        peak_usd = max([v for _, v in pts] + [cur_usd])
+        first_hit_ts = next((t for t, v in pts if t > 0 and v >= GOAL_TARGET_USD), None)
+        first_hit_utc = _fmt_utc_s(first_hit_ts) if first_hit_ts is not None else None
+        delta_usd = cur_usd - GOAL_START_USD
+        pct_from_100 = (delta_usd / GOAL_START_USD) * 100.0
+        progress_pct = max(-100.0, min(999.0, (delta_usd / target_delta) * 100.0))
+        remaining_usd = max(0.0, GOAL_TARGET_USD - cur_usd)
+        hit_150 = cur_usd >= GOAL_TARGET_USD or first_hit_utc is not None
 
         eta_hours: float | None = None
-        if not hit_95 and len(pts) >= 2:
-            elapsed_h = (pts[-1][0] - pts[0][0]) / 3.6e12
-            if elapsed_h >= 0.25 and cur_usd > 64.0:
-                rate_per_hour = (cur_usd - 64.0) / elapsed_h
+        if not hit_150 and len(pts) >= 2:
+            elapsed_h = (pts[-1][0] - pts[0][0]) / 3600.0
+            if elapsed_h >= 0.25 and cur_usd > GOAL_START_USD:
+                rate_per_hour = (cur_usd - GOAL_START_USD) / elapsed_h
                 if rate_per_hour > 0.0:
-                    eta_hours = round((95.0 - cur_usd) / rate_per_hour, 2)
+                    eta_hours = round((GOAL_TARGET_USD - cur_usd) / rate_per_hour, 2)
 
         arms_out.append({
             "arm": arm,
@@ -173,18 +208,18 @@ def compute_goal_64_to_95(
             "treasury_enabled": tr_on,
             "cycle_variant": cyc_var,
             "current_e_mtm_usd": round(cur_usd, 4),
-            "op_wallet_usd": round(cur_op / E8_F, 4),
-            "upnl_usd": round(cur_upnl / E8_F, 4),
-            "vault_locked_usd": round(cur_vl / E8_F, 4),
-            "peak_e_mtm_usd": round(peak_e8 / E8_F, 4),
-            "delta_from_64_usd": round(delta_usd, 4),
-            "pct_from_64": round(pct_from_64, 4),
+            "op_wallet_usd": round(cur_op, 4),
+            "upnl_usd": round(cur_upnl, 4),
+            "vault_locked_usd": round(cur_vl, 4),
+            "peak_e_mtm_usd": round(peak_usd, 4),
+            "delta_from_100_usd": round(delta_usd, 4),
+            "pct_from_100": round(pct_from_100, 4),
             "progress_pct": round(progress_pct, 2),
             "remaining_usd": round(remaining_usd, 4),
-            "hit_95": hit_95,
-            "first_hit_95_utc": first_hit_utc,
+            "hit_150": hit_150,
+            "first_hit_150_utc": first_hit_utc,
             "eta_hours": eta_hours,
-            "mtm_series": compress_series(series, max_points=300),
+            "mtm_series": series,
         })
 
-    return {"start_usd": 64.0, "target_usd": 95.0, "target_pct": 48.44, "arms": arms_out}
+    return {"start_usd": GOAL_START_USD, "target_usd": GOAL_TARGET_USD, "target_pct": 50.0, "tier": "Tier100", "arms": arms_out}

@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4 168h Cycle-Flush Ablation Engine (24 Symbols, 9 Arms, 3 Tiers, 9 Vaults)
+Description=VORTEX-ALFA-4.1 168h Cycle-Flush Ablation Engine (24 Symbols, 9 Arms, 4 Tiers = 36 Portfolios, 9 Vaults)
 After=network-online.target
 Wants=network-online.target
 

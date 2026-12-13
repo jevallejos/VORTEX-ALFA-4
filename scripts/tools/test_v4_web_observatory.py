@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Offline HTTP & HTML integration suite for the VORTEX-ALFA-4 9-Vault Web Observatory.
+"""Offline HTTP, HTML & bounded-RAM integration suite for the VORTEX-ALFA-4.1 9-Vault Web Observatory.
 
 Verifies:
 - CLI --port 8794 default, --vault-dir, and --offline-klines flags
-- Rich 9-vault x 3-tier (Micro64, Tier500, Control2000) live ThreadingHTTPServer endpoints:
+- Rich 9-vault x 4-tier (Tier100, Tier200, Tier1000, Tier2000 = 36 portfolios) live ThreadingHTTPServer endpoints:
   /, /legacy, /health, /api/status, /api/audit, /api/audit?format=text,
   /api/vault/<arm>/{trades,events,fifo}, /api/klines, /api/trades
-- Option A+ 1.75% / 3.50% bounds on Ref arms, live cycle_flush telemetry & event filtering,
-  8 causal differentials x 3 tiers = 24, anti-double-count E_total_MTM = OpWallet + uPnL + VaultLocked,
-  strict HTTP 400 rejection on aggregate ALL/Todos queries
-- HTML audit on / & /legacy: 9 arms in <select>, zero ALL/Todos, zero external CDNs,
-  <canvas> elements, no stale 1.25%/2.50% text, no legacy -tg unit text
-- Release binary 24-symbol --tiers 64,500,2000 E2E -> live Web Observatory verification
+- V4.1 contracts: M_cum=327, t_crit=4.1691, goal_100_to_150, 32 differentials, Option A+ 1.75%/3.50%,
+  cycle_op_gain_e8 / liq_debt_e8 / debt_paid_e8 / babies_spared / vetoes.vol_cap / feeder_health /
+  post_close_summary / mid_e8_coverage, anti-double-count E_total_MTM = OpWallet + uPnL + VaultLocked,
+  strict HTTP 400 on ALL/Todos and purged V4.0 tokens
+- HTML audit on / & /legacy: 9 V4.1 arms, 4 tiers, zero ALL/Todos, zero external CDNs,
+  <canvas> elements, 0 purged V4.0 tokens
+- Bounded RAM & streaming ingestion (tracemalloc < 25 MiB on 5k trades / 25k queue_abort /
+  5k post_close_update / 2.5k regime_1m x 24 syms) + /api/status 2.0s cache TTL + stat invalidation
+- Release binary 24-symbol --tiers 100,200,1000,2000 E2E -> live Web Observatory + PilotStateStore
 
 Pure Python 3 stdlib (`unittest`). Zero network calls.
 """
@@ -20,13 +23,14 @@ from __future__ import annotations
 
 from http.server import ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+import tracemalloc
 import unittest
 import urllib.error
 import urllib.request
@@ -40,12 +44,33 @@ for _d in (SCRIPTS_DIR, TOOLS_DIR):
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 
+import live_feeder_bybit as feeder  # noqa: E402
 import vortex_paper_ablation_web as web  # noqa: E402
-from web_observatory import CAUSAL_DIFF_PAIRS, E8, M_CUM_V4, V4_ARMS, V4_DEFAULT_TIERS  # noqa: E402
+from web_observatory import (  # noqa: E402
+    CAUSAL_DIFF_PAIRS, E8, GOAL_START_USD, GOAL_TARGET_USD,
+    M_CUM_V4, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS,
+)
+from web_observatory.klines_cache import _iter_jsonl_tail  # noqa: E402
 from test_v4_integration import _make_24_symbol_tape, _release_binary  # noqa: E402
 
 
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_LEGACY_V40_REGEXES = tuple(
+    re.compile(r"\b" + tok + r"\b")
+    for tok in (
+        "Micro" + "64",
+        "Tier" + "500",
+        "Control" + "2000",
+        "M1Cycle" + "V3",
+        "M4Cycle" + "V3",
+        "CycleFlush" + "V3",
+        "ARM" + "ED",
+        "DIS" + "ARMED",
+        "EXECUTING_" + "MAKER",
+        "entry_" + "freeze",
+        "r_min_" + "pct",
+    )
+)
 
 
 def _http_get(base_url: str, path: str) -> tuple[int, str, bytes]:
@@ -58,11 +83,11 @@ def _http_get(base_url: str, path: str) -> tuple[int, str, bytes]:
 
 
 def _tier_w0_usd(tier: str) -> int:
-    return {"Micro64": 64, "Tier500": 500, "Control2000": 2000}[tier]
+    return {"Tier100": 100, "Tier200": 200, "Tier1000": 1000, "Tier2000": 2000}[tier]
 
 
 def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
-    """Populate realistic 9-vault x 3-tier JSONL + latest_state telemetry without network."""
+    """Populate realistic 9-vault x 4-tier V4.1 JSONL + latest_state telemetry without network."""
     base_ns = 1_770_000_000_000_000_000
     snapshots: list[dict] = []
     open_positions: list[dict] = []
@@ -72,18 +97,27 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
         ap.mkdir(parents=True, exist_ok=True)
         tier_regimes: list[dict] = []
         tr_lines: list[str] = []
-        ev_lines: list[str] = []
+        ev_lines: list[str] = [
+            json.dumps(
+                {
+                    "event_type": "feeder_status",
+                    "ts_ns": base_ns + 50_000_000_000 + arm_idx,
+                    "arm": arm,
+                    "status": "RECONNECT" if arm_idx == 0 else "HEALTH",
+                    "detail": "bybit_linear=ok binance_bbo=ok",
+                }
+            )
+        ]
 
         for t_idx, tier in enumerate(V4_DEFAULT_TIERS):
             w0_e8 = _tier_w0_usd(tier) * E8
-            if arm == "M1CycleV3" and tier == "Micro64":
-                # Deliberate anti-double-count case: OpWallet=$70, uPnL=$10, VaultLocked=$20 -> E_MTM=$100
-                op_w_e8 = 70 * E8
+            if arm == "M1CycleV1" and tier == "Tier100":
+                # Deliberate anti-double-count case: OpWallet=$120, uPnL=$10, VaultLocked=$20 -> E_MTM=$150 (hit $150!)
+                op_w_e8 = 120 * E8
                 upnl_e8 = 10 * E8
                 vl_e8 = 20 * E8
-                # Deliberately inflated snapshot field to verify store recomputes Op + uPnL + VL cleanly
                 raw_eq_snap_e8 = 999 * E8
-                w_op_e8 = 72 * E8
+                w_op_e8 = 125 * E8
             else:
                 op_w_e8 = w0_e8 + (arm_idx + 1) * 50_000_000
                 upnl_e8 = (t_idx + 1) * 25_000_000
@@ -95,17 +129,18 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
             if cyc_var:
                 cyc_obj = {
                     "variant": cyc_var,
-                    "cycle_state": "ARMED" if arm == "M1CycleV3" else ("HOLDING_POST_24H" if tier == "Micro64" else "LOCKED_24H"),
+                    "cycle_state": "WATCHING" if arm == "M1CycleV1" else "LOCKED_24H",
                     "cycle_elapsed_h": 26.5 + arm_idx * 0.25,
-                    "cycle_realized_net_e8": 450_000_000,
+                    "cycle_op_gain_e8": 450_000_000,
+                    "liq_debt_e8": 50_000_000 if (arm == "M1CycleV1" and tier == "Tier100") else 0,
+                    "debt_paid_e8": 25_000_000 if (arm == "M1CycleV1" and tier == "Tier100") else 0,
+                    "babies_spared": 3 if tier == "Tier100" else 0,
                     "g_min_e8": (w0_e8 * 10) // 100,
-                    "red_positions_count": 1 if tier == "Micro64" else 0,
-                    "red_close_cost_e8": 40_000_000 if tier == "Micro64" else 0,
-                    "ratio_pct": 8.88 if tier == "Micro64" else 0.0,
+                    "red_positions_count": 1 if tier == "Tier100" else 0,
+                    "red_close_cost_e8": 40_000_000 if tier == "Tier100" else 0,
+                    "ratio_pct": 8.88 if tier == "Tier100" else 0.0,
                     "theta_pct": 12.50,
-                    "r_min_bps": 720 if cyc_var == "V3" else None,
-                    "entry_freeze": (arm == "M1CycleV3" and tier == "Micro64"),
-                    "cycles_completed": 2 if tier == "Micro64" else 1,
+                    "cycles_completed": 2 if tier == "Tier100" else 1,
                     "limbo_hours": 0.75 if arm == "M1CycleV1" else 0.0,
                     "w_op_e8": w_op_e8,
                     "vault_locked_e8": vl_e8,
@@ -127,12 +162,12 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
                 "win_rate": 3.0 / float(4 + arm_idx),
                 "avg_win_usd": 0.45,
                 "avg_loss_usd": -0.12,
-                "active_slots": 1 if tier == "Micro64" else 0,
-                "active_longs": 1 if tier == "Micro64" else 0,
+                "active_slots": 1 if tier == "Tier100" else 0,
+                "active_longs": 1 if tier == "Tier100" else 0,
                 "active_shorts": 0,
                 "resting_entries": 0,
                 "zombies_open": 0,
-                "liquidations_count": 1 if arm == "M1Ref" and tier == "Tier500" else 0,
+                "liquidations_count": 1 if arm == "M1Ref" and tier == "Tier200" else 0,
                 "queue_aborts_count": 2,
                 "tranche_collapse_count": 0,
                 "skipped_min_notional_count": 0,
@@ -150,7 +185,15 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
                 "sinking_fund_e8": 25_000_000 if tr_on else 0,
                 "vault_pending_e8": 5_000_000 if tr_on else 0,
                 "sweeps_count": 2 if tr_on else 0,
-                "veto_breakdown": {"oracle": 4, "hawkes": 1, "friction": 2, "btc_guard": 0, "slot_cap": 0, "imbalance_penalty": 0},
+                "veto_breakdown": {
+                    "oracle": 4,
+                    "hawkes": 1,
+                    "friction": 2,
+                    "vol_cap": 7,
+                    "btc_guard": 0,
+                    "slot_cap": 0,
+                    "imbalance_penalty": 0,
+                },
             }
             if cyc_obj is not None:
                 snap_row["cycle_flush"] = cyc_obj
@@ -191,7 +234,7 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
                         "first_fill_ts_ns": close_ts - 45_000_000_000,
                         "close_ts_ns": close_ts,
                         "hold_ns": 45_000_000_000,
-                        "fill_ratio": 0.85 if tier != "Micro64" else 1.0,
+                        "fill_ratio": 0.85 if tier != "Tier100" else 1.0,
                         "is_stub_fill": False,
                         "gross_e8": 20_000_000,
                         "fee_in_e8": -200_000,
@@ -227,6 +270,38 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
                     }
                 )
             )
+            ev_lines.append(
+                json.dumps(
+                    {
+                        "event_type": "post_close_update",
+                        "ts_ns": close_ts + 300_000_000_000,
+                        "arm": arm,
+                        "tier": tier,
+                        "trade_id": tid,
+                        "symbol": "SOLUSDT",
+                        "side": "Long",
+                        "ref_ts_ns": close_ts,
+                        "ref_px_e8": 100 * E8 + 20_000_000,
+                        "post_mfe_bps": 11.5,
+                        "post_mae_bps": -2.5,
+                        "hit_maker_p8": "up",
+                        "completed": True,
+                    }
+                )
+            )
+            ev_lines.append(
+                json.dumps(
+                    {
+                        "event_type": "queue_abort",
+                        "ts_ns": close_ts - 10_000_000_000,
+                        "arm": arm,
+                        "tier": tier,
+                        "symbol": "SOLUSDT",
+                        "reason": "PriceDrift",
+                        "cancelled_orders": 2,
+                    }
+                )
+            )
             if cyc_var:
                 ev_lines.append(
                     json.dumps(
@@ -239,14 +314,17 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
                             "cycle_num": 1,
                             "cycle_elapsed_secs": 93_600.0,
                             "g_cycle_e8": 450_000_000,
+                            "cycle_op_gain_e8": 450_000_000,
                             "actual_red_cost_e8": 40_000_000,
                             "net_post_e8": 410_000_000,
-                            "vault_transfer_e8": 185_000_000,
-                            "capital_retained_e8": 225_000_000,
+                            "liq_debt_e8": 50_000_000 if tier == "Tier100" else 0,
+                            "debt_paid_e8": 25_000_000 if tier == "Tier100" else 0,
+                            "vault_transfer_e8": 192_500_000,
+                            "capital_retained_e8": 192_500_000,
                             "op_wallet_after_e8": op_w_e8,
                             "vault_locked_after_e8": vl_e8,
                             "reds_closed": 1,
-                            "maker_fills": 1,
+                            "babies_spared": 3 if tier == "Tier100" else 0,
                             "taker_fills": 0,
                             "theta_pct": 12.5,
                             "ratio_pct": 8.88,
@@ -274,7 +352,7 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
         open_positions.append(
             {
                 "arm": arm,
-                "tier": "Micro64",
+                "tier": "Tier100",
                 "symbol": "SOLUSDT",
                 "side": "Long",
                 "qty_e8": 200_000_000,
@@ -298,8 +376,8 @@ def _seed_rich_9_vault_fixture(vault_dir: Path) -> None:
                     "tiers": tier_regimes,
                     "btc_u_bps": 0.4,
                     "symbols": [
-                        {"symbol": "SOLUSDT", "mark_px_e8": (100 + pseq * 2) * E8, "bin_spread_bps": 1.0},
-                        {"symbol": "1000PEPEUSDT", "mark_px_e8": 1_234 + pseq * 5, "bin_spread_bps": 2.0},
+                        {"symbol": "SOLUSDT", "mid_e8": (100 + pseq * 2) * E8, "spread_bin_bps": 1.0},
+                        {"symbol": "1000PEPEUSDT", "mid_e8": 1_234 + pseq * 5, "spread_bin_bps": 2.0},
                     ],
                 }
             )
@@ -338,7 +416,7 @@ class TestV4WebObservatory(unittest.TestCase):
         self.assertTrue(args_v4.offline_klines)
         self.assertEqual(args_v4.port, 8794)
 
-    def test_live_9_vault_3_tier_http_endpoints_and_html_audit(self) -> None:
+    def test_live_9_vault_4_tier_http_endpoints_and_html_audit(self) -> None:
         with tempfile.TemporaryDirectory(prefix="va4_web_obs_") as tmp:
             vdir = Path(tmp) / "vault_v4"
             _seed_rich_9_vault_fixture(vdir)
@@ -356,50 +434,95 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertEqual(json.loads(body), {"ok": True})
 
-                # 2. /api/status (9x3=27 portfolios, 8x3=24 diffs, Option A+ 1.75%/3.50%, cycle_flush, anti-double-count)
+                # 2. /api/status (9x4=36 portfolios, 8x4=32 diffs, goal_100_to_150, feeder_health, post_close, mid_e8)
                 code, _ct, body = _http_get(base_url, "/api/status")
                 self.assertEqual(code, 200)
                 st = json.loads(body)
                 self.assertEqual(st["status"], "PULSE")
-                self.assertEqual(st["m_cum"], 321)
-                self.assertEqual(st["m_cum_ref"], 321)
-                self.assertAlmostEqual(st["t_crit"], 4.1649, places=4)
-                self.assertEqual(st["active_tiers"], ["Micro64", "Tier500", "Control2000"])
+                self.assertEqual(st["m_cum"], 327)
+                self.assertEqual(st["m_cum_ref"], 327)
+                self.assertAlmostEqual(st["t_crit"], 4.1691, places=4)
+                self.assertEqual(st["active_tiers"], ["Tier100", "Tier200", "Tier1000", "Tier2000"])
                 self.assertEqual(st["global_max_abs_drift_e8"], 0)
-                self.assertEqual(len(st["portfolios"]), 27)
+                self.assertEqual(len(st["portfolios"]), 36)
                 self.assertEqual(len(st["heatmap"]), 9)
-                self.assertEqual(len(st["heatmap_9x3"]), 9)
+                self.assertNotIn("heatmap_9x3", st)
                 for row in st["heatmap"]:
-                    self.assertEqual(len(row["cells"]), 3)
-                self.assertEqual(len(st["differentials"]), len(CAUSAL_DIFF_PAIRS) * 3)
-                self.assertEqual(len(st["differentials"]), 24)
+                    self.assertEqual(len(row["cells"]), 4)
+                self.assertEqual(len(st["differentials"]), len(CAUSAL_DIFF_PAIRS) * 4)
+                self.assertEqual(len(st["differentials"]), 32)
 
-                # Anti-double-count & Option A+ bounds
+                goal = st["goal_100_to_150"]
+                self.assertEqual(goal["start_usd"], GOAL_START_USD)
+                self.assertEqual(goal["target_usd"], GOAL_TARGET_USD)
+                self.assertEqual(goal["tier"], "Tier100")
+                self.assertEqual(len(goal["arms"]), 9)
+                m1_goal = next(a for a in goal["arms"] if a["arm"] == "M1CycleV1")
+                self.assertAlmostEqual(m1_goal["current_e_mtm_usd"], 150.0, places=4)
+                self.assertTrue(m1_goal["hit_150"])
+
+                self.assertGreaterEqual(st["feeder_health"]["events_count"], 1)
+                self.assertEqual(st["feeder_health"]["reconnects_count"], 1)
+                self.assertEqual(st["post_close_summary"]["total"], 36)
+                self.assertEqual(st["post_close_summary"]["completed"], 36)
+                self.assertEqual(st["mid_e8_coverage"]["coverage_pct"], 100.0)
+                self.assertEqual(len(st["vaults_health"]), 9)
+                for vh in st["vaults_health"]:
+                    for req_k in (
+                        "post_close_count", "queue_abort_count", "mid_e8_present",
+                        "mid_e8_total", "feeder_status_count", "feeder_reconnects",
+                    ):
+                        self.assertIn(req_k, vh)
+                    self.assertEqual(vh["post_close_count"], 4)
+                    self.assertEqual(vh["queue_abort_count"], 4)
+                    self.assertEqual(vh["mid_e8_present"], vh["mid_e8_total"])
+                    self.assertEqual(vh["feeder_status_count"], 1)
+
+                # Anti-double-count, V4.1 CycleFlush fields, vol_cap veto, Option A+ bounds
                 by_key = {(p["arm"], p["tier"]): p for p in st["portfolios"]}
-                m1_v3_64 = by_key[("M1CycleV3", "Micro64")]
-                self.assertAlmostEqual(m1_v3_64["op_wallet_usd"], 70.0, places=4)
-                self.assertAlmostEqual(m1_v3_64["upnl_usd"], 10.0, places=4)
-                self.assertAlmostEqual(m1_v3_64["vault_locked_usd"], 20.0, places=4)
-                self.assertAlmostEqual(m1_v3_64["e_total_mtm_usd"], 100.0, places=4)
-                self.assertEqual(m1_v3_64["cycle_state"], "ARMED")
-                self.assertTrue(m1_v3_64["entry_freeze"])
-                self.assertIsNotNone(m1_v3_64["cycle_flush"])
-                self.assertAlmostEqual(m1_v3_64["theta_pct"], 12.50, places=2)
-                self.assertAlmostEqual(m1_v3_64["ratio_pct"], 8.88, places=2)
-                self.assertAlmostEqual(m1_v3_64["r_min_pct"], 7.20, places=2)
+                for p in st["portfolios"]:
+                    for req_k in (
+                        "cycle_op_gain_e8", "cycle_op_gain_usd", "liq_debt_e8", "liq_debt_usd",
+                        "debt_paid_e8", "debt_paid_usd", "babies_spared", "ratio_pct", "theta_pct",
+                        "cycles_completed", "vault_locked_e8", "limbo_hours",
+                    ):
+                        self.assertIn(req_k, p)
+                    self.assertIn("vol_cap", p["vetoes"])
+                    self.assertEqual(p["vetoes"]["vol_cap"], 7)
+                    self.assertNotIn("entry_" + "freeze", p)
+                    self.assertNotIn("r_min_" + "pct", p)
 
-                m1_ref_64 = by_key[("M1Ref", "Micro64")]
-                self.assertEqual(m1_ref_64["b_mid_e8"], (m1_ref_64["w_op_e8"] * 175) // 10_000)
-                self.assertEqual(m1_ref_64["b_max_e8"], (m1_ref_64["w_op_e8"] * 350) // 10_000)
+                m1_v1_100 = by_key[("M1CycleV1", "Tier100")]
+                self.assertAlmostEqual(m1_v1_100["op_wallet_usd"], 120.0, places=4)
+                self.assertAlmostEqual(m1_v1_100["upnl_usd"], 10.0, places=4)
+                self.assertAlmostEqual(m1_v1_100["vault_locked_usd"], 20.0, places=4)
+                self.assertAlmostEqual(m1_v1_100["e_total_mtm_usd"], 150.0, places=4)
+                self.assertEqual(m1_v1_100["cycle_state"], "WATCHING")
+                self.assertAlmostEqual(m1_v1_100["cycle_op_gain_usd"], 4.5, places=4)
+                self.assertAlmostEqual(m1_v1_100["liq_debt_usd"], 0.5, places=4)
+                self.assertAlmostEqual(m1_v1_100["debt_paid_usd"], 0.25, places=4)
+                self.assertEqual(m1_v1_100["babies_spared"], 3)
+                self.assertAlmostEqual(m1_v1_100["theta_pct"], 12.50, places=2)
+                self.assertAlmostEqual(m1_v1_100["ratio_pct"], 8.88, places=2)
+                self.assertAlmostEqual(m1_v1_100["limbo_hours"], 0.75, places=2)
+
+                m1_ref_100 = by_key[("M1Ref", "Tier100")]
+                self.assertEqual(m1_ref_100["b_mid_e8"], (m1_ref_100["w_op_e8"] * 175) // 10_000)
+                self.assertEqual(m1_ref_100["b_max_e8"], (m1_ref_100["w_op_e8"] * 350) // 10_000)
 
                 # 3. /api/audit (JSON + text)
                 code, _ct, body = _http_get(base_url, "/api/audit")
                 self.assertEqual(code, 200)
                 aud = json.loads(body)
                 self.assertEqual(aud["classification"], "DIAGNOSTIC_ABLATION_ONLY")
-                self.assertEqual(aud["m_cum"], 321)
-                self.assertEqual(len(aud["differentials"]), 24)
+                self.assertEqual(aud["m_cum"], 327)
+                self.assertAlmostEqual(aud["t_crit"], 4.1691, places=4)
+                self.assertEqual(len(aud["differentials"]), 32)
                 self.assertEqual(len(aud["vaults_health"]), 9)
+                self.assertIn("goal_100_to_150", aud)
+                self.assertIn("feeder_health", aud)
+                self.assertIn("post_close_summary", aud)
+                self.assertIn("mid_e8_coverage", aud)
                 self.assertEqual(
                     set(aud["server_health"]["services"].keys()),
                     {"vortex-alfa4-168h.service", "vortex-alfa4-web.service", "vortex-alfa4-tg.service"},
@@ -408,36 +531,43 @@ class TestV4WebObservatory(unittest.TestCase):
                 code, _ct, body = _http_get(base_url, "/api/audit?format=text")
                 self.assertEqual(code, 200)
                 aud_txt = body.decode("utf-8")
-                self.assertIn("=== VORTEX-ALFA-4 FORENSIC AUDIT (DIAGNOSTIC_ABLATION_ONLY) ===", aud_txt)
+                self.assertIn("=== VORTEX-ALFA-4.1 FORENSIC AUDIT (DIAGNOSTIC_ABLATION_ONLY) ===", aud_txt)
                 self.assertIn("vortex-alfa4-tg.service", aud_txt)
-                self.assertIn("MATRIZ 27 PORTAFOLIOS (9 BRAZOS x 3 TIERS)", aud_txt)
+                self.assertIn("MATRIZ 36 PORTAFOLIOS (9 BRAZOS x 4 TIERS)", aud_txt)
                 for arm, *_ in V4_ARMS:
                     self.assertIn(arm, aud_txt)
 
                 # 4. /api/vault/<arm>/{trades,events,fifo} & /api/klines & /api/trades
-                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV3/trades?tier=Micro64")
+                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV1/trades?tier=Tier100")
                 self.assertEqual(code, 200)
                 tr_res = json.loads(body)
-                self.assertEqual(tr_res["arm"], "M1CycleV3")
-                self.assertEqual(tr_res["tier"], "Micro64")
+                self.assertEqual(tr_res["arm"], "M1CycleV1")
+                self.assertEqual(tr_res["tier"], "Tier100")
                 self.assertEqual(tr_res["total_matched"], 1)
                 self.assertAlmostEqual(tr_res["items"][0]["markout_15s_bps"], 2.2, places=2)
 
-                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV3/events?tier=Micro64&event_type=cycle_flush")
+                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV1/events?tier=Tier100&event_type=cycle_flush")
                 self.assertEqual(code, 200)
                 ev_res = json.loads(body)
-                self.assertEqual(ev_res["arm"], "M1CycleV3")
+                self.assertEqual(ev_res["arm"], "M1CycleV1")
                 self.assertEqual(ev_res["total_matched"], 1)
                 self.assertEqual(ev_res["items"][0]["event_type"], "cycle_flush")
-                self.assertEqual(ev_res["items"][0]["variant"], "V3")
+                self.assertEqual(ev_res["items"][0]["variant"], "V1")
 
-                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV3/fifo")
+                # Discarded queue_abort / post_close_update keep counts while returning empty items
+                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV1/events?tier=Tier100&event_type=queue_abort")
+                self.assertEqual(code, 200)
+                qa_res = json.loads(body)
+                self.assertEqual(qa_res["total_matched"], 1)
+                self.assertEqual(qa_res["items"], [])
+
+                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV1/fifo")
                 self.assertEqual(code, 200)
                 fifo_res = json.loads(body)
-                self.assertEqual(fifo_res["arm"], "M1CycleV3")
-                self.assertEqual([t["tier"] for t in fifo_res["tiers"]], ["Micro64", "Tier500", "Control2000"])
+                self.assertEqual(fifo_res["arm"], "M1CycleV1")
+                self.assertEqual([t["tier"] for t in fifo_res["tiers"]], ["Tier100", "Tier200", "Tier1000", "Tier2000"])
 
-                code, _ct, body = _http_get(base_url, "/api/klines?symbol=SOLUSDT&interval=5m&arm=M1CycleV3&tier=Micro64")
+                code, _ct, body = _http_get(base_url, "/api/klines?symbol=SOLUSDT&interval=5m&arm=M1CycleV1&tier=Tier100")
                 self.assertEqual(code, 200)
                 kl = json.loads(body)
                 self.assertEqual(kl["source"], "vault_offline_fallback")
@@ -445,30 +575,40 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertIsNotNone(kl["overlays"]["open_position"])
                 self.assertAlmostEqual(kl["overlays"]["entry_px"], 100.0, places=4)
 
-                code, _ct, body = _http_get(base_url, "/api/trades?arm=M4CycleV1&tier=Tier500")
+                code, _ct, body = _http_get(base_url, "/api/trades?arm=M4CycleV1&tier=Tier200")
                 self.assertEqual(code, 200)
                 g_tr = json.loads(body)
                 self.assertEqual(g_tr["arm"], "M4CycleV1")
-                self.assertEqual(g_tr["tier"], "Tier500")
+                self.assertEqual(g_tr["tier"], "Tier200")
                 self.assertEqual(g_tr["total_matched"], 1)
 
-                # 5. Strict HTTP 400 on ALL/Todos across all scoped endpoints
+                # 5. Strict HTTP 400 on ALL/Todos and purged V4.0 arm/tier tokens
+                purged_arm1 = "M1Cycle" + "V3"
+                purged_arm2 = "M4Cycle" + "V3"
+                purged_tier1 = "Micro" + "64"
+                purged_tier2 = "Tier" + "500"
+                purged_tier3 = "Control" + "2000"
                 bad_urls = (
-                    "/api/vault/ALL/trades?tier=Micro64",
-                    "/api/vault/Todos/trades?tier=Micro64",
-                    "/api/vault/M1CycleV3/trades?tier=ALL",
-                    "/api/vault/M1CycleV3/trades?tier=Todos",
-                    "/api/vault/M1CycleV3/trades?tier=Micro64&symbol=ALL",
-                    "/api/vault/M1CycleV3/trades?tier=Micro64&reason=Todos",
-                    "/api/vault/M1CycleV3/events?tier=ALL",
-                    "/api/vault/M1CycleV3/events?tier=Micro64&event_type=Todos",
+                    "/api/vault/ALL/trades?tier=Tier100",
+                    "/api/vault/Todos/trades?tier=Tier100",
+                    "/api/vault/M1CycleV1/trades?tier=ALL",
+                    "/api/vault/M1CycleV1/trades?tier=Todos",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&symbol=ALL",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&reason=Todos",
+                    "/api/vault/M1CycleV1/events?tier=ALL",
+                    "/api/vault/M1CycleV1/events?tier=Tier100&event_type=Todos",
                     "/api/vault/Todos/fifo",
-                    "/api/klines?symbol=ALL&interval=5m&arm=M1CycleV3&tier=Micro64",
-                    "/api/klines?symbol=SOLUSDT&interval=ALL&arm=M1CycleV3&tier=Micro64",
-                    "/api/klines?symbol=SOLUSDT&interval=5m&arm=ALL&tier=Micro64",
-                    "/api/klines?symbol=SOLUSDT&interval=5m&arm=M1CycleV3&tier=Todos",
-                    "/api/trades?arm=ALL&tier=Micro64",
-                    "/api/trades?arm=M1CycleV3&tier=Todos",
+                    "/api/klines?symbol=ALL&interval=5m&arm=M1CycleV1&tier=Tier100",
+                    "/api/klines?symbol=SOLUSDT&interval=ALL&arm=M1CycleV1&tier=Tier100",
+                    "/api/klines?symbol=SOLUSDT&interval=5m&arm=ALL&tier=Tier100",
+                    "/api/klines?symbol=SOLUSDT&interval=5m&arm=M1CycleV1&tier=Todos",
+                    "/api/trades?arm=ALL&tier=Tier100",
+                    "/api/trades?arm=M1CycleV1&tier=Todos",
+                    f"/api/vault/{purged_arm1}/trades?tier=Tier100",
+                    f"/api/vault/{purged_arm2}/fifo",
+                    f"/api/vault/M1CycleV1/trades?tier={purged_tier1}",
+                    f"/api/vault/M1CycleV1/events?tier={purged_tier2}",
+                    f"/api/trades?arm=M3Ref&tier={purged_tier3}",
                 )
                 for bad in bad_urls:
                     b_code, _ct, _b = _http_get(base_url, bad)
@@ -484,15 +624,18 @@ class TestV4WebObservatory(unittest.TestCase):
 
                     for arm, *_ in V4_ARMS:
                         self.assertIn(f'<option value="{arm}"', html, msg=f"missing {arm} option in {route}")
+                    for tier in V4_DEFAULT_TIERS:
+                        self.assertIn(f'<option value="{tier}"', html, msg=f"missing {tier} option in {route}")
                     for bad_opt in ('value="ALL"', 'value="Todos"', 'value="todas"', 'value="*"'):
                         self.assertNotIn(bad_opt, html, msg=f"forbidden aggregate option {bad_opt} in {route}")
 
-                    # Zero external CDNs
                     ext_tags = re.findall(r'<(?:script|link)\b[^>]*(?:src|href)\s*=\s*["\']https?://', html, re.I)
                     self.assertEqual(ext_tags, [], msg=f"external CDN tags found in {route}: {ext_tags}")
                     self.assertNotIn("1.25%", html)
                     self.assertNotIn("2.50%", html)
                     self.assertNotIn(legacy_tg_unit, html)
+                    for rx in _LEGACY_V40_REGEXES:
+                        self.assertIsNone(rx.search(html), msg=f"purged V4.0 token {rx.pattern} found in {route}")
 
                 code_dash, _ct, dash_bytes = _http_get(base_url, "/")
                 self.assertEqual(code_dash, 200)
@@ -505,7 +648,298 @@ class TestV4WebObservatory(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
-    def test_release_binary_24_sym_e2e_feeds_live_observatory(self) -> None:
+    def test_ram_bounds_streaming_and_status_cache_ttl(self) -> None:
+        syms_24 = list(feeder.resolve_symbols("v4"))
+        self.assertEqual(len(syms_24), 24)
+        base_ns = 1_770_000_000_000_000_000
+
+        with tempfile.TemporaryDirectory(prefix="va41_ram_bounds_") as tmp:
+            vdir = Path(tmp) / "vault_ram"
+            for _, vd, *_ in V4_ARMS:
+                (vdir / vd).mkdir(parents=True, exist_ok=True)
+            ap = vdir / "M1_CycleV1"
+
+            # 1. Generate heavy synthetic load: 5,000 trades, 25,000 queue_abort, 5,000 post_close_update,
+            #    2,500 markout_update, 1,500 cycle_flush, and 2,500 regime_1m pulses x 24 symbols with mid_e8.
+            with (ap / "trades.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+                for i in range(1, 5001):
+                    tier = V4_DEFAULT_TIERS[i % 4]
+                    sym = syms_24[i % 24]
+                    ts = base_ns + i * 1_000_000_000
+                    fh.write(
+                        json.dumps(
+                            {
+                                "trade_id": i,
+                                "arm": "M1CycleV1",
+                                "tier": tier,
+                                "symbol": sym,
+                                "side": "Long" if i % 2 == 0 else "Short",
+                                "qty_e8": 100_000_000,
+                                "entry_px_e8": 100 * E8,
+                                "exit_px_e8": 100_100_000_00,
+                                "first_fill_ts_ns": ts - 10_000_000_000,
+                                "close_ts_ns": ts,
+                                "hold_ns": 10_000_000_000,
+                                "fill_ratio": 0.9,
+                                "gross_e8": 10_000_000,
+                                "fee_in_e8": -100_000,
+                                "fee_out_e8": -100_000,
+                                "funding_e8": 0,
+                                "net_e8": 10_200_000,
+                                "net_bps": 10.2,
+                                "exit_reason": "TakeProfitSv",
+                                "wallet_after_e8": _tier_w0_usd(tier) * E8 + 10_200_000,
+                                "drift_e8": 0,
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+
+            with (ap / "events.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+                for i in range(25_000):
+                    tier = V4_DEFAULT_TIERS[i % 4]
+                    fh.write(
+                        json.dumps(
+                            {
+                                "event_type": "queue_abort",
+                                "ts_ns": base_ns + i * 1_000_000,
+                                "arm": "M1CycleV1",
+                                "tier": tier,
+                                "symbol": syms_24[i % 24],
+                                "reason": "PriceDrift",
+                                "cancelled_orders": 1,
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+                for i in range(5_000):
+                    tier = V4_DEFAULT_TIERS[i % 4]
+                    fh.write(
+                        json.dumps(
+                            {
+                                "event_type": "post_close_update",
+                                "ts_ns": base_ns + i * 10_000_000,
+                                "arm": "M1CycleV1",
+                                "tier": tier,
+                                "trade_id": (i % 5000) + 1,
+                                "symbol": syms_24[i % 24],
+                                "side": "Long",
+                                "post_mfe_bps": 9.0,
+                                "post_mae_bps": -1.5,
+                                "hit_maker_p8": "up",
+                                "completed": True,
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+                for i in range(1, 2_501):
+                    fh.write(
+                        json.dumps(
+                            {
+                                "event_type": "markout_update",
+                                "ts_ns": base_ns + i * 20_000_000,
+                                "arm": "M1CycleV1",
+                                "tier": "Tier100",
+                                "trade_id": i,
+                                "symbol": syms_24[i % 24],
+                                "markout_1s_bps": 0.5,
+                                "markout_5s_bps": 1.0,
+                                "markout_15s_bps": 1.5,
+                                "markout_60s_bps": 2.0,
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+                for i in range(1, 1_501):
+                    fh.write(
+                        json.dumps(
+                            {
+                                "event_type": "cycle_flush",
+                                "ts_ns": base_ns + i * 1_000_000_000,
+                                "arm": "M1CycleV1",
+                                "tier": "Tier100",
+                                "variant": "V1",
+                                "cycle_num": i,
+                                "cycle_op_gain_e8": 500_000_000,
+                                "actual_red_cost_e8": 50_000_000,
+                                "net_post_e8": 450_000_000,
+                                "vault_transfer_e8": 225_000_000,
+                                "capital_retained_e8": 225_000_000,
+                                "op_wallet_after_e8": 10_225_000_000,
+                                "vault_locked_after_e8": 225_000_000,
+                                "reds_closed": 1,
+                                "babies_spared": 1,
+                                "taker_fills": 0,
+                                "theta_pct": 15.0,
+                                "ratio_pct": 10.0,
+                                "drift_e8": 0,
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+
+            with (ap / "regime_1m.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+                sym_payload = [
+                    {"symbol": s, "mid_e8": (100 + idx) * E8, "spread_bin_bps": 1.0}
+                    for idx, s in enumerate(syms_24)
+                ]
+                for p in range(1, 2_501):
+                    ts_ns = base_ns + p * 60_000_000_000
+                    fh.write(
+                        json.dumps(
+                            {
+                                "pulse_seq": p,
+                                "ts_ns": ts_ns,
+                                "arm": "M1CycleV1",
+                                "btc_u_bps": 0.5,
+                                "tiers": [
+                                    {
+                                        "tier": "Tier100",
+                                        "wallet_e8": 10_000_000_000 + p * 100_000,
+                                        "upnl_e8": 0,
+                                        "vault_locked_e8": 50_000_000,
+                                    }
+                                ],
+                                "symbols": sym_payload,
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+
+            snaps = [
+                {
+                    "arm": arm,
+                    "tier": tier,
+                    "wallet_e8": _tier_w0_usd(tier) * E8,
+                    "equity_mtm_e8": _tier_w0_usd(tier) * E8,
+                    "unrealized_pnl_e8": 0,
+                    "realized_net_e8": 0,
+                    "max_abs_drift_e8": 0,
+                }
+                for arm, *_ in V4_ARMS
+                for tier in V4_DEFAULT_TIERS
+            ]
+            (vdir / "latest_state.json").write_text(
+                json.dumps(
+                    {
+                        "run_id": "v41_ram",
+                        "pulse_seq": 2500,
+                        "ts_ns": base_ns + 2500 * 60_000_000_000,
+                        "events_processed": 34_000,
+                        "global_max_abs_drift_e8": 0,
+                        "snapshots": snaps,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 2. Measure RAM under tracemalloc during massive streaming ingestion
+            tracemalloc.start()
+            try:
+                store = web.VaultObservatoryStore(vault_dir=vdir)
+                payload = store.get_audit_payload(force_health=True)
+                cur_bytes, peak_bytes = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+
+            cur_mib = cur_bytes / (1024.0 * 1024.0)
+            peak_mib = peak_bytes / (1024.0 * 1024.0)
+            print(f"[RAM_BOUNDS] cur_mib={cur_mib:.3f} MiB peak_mib={peak_mib:.3f} MiB")
+            self.assertLess(cur_mib, 25.0, msg=f"tracemalloc current heap too high: {cur_mib:.3f} MiB")
+
+            c = store._arms["M1CycleV1"]
+            self.assertEqual(c.trades_total, 5_000)
+            self.assertLessEqual(len(c.trades), 2_000)
+            self.assertEqual(len(c.trades), 2_000)
+            self.assertLessEqual(len(c.events), 1_000)
+            self.assertEqual(len(c.events), 1_000)
+            self.assertLessEqual(len(c.regime_history), 1_500)
+            self.assertEqual(len(c.regime_history), 1_500)
+            # Amortized >600->300 compaction in _ArmVaultCache + <=300 output in goal_100_to_150
+            self.assertLessEqual(len(c.tier100_series), 600)
+            m1_goal = next(a for a in payload["goal_100_to_150"]["arms"] if a["arm"] == "M1CycleV1")
+            self.assertLessEqual(len(m1_goal["mtm_series"]), 300)
+            self.assertLessEqual(len(c.markouts_by_tid), 2_000)
+            self.assertEqual(len(c.markouts_by_tid), 2_000)
+            self.assertEqual([e for e in c.events if e.event_type in ("queue_abort", "post_close_update", "markout_update")], [])
+            self.assertEqual(sum(cnt for (_, et), cnt in c.event_counts.items() if et == "queue_abort"), 25_000)
+            self.assertEqual(sum(cnt for (_, et), cnt in c.event_counts.items() if et == "post_close_update"), 5_000)
+            self.assertEqual(payload["post_close_summary"]["total"], 5_000)
+            self.assertEqual(payload["mid_e8_coverage"]["present"], 60_000)
+            self.assertEqual(payload["mid_e8_coverage"]["total"], 60_000)
+
+            # Verify KlinesCache 1 MiB tail reader & 128 LRU cap
+            reg_size = (ap / "regime_1m.jsonl").stat().st_size
+            self.assertGreater(reg_size, 1024 * 1024)
+            tail_rows = list(_iter_jsonl_tail(ap / "regime_1m.jsonl"))
+            self.assertGreater(len(tail_rows), 0)
+            self.assertLess(len(tail_rows), 2_500)
+
+            kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True, max_entries=128)
+            for idx_k in range(150):
+                sym = syms_24[idx_k % 24]
+                iv = ("1m", "5m", "15m", "1h")[(idx_k // 24) % 4]
+                tier = V4_DEFAULT_TIERS[(idx_k // 96) % 4]
+                kcache.get_klines(sym, iv, "M1CycleV1", tier, limit=30)
+            self.assertLessEqual(len(kcache._cache), 128)
+
+            # 3. Verify /api/status 2.0s TTL cache + immediate invalidation on summary_all.json appearance
+            spy_calls = {"n": 0}
+            orig_get_audit = store.get_audit_payload
+
+            def _wrapped_get_audit(force_health: bool = False):
+                spy_calls["n"] += 1
+                return orig_get_audit(force_health=force_health)
+
+            store.get_audit_payload = _wrapped_get_audit  # type: ignore[method-assign]
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_observatory_handler(store, kcache, status_cache_ttl_s=2.0))
+            base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                t0 = time.monotonic()
+                c1, _, b1 = _http_get(base_url, "/api/status")
+                c2, _, b2 = _http_get(base_url, "/api/status")
+                dt = time.monotonic() - t0
+                self.assertEqual(c1, 200)
+                self.assertEqual(c2, 200)
+                self.assertLess(dt, 0.5)
+                self.assertEqual(b1, b2)
+                self.assertEqual(spy_calls["n"], 1, msg="expected /api/status TTL cache hit on second call")
+
+                # Write summary_all.json immediately -> stat invalidation must bypass 2.0s TTL
+                (vdir / "summary_all.json").write_text(
+                    json.dumps(
+                        {
+                            "run_id": "v41_ram",
+                            "global_max_abs_drift_e8": 0,
+                            "arm_vaults": [],
+                            "summary": {
+                                "classification": "DIAGNOSTIC_ABLATION_ONLY",
+                                "m_cum_ref": 327,
+                                "events_total": 34_000,
+                                "global_max_abs_drift_e8": 0,
+                                "portfolios": snaps,
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                c3, _, b3 = _http_get(base_url, "/api/status")
+                self.assertEqual(c3, 200)
+                self.assertEqual(spy_calls["n"], 2, msg="expected immediate cache invalidation when summary_all.json appeared")
+                self.assertEqual(json.loads(b3)["status"], "FINAL_SUMMARY")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_release_binary_24_sym_e2e_feeds_live_observatory_and_pilot_store(self) -> None:
         bin_path = _release_binary()
         tape_events = _make_24_symbol_tape()
 
@@ -515,7 +949,6 @@ class TestV4WebObservatory(unittest.TestCase):
             vault_dir = tdir / "vault_v4"
             sum_p = tdir / "summary.json"
             out_p = tdir / "events.jsonl"
-            trd_p = tdir / "trades.jsonl"
             tape_p.write_text(
                 "\n".join(json.dumps(ev, separators=(",", ":"), ensure_ascii=True) for ev in tape_events) + "\n",
                 encoding="utf-8",
@@ -532,15 +965,13 @@ class TestV4WebObservatory(unittest.TestCase):
                     "--pulse-secs",
                     "30",
                     "--tiers",
-                    "64,500,2000",
+                    "100,200,1000,2000",
                     "--vault-dir",
                     str(vault_dir),
                     "--out-jsonl",
                     str(out_p),
                     "--summary-json",
                     str(sum_p),
-                    "--trades-jsonl",
-                    str(trd_p),
                 ],
                 cwd=str(REPO_ROOT),
                 capture_output=True,
@@ -562,25 +993,38 @@ class TestV4WebObservatory(unittest.TestCase):
                 st = json.loads(body)
                 self.assertEqual(st["status"], "FINAL_SUMMARY")
                 self.assertEqual(st["m_cum"], M_CUM_V4)
+                self.assertEqual(st["m_cum"], 327)
+                self.assertAlmostEqual(st["t_crit"], T_CRIT_V4, places=4)
                 self.assertEqual(st["global_max_abs_drift_e8"], 0)
-                self.assertEqual(len(st["portfolios"]), 27)
-                self.assertEqual(len(st["differentials"]), 24)
+                self.assertEqual(len(st["portfolios"]), 36)
+                self.assertEqual(len(st["differentials"]), 32)
                 self.assertEqual(len(st["vaults_health"]), 9)
+                self.assertGreater(st["feeder_health"]["events_count"], 0)
+                self.assertGreater(st["post_close_summary"]["total"], 0)
+                self.assertEqual(st["mid_e8_coverage"]["coverage_pct"], 100.0)
 
                 code, _ct, body = _http_get(base_url, "/api/audit?format=text")
                 self.assertEqual(code, 200)
-                self.assertIn("VORTEX-ALFA-4 FORENSIC AUDIT", body.decode("utf-8"))
+                self.assertIn("VORTEX-ALFA-4.1 FORENSIC AUDIT", body.decode("utf-8"))
 
-                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV3/trades?tier=Micro64")
+                code, _ct, body = _http_get(base_url, "/api/vault/M1CycleV1/trades?tier=Tier100")
                 self.assertEqual(code, 200)
                 self.assertGreaterEqual(json.loads(body)["total_matched"], 1)
 
                 code, _ct, body = _http_get(base_url, "/api/vault/M4CycleV2/fifo")
                 self.assertEqual(code, 200)
-                self.assertEqual(len(json.loads(body)["tiers"]), 3)
+                self.assertEqual(len(json.loads(body)["tiers"]), 4)
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+            pilot = web.PilotStateStore(sum_p, out_p, None)
+            p_snap = pilot.snapshot(force_health=True)
+            self.assertEqual(p_snap["status"], "FINAL_SUMMARY")
+            self.assertEqual(p_snap["m_cum_ref"], 327)
+            self.assertEqual(p_snap["global_max_abs_drift_e8"], 0)
+            self.assertEqual(len(p_snap["portfolios"]), 12)
+            self.assertEqual(len(p_snap["differentials"]), 8)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dedicated anti-spam Telegram notifier for VORTEX-ALFA-4 (9 isolated Cycle-Flush/Ref vaults).
+"""Dedicated anti-spam Telegram notifier for VORTEX-ALFA-4.1 (9 isolated Cycle-Flush/Ref vaults).
 
 Pure Python 3 stdlib (zero external dependencies).
 Reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID exclusively from process environment
@@ -9,6 +9,7 @@ variables (never from files or hardcoded literals, and never prints secrets).
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from dataclasses import dataclass, field
 import json
 import os
@@ -18,36 +19,48 @@ import signal
 import sys
 import tempfile
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 import urllib.error
 import urllib.request
 
-DEFAULT_TAG = "🧬 [VORTEX-ALFA-4 | CICLOS $0]"
+DEFAULT_TAG = "🧬 [VORTEX-ALFA-4.1 | CICLOS $0]"
 DEFAULT_VAULT_DIR = "data_local/vault_v4_168h"
 DEFAULT_STATE_FILE = "data_local/v4_tg_state.json"
-DEFAULT_HEARTBEAT_SECS = 14400.0
+DEFAULT_HEARTBEAT_SECS = 0.0
 DEFAULT_POLL_SECS = 2.0
-DEFAULT_TP_TIER = "Micro64"
+DEFAULT_TIERS = "Tier100"
+DEFAULT_INCLUDE_TP_ARMS = "ALL"
+DEFAULT_TP_TIER = "Tier100"
 
 SCALE_E8 = 100_000_000
 E8_F = 100_000_000.0
-MICRO64_W0_E8 = 64 * SCALE_E8
-TARGET_95_E8 = 95 * SCALE_E8
+TIER100_W0_E8 = 100 * SCALE_E8
+TARGET_150_E8 = 150 * SCALE_E8
 MAX_TELEGRAM_CHARS = 4096
 MAX_SEEN_CRITICAL_KEYS = 8192
+MAX_JSONL_LINE_BYTES = 16 * 1024 * 1024
 PRUNE_EMG_DEDUP_WINDOW_NS = 15_000_000_000
 NORMAL_TRADE_EXIT_REASONS: frozenset[str] = frozenset({"TakeProfitSv", "BreakevenDecay"})
+_IGNORED_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "markout_update",
+        "post_close_update",
+        "queue_abort",
+        "funding_settlement",
+        "feeder_status",
+    }
+)
 
 V4_ARMS: tuple[tuple[str, str, str, bool, str], ...] = (
     ("M3Ref", "M3_Ref", "M3R", True, ""),
+    ("M3CycleV1", "M3_CycleV1", "M3V1", False, "V1"),
+    ("M3CycleV2", "M3_CycleV2", "M3V2", False, "V2"),
     ("M1Ref", "M1_Ref", "M1R", True, ""),
     ("M1CycleV1", "M1_CycleV1", "M1V1", False, "V1"),
     ("M1CycleV2", "M1_CycleV2", "M1V2", False, "V2"),
-    ("M1CycleV3", "M1_CycleV3", "M1V3", False, "V3"),
     ("M4Ref", "M4_Ref", "M4R", True, ""),
     ("M4CycleV1", "M4_CycleV1", "M4V1", False, "V1"),
     ("M4CycleV2", "M4_CycleV2", "M4V2", False, "V2"),
-    ("M4CycleV3", "M4_CycleV3", "M4V3", False, "V3"),
 )
 
 ARM_META: dict[str, tuple[str, str, bool, str]] = {
@@ -56,15 +69,20 @@ ARM_META: dict[str, tuple[str, str, bool, str]] = {
 VAULT_DIR_BY_ARM: dict[str, str] = {arm: vdir for arm, vdir, _, _, _ in V4_ARMS}
 ARM_SHORT: dict[str, str] = {arm: short for arm, _, short, _, _ in V4_ARMS}
 REF_ARMS: frozenset[str] = frozenset(arm for arm, _, _, is_ref, _ in V4_ARMS if is_ref)
-V3_ARMS: frozenset[str] = frozenset(arm for arm, _, _, _, cv in V4_ARMS if cv == "V3")
 
 CYCLE_DIFF_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
+    (
+        "dM3",
+        (
+            ("M3CycleV1-M3Ref", "M3CycleV1", "M3Ref"),
+            ("M3CycleV2-M3Ref", "M3CycleV2", "M3Ref"),
+        ),
+    ),
     (
         "dM1",
         (
             ("M1CycleV1-M1Ref", "M1CycleV1", "M1Ref"),
             ("M1CycleV2-M1Ref", "M1CycleV2", "M1Ref"),
-            ("M1CycleV3-M1Ref", "M1CycleV3", "M1Ref"),
         ),
     ),
     (
@@ -72,21 +90,20 @@ CYCLE_DIFF_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
         (
             ("M4CycleV1-M4Ref", "M4CycleV1", "M4Ref"),
             ("M4CycleV2-M4Ref", "M4CycleV2", "M4Ref"),
-            ("M4CycleV3-M4Ref", "M4CycleV3", "M4Ref"),
         ),
     ),
 )
 
 _RUST_ARM_TOKENS: dict[str, str] = {
     "M3Ref": "M3_REF",
+    "M3CycleV1": "M3_CYCLE_V1",
+    "M3CycleV2": "M3_CYCLE_V2",
     "M1Ref": "M1_REF",
     "M1CycleV1": "M1_CYCLE_V1",
     "M1CycleV2": "M1_CYCLE_V2",
-    "M1CycleV3": "M1_CYCLE_V3",
     "M4Ref": "M4_REF",
     "M4CycleV1": "M4_CYCLE_V1",
     "M4CycleV2": "M4_CYCLE_V2",
-    "M4CycleV3": "M4_CYCLE_V3",
 }
 
 ARM_ALIASES: dict[str, str] = {}
@@ -96,34 +113,28 @@ for _arm, _vdir, _short, _ref, _cv in V4_ARMS:
         ARM_ALIASES[_tok.upper().replace("_", "").replace("-", "").replace(" ", "")] = _arm
 
 TIER_ORDER: dict[str, int] = {
-    "Micro64": 64,
+    "Tier100": 100,
     "Tier200": 200,
-    "Tier500": 500,
     "Tier1000": 1000,
-    "Control2000": 2000,
+    "Tier2000": 2000,
 }
 
 TIER_LABELS: dict[str, str] = {
-    "Micro64": "$64",
+    "Tier100": "$100",
     "Tier200": "$200",
-    "Tier500": "$500",
     "Tier1000": "$1,000",
-    "Control2000": "$2,000",
+    "Tier2000": "$2,000",
 }
 
 _TIER_ALIASES: dict[str, str] = {
-    "micro64": "Micro64",
-    "tier64": "Micro64",
-    "64": "Micro64",
+    "tier100": "Tier100",
+    "100": "Tier100",
     "tier200": "Tier200",
     "200": "Tier200",
-    "tier500": "Tier500",
-    "500": "Tier500",
     "tier1000": "Tier1000",
     "1000": "Tier1000",
-    "control2000": "Control2000",
-    "tier2000": "Control2000",
-    "2000": "Control2000",
+    "tier2000": "Tier2000",
+    "2000": "Tier2000",
 }
 
 _SECRET_URL_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]{8,}")
@@ -155,7 +166,7 @@ def _f(val: Any, default: float = 0.0) -> float:
 
 
 def norm_arm(raw: Any) -> str:
-    """Normalize a V4 arm identifier into canonical PascalCase (or '' if unknown)."""
+    """Normalize a V4.1 arm identifier into canonical PascalCase (or '' if unknown)."""
     s = str(raw or "").strip()
     if not s:
         return ""
@@ -166,7 +177,7 @@ def norm_arm(raw: Any) -> str:
 
 
 def format_arm_label(raw: Any) -> str:
-    """Return human-readable label like 'M1V3 | M1CycleV3'."""
+    """Return human-readable label like 'M3V1 | M3CycleV1'."""
     arm = norm_arm(raw)
     if not arm:
         return str(raw or "-")
@@ -175,7 +186,7 @@ def format_arm_label(raw: Any) -> str:
 
 
 def norm_tier(raw: Any) -> str:
-    """Normalize a V4 capital tier name ('Micro64', 'Tier500', 'Control2000', etc.)."""
+    """Normalize a V4.1 capital tier name ('Tier100', 'Tier200', 'Tier1000', 'Tier2000', etc.)."""
     s = str(raw or "").strip()
     if not s:
         return ""
@@ -186,12 +197,7 @@ def norm_tier(raw: Any) -> str:
         return _TIER_ALIASES[comp]
     num = comp[4:] if comp.startswith("tier") else comp
     if num.isdigit() and int(num) > 0:
-        n = int(num)
-        if n == 64:
-            return "Micro64"
-        if n == 2000:
-            return "Control2000"
-        return f"Tier{n}"
+        return f"Tier{int(num)}"
     return s
 
 
@@ -206,7 +212,7 @@ def tier_sort_key(tier: str) -> tuple[int, str]:
 
 def tier_w0_e8(tier: str) -> int:
     w0_usd, _ = tier_sort_key(tier)
-    return (w0_usd if w0_usd < 10**9 else 64) * SCALE_E8
+    return (w0_usd if w0_usd < 10**9 else 100) * SCALE_E8
 
 
 def format_tier_label(tier: str) -> str:
@@ -227,13 +233,19 @@ def parse_tier_filter(raw: str) -> set[str]:
 
 
 def parse_arm_set(raw: str) -> set[str]:
-    """Parse CSV arm list or 'ALL'/'*' into canonical V4 arm names."""
+    """Parse CSV arm list, 'ALL'/'*', or 'NONE'/'OFF'/'' into canonical V4.1 arm names."""
+    s_raw = str(raw or "").strip()
+    if not s_raw or s_raw.upper() in ("NONE", "OFF", "0", "FALSE"):
+        return set()
     out: set[str] = set()
-    for tok in str(raw or "").split(","):
+    for tok in s_raw.split(","):
         s = tok.strip()
         if not s:
             continue
-        if s.upper() in ("ALL", "*"):
+        up = s.upper()
+        if up in ("NONE", "OFF"):
+            return set()
+        if up in ("ALL", "*"):
             return {arm for arm, *_ in V4_ARMS}
         arm = norm_arm(s)
         if arm:
@@ -332,6 +344,17 @@ def chunk_message(text: str, max_chars: int = MAX_TELEGRAM_CHARS) -> list[str]:
     return chunks or [""]
 
 
+def _extract_cycle_flush_dict(
+    snap: dict[str, Any],
+    reg_tr: dict[str, Any] | None = None,
+    sum_tr: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    for obj in (snap, reg_tr, sum_tr):
+        if isinstance(obj, dict) and isinstance(obj.get("cycle_flush"), dict):
+            return obj["cycle_flush"]
+    return {}
+
+
 def compute_portfolio_mtm_e8(
     snap: dict[str, Any],
     reg_tr: dict[str, Any] | None = None,
@@ -350,15 +373,11 @@ def compute_portfolio_mtm_e8(
         upnl_raw = reg_tr.get("upnl_e8") if reg_tr.get("upnl_e8") is not None else reg_tr.get("unrealized_pnl_e8")
     upnl_e8 = _i(upnl_raw)
 
-    cf = snap.get("cycle_flush")
-    if not isinstance(cf, dict):
-        cf = (reg_tr or {}).get("cycle_flush") if isinstance((reg_tr or {}).get("cycle_flush"), dict) else None
-    if not isinstance(cf, dict):
-        cf = (sum_tr or {}).get("cycle_flush") if isinstance((sum_tr or {}).get("cycle_flush"), dict) else None
+    cf = _extract_cycle_flush_dict(snap, reg_tr, sum_tr)
 
     vl_raw: Any = None
     for cand in (
-        (cf or {}).get("vault_locked_e8"),
+        cf.get("vault_locked_e8"),
         snap.get("vault_locked_e8"),
         (sum_tr or {}).get("vault_locked_e8"),
         (reg_tr or {}).get("vault_locked_e8"),
@@ -380,15 +399,14 @@ def compute_portfolio_mtm_e8(
 
 @dataclass
 class NotifierState:
-    """Atomic persistent cursor, V3 FSM state, and anti-duplicate registry."""
+    """Atomic persistent cursor and anti-duplicate registry."""
 
     version: int = 4
     file_offsets: dict[str, int] = field(default_factory=dict)
     file_inodes: dict[str, int] = field(default_factory=dict)
     seen_critical_keys: list[str] = field(default_factory=list)
     recent_prune_emg_ts: dict[str, int] = field(default_factory=dict)
-    v3_states: dict[str, dict[str, Any]] = field(default_factory=dict)
-    hit_95_arms: list[str] = field(default_factory=list)
+    hit_150_arms: list[str] = field(default_factory=list)
     last_heartbeat_ts: float = 0.0
     eof_run_id: str = ""
     _seen_set: set[str] = field(default_factory=set, init=False, repr=False)
@@ -396,7 +414,7 @@ class NotifierState:
     def __post_init__(self) -> None:
         self.seen_critical_keys = list(dict.fromkeys(self.seen_critical_keys))[-MAX_SEEN_CRITICAL_KEYS:]
         self._seen_set = set(self.seen_critical_keys)
-        self.hit_95_arms = list(dict.fromkeys(self.hit_95_arms))
+        self.hit_150_arms = list(dict.fromkeys(self.hit_150_arms))
 
     def has_key(self, key: str) -> bool:
         return key in self._seen_set
@@ -429,12 +447,12 @@ class NotifierState:
             for k, _ in oldest:
                 self.recent_prune_emg_ts.pop(k, None)
 
-    def has_hit_95(self, arm: str) -> bool:
-        return arm in self.hit_95_arms
+    def has_hit_150(self, arm: str) -> bool:
+        return arm in self.hit_150_arms
 
-    def mark_hit_95(self, arm: str) -> None:
-        if arm and arm not in self.hit_95_arms:
-            self.hit_95_arms.append(arm)
+    def mark_hit_150(self, arm: str) -> None:
+        if arm and arm not in self.hit_150_arms:
+            self.hit_150_arms.append(arm)
 
     @classmethod
     def load(cls, path: Path) -> NotifierState:
@@ -452,16 +470,7 @@ class NotifierState:
             file_inodes={str(k): max(0, _i(v)) for k, v in (raw.get("file_inodes") or {}).items()},
             seen_critical_keys=[str(x) for x in (raw.get("seen_critical_keys") or [])],
             recent_prune_emg_ts={str(k): _i(v) for k, v in (raw.get("recent_prune_emg_ts") or {}).items()},
-            v3_states={
-                str(k): {
-                    "state": str((v or {}).get("state") or ""),
-                    "cycles_completed": _i((v or {}).get("cycles_completed")),
-                    "last_pulse_seq": _i((v or {}).get("last_pulse_seq")),
-                }
-                for k, v in (raw.get("v3_states") or {}).items()
-                if isinstance(v, dict)
-            },
-            hit_95_arms=[str(x) for x in (raw.get("hit_95_arms") or [])],
+            hit_150_arms=[str(x) for x in (raw.get("hit_150_arms") or [])],
             last_heartbeat_ts=_f(raw.get("last_heartbeat_ts"), 0.0),
             eof_run_id=str(raw.get("eof_run_id") or ""),
         )
@@ -475,8 +484,7 @@ class NotifierState:
                 "file_inodes": self.file_inodes,
                 "seen_critical_keys": self.seen_critical_keys[-MAX_SEEN_CRITICAL_KEYS:],
                 "recent_prune_emg_ts": self.recent_prune_emg_ts,
-                "v3_states": self.v3_states,
-                "hit_95_arms": list(dict.fromkeys(self.hit_95_arms)),
+                "hit_150_arms": list(dict.fromkeys(self.hit_150_arms)),
                 "last_heartbeat_ts": self.last_heartbeat_ts,
                 "eof_run_id": self.eof_run_id,
             },
@@ -644,68 +652,49 @@ def format_cycle_flush_alert(ev: dict[str, Any], tag: str) -> str:
     tier = norm_tier(ev.get("tier"))
     tier_lbl = f"{format_tier_label(tier)} {tier}".strip()
     variant = str(ev.get("variant") or "").upper().replace("CYCLEFLUSH", "")
-    cf_lbl = f"CycleFlush{variant}" if variant in ("V1", "V2", "V3") else "CycleFlush"
+    cf_lbl = f"CycleFlush{variant}" if variant in ("V1", "V2") else "CycleFlush"
     cyc_num = _i(ev.get("cycle_num"), 0)
     elapsed_h = _f(ev.get("cycle_elapsed_secs")) / 3600.0
-    g_e8 = _i(ev.get("g_cycle_e8"))
+    g_raw = ev.get("cycle_op_gain_e8")
+    g_op_e8 = _i(g_raw) if g_raw is not None else _i(ev.get("g_cycle_e8"))
+    if g_op_e8 == 0 and ev.get("g_cycle_e8") is not None:
+        g_op_e8 = _i(ev.get("g_cycle_e8"))
     red_e8 = _i(ev.get("actual_red_cost_e8"))
+    net_post_e8 = _i(ev.get("net_post_e8")) if ev.get("net_post_e8") is not None else (g_op_e8 - red_e8)
+    debt_paid_e8 = _i(ev.get("debt_paid_e8"))
+    liq_debt_e8 = _i(ev.get("liq_debt_e8"))
     ratio_pct = _f(ev.get("ratio_pct"))
     theta_pct = _f(ev.get("theta_pct"))
-    actual_red_pct = (red_e8 / float(g_e8) * 100.0) if g_e8 > 0 else ratio_pct
+    actual_red_pct = (red_e8 / float(g_op_e8) * 100.0) if g_op_e8 > 0 else ratio_pct
     vt_e8 = _i(ev.get("vault_transfer_e8"))
-    vt_pct = (vt_e8 / float(g_e8) * 100.0) if g_e8 > 0 else 0.0
-    vt_note = "50%" if (g_e8 > 0 and vt_e8 > 0 and abs(vt_pct - 50.0) <= 1.0) else f"{vt_pct:.1f}% / candado HWM"
+    rem_surplus_e8 = max(0, max(0, net_post_e8) - debt_paid_e8)
+    vt_pct = (vt_e8 / float(rem_surplus_e8) * 100.0) if rem_surplus_e8 > 0 else 0.0
+    vt_note = "50%" if (rem_surplus_e8 > 0 and vt_e8 > 0 and abs(vt_pct - 50.0) <= 1.0) else f"{vt_pct:.1f}% / candado HWM"
     vl_after_e8 = _i(ev.get("vault_locked_after_e8"))
     cap_ret_e8 = _i(ev.get("capital_retained_e8"))
     op_after_e8 = _i(ev.get("op_wallet_after_e8"))
     reds_closed = _i(ev.get("reds_closed"))
-    maker_fills = _i(ev.get("maker_fills"))
+    babies_spared = _i(ev.get("babies_spared"))
     taker_fills = _i(ev.get("taker_fills"))
     drift_e8 = _i(ev.get("drift_e8"))
     return "\n".join(
         [
             tag,
             f"🔄 CYCLE FLUSH ({cf_lbl} #{cyc_num}) | {arm_lbl} ({tier_lbl})",
-            f"Duracion ciclo: {elapsed_h:.2f}h | G_ciclo: {fmt_usd(g_e8)} | Rojas reales: {fmt_usd(red_e8)} ({actual_red_pct:.2f}% | r={ratio_pct:.2f}% <= theta={theta_pct:.2f}%)",
-            f"VaultLocked transferido ({vt_note}): +{fmt_usd(vt_e8)} -> VaultLocked: {fmt_usd(vl_after_e8)}",
-            f"Capital compuesto: {fmt_usd_signed(cap_ret_e8)} -> OpWallet: {fmt_usd(op_after_e8)}",
-            f"Rojas cerradas: {reds_closed} (maker={maker_fills} / taker={taker_fills}) | drift_e8={drift_e8}",
+            f"Duracion ciclo: {elapsed_h:.2f}h | G_c: {fmt_usd(g_op_e8)} | Rojas: {fmt_usd(red_e8)} ({actual_red_pct:.2f}% | r={ratio_pct:.2f}% <= theta={theta_pct:.2f}%)",
+            f"debt_paid: {fmt_usd(debt_paid_e8)} | liq_debt: {fmt_usd(liq_debt_e8)} | to_vault ({vt_note}): +{fmt_usd(vt_e8)}",
+            f"VaultLocked: {fmt_usd(vl_after_e8)} | Capital compuesto: {fmt_usd_signed(cap_ret_e8)} -> OpWallet: {fmt_usd(op_after_e8)}",
+            f"Rojas cerradas: {reds_closed} | babies_spared={babies_spared} | taker={taker_fills} | drift_e8={drift_e8}",
         ]
     )
 
 
-def format_v3_transition_alert(
-    arm: str,
-    tier: str,
-    new_state: str,
-    prev_state: str,
-    cf: dict[str, Any],
+def format_liquidation_alert(
+    ev: dict[str, Any],
     tag: str,
+    from_trade: bool = False,
+    portfolio: dict[str, Any] | None = None,
 ) -> str:
-    arm_lbl = format_arm_label(arm)
-    tier_lbl = f"{format_tier_label(tier)} {tier}".strip()
-    ratio_pct = _f(cf.get("ratio_pct"))
-    theta_pct = _f(cf.get("theta_pct"))
-    freeze = bool(cf.get("entry_freeze", False))
-    elapsed_h = _f(cf.get("cycle_elapsed_h"))
-    reds = _i(cf.get("red_positions_count"))
-    r_min_bps = cf.get("r_min_bps")
-    r_min_txt = f"{_i(r_min_bps) / 100.0:.2f}%" if r_min_bps is not None else "-"
-    if new_state == "ARMED":
-        head = f"🎯 V3 ARMED (CycleFlex-Ratchet) | {arm_lbl} ({tier_lbl})"
-    else:
-        head = f"🔓 V3 DISARMED (CycleFlex-Ratchet: {prev_state} -> {new_state}) | {arm_lbl} ({tier_lbl})"
-    return "\n".join(
-        [
-            tag,
-            head,
-            f"r(t): {ratio_pct:.2f}% vs theta_v3: {theta_pct:.2f}% | r_min: {r_min_txt} | Rojas: {reds} | Ciclo: {elapsed_h:.2f}h",
-            f"entry_freeze: {'ON (true)' if freeze else 'OFF (false)'}",
-        ]
-    )
-
-
-def format_liquidation_alert(ev: dict[str, Any], tag: str, from_trade: bool = False) -> str:
     arm_lbl = format_arm_label(ev.get("arm"))
     tier = norm_tier(ev.get("tier"))
     tier_lbl = f"{format_tier_label(tier)} {tier}".strip()
@@ -716,10 +705,16 @@ def format_liquidation_alert(ev: dict[str, Any], tag: str, from_trade: bool = Fa
     entry_px = fmt_px(ev.get("entry_px_e8"))
     exit_or_mark = fmt_px(ev.get("exit_px_e8") if from_trade else ev.get("mark_px_e8"))
     net_txt = fmt_usd_signed(ev.get("net_e8"))
-    if from_trade:
-        tail = f"Neto: {net_txt} | Wallet restante: {fmt_usd(ev.get('wallet_after_e8'))}"
+    if ev.get("liq_debt_e8") is not None:
+        liq_debt_e8 = _i(ev.get("liq_debt_e8"))
+    elif isinstance(portfolio, dict) and portfolio.get("liq_debt_e8") is not None:
+        liq_debt_e8 = _i(portfolio.get("liq_debt_e8"))
     else:
-        tail = f"Neto: {net_txt} | Margen perdido: {fmt_usd(ev.get('margin_lost_e8'))}"
+        liq_debt_e8 = 0
+    if from_trade:
+        tail = f"Neto: {net_txt} | Wallet restante: {fmt_usd(ev.get('wallet_after_e8'))} | LiqDebt acum: {fmt_usd(liq_debt_e8)}"
+    else:
+        tail = f"Neto: {net_txt} | Margen perdido: {fmt_usd(ev.get('margin_lost_e8'))} | LiqDebt acum: {fmt_usd(liq_debt_e8)}"
     return "\n".join(
         [
             tag,
@@ -773,7 +768,7 @@ def format_vault_sweep_alert(ev: dict[str, Any], tag: str) -> str:
     )
 
 
-def format_hit_95_alert(
+def format_hit_150_alert(
     arm: str,
     op_wallet_e8: int,
     upnl_e8: int,
@@ -782,12 +777,12 @@ def format_hit_95_alert(
     tag: str,
 ) -> str:
     arm_lbl = format_arm_label(arm)
-    pct_vs_64 = ((e_total_e8 - MICRO64_W0_E8) / float(MICRO64_W0_E8)) * 100.0
+    pct_vs_100 = ((e_total_e8 - TIER100_W0_E8) / float(TIER100_W0_E8)) * 100.0
     return "\n".join(
         [
             tag,
-            f"🏆 META $64 -> $95 ALCANZADA | {arm_lbl} ($64 Micro64)",
-            f"E_total_MTM: {fmt_usd(e_total_e8)} (+{pct_vs_64:.2f}% vs $64 | umbral +48.44% cruzado)",
+            f"🏆 META $100 -> $150 ALCANZADA | {arm_lbl} ($100 Tier100)",
+            f"E_total_MTM: {fmt_usd(e_total_e8)} (+{pct_vs_100:.2f}% vs $100 | umbral +50.00% cruzado)",
             f"OpWallet: {fmt_usd(op_wallet_e8)} | uPnL: {fmt_usd_signed(upnl_e8)} | VaultLocked: {fmt_usd(vault_locked_e8)}",
         ]
     )
@@ -798,16 +793,12 @@ def _extract_compound_e8(
     reg_tr: dict[str, Any] | None = None,
     sum_tr: dict[str, Any] | None = None,
 ) -> int:
-    cf = snap.get("cycle_flush")
-    if not isinstance(cf, dict):
-        cf = (reg_tr or {}).get("cycle_flush") if isinstance((reg_tr or {}).get("cycle_flush"), dict) else None
-    if not isinstance(cf, dict):
-        cf = (sum_tr or {}).get("cycle_flush") if isinstance((sum_tr or {}).get("cycle_flush"), dict) else None
+    cf = _extract_cycle_flush_dict(snap, reg_tr, sum_tr)
     for cand in (
         snap.get("compound_e8"),
         (sum_tr or {}).get("compound_e8"),
         (reg_tr or {}).get("compound_e8"),
-        (cf or {}).get("compound_e8"),
+        cf.get("compound_e8"),
     ):
         if cand is not None:
             return max(0, _i(cand, 0))
@@ -871,6 +862,13 @@ def _build_portfolio_index(
             if snap.get("realized_net_e8") is not None
             else (op_wallet_e8 + vault_locked_e8 - w0_e8)
         )
+        cf = _extract_cycle_flush_dict(snap, reg_tr, sum_tr)
+        liq_debt_raw = (
+            cf.get("liq_debt_e8")
+            if cf.get("liq_debt_e8") is not None
+            else (snap.get("liq_debt_e8") if snap.get("liq_debt_e8") is not None else (reg_tr or {}).get("liq_debt_e8"))
+        )
+        liq_debt_e8 = _i(liq_debt_raw, 0)
         upnl_pct_cap = (upnl_e8 / float(w_op_e8)) * 100.0
         mtm_pct = ((e_total_mtm_e8 - w0_e8) / float(w0_e8)) * 100.0
         index[(arm, tier)] = {
@@ -886,6 +884,7 @@ def _build_portfolio_index(
             "e_total_mtm_e8": e_total_mtm_e8,
             "mtm_pct": mtm_pct,
             "realized_net_e8": realized_net_e8,
+            "liq_debt_e8": liq_debt_e8,
         }
     return index
 
@@ -974,20 +973,19 @@ def _compact_cycle_col(arm: str, snap: dict[str, Any], sum_tr: dict[str, Any] | 
         liq = _i(snap.get("liquidations_count"))
         drift = _i(snap.get("max_abs_drift_e8"))
         return f"{phase} | L:{liq} D:{drift}"
-    cf = snap.get("cycle_flush") or (reg_tr or {}).get("cycle_flush") or (sum_tr or {}).get("cycle_flush") or {}
+    cf = _extract_cycle_flush_dict(snap, reg_tr, sum_tr)
     st = str(cf.get("cycle_state") or "LOCKED_24H")
     short_st = {
         "LOCKED_24H": "LOCK",
         "WATCHING": "WATCH",
-        "ARMED": "ARMED",
-        "EXECUTING_MAKER": "EXEC",
     }.get(st, st)
-    frz = " FRZ" if cf.get("entry_freeze") else ""
     el_h = _f(cf.get("cycle_elapsed_h"))
     r_pct = _f(cf.get("ratio_pct"))
     th_pct = _f(cf.get("theta_pct"))
     cyc_n = _i(cf.get("cycles_completed"))
-    return f"{short_st}{frz} {el_h:.1f}h r:{r_pct:.1f}/{th_pct:.1f}% C:{cyc_n}"
+    debt_e8 = _i(cf.get("liq_debt_e8"))
+    debt_tag = f" Dbt:{fmt_usd(debt_e8, 2)}" if debt_e8 > 0 else ""
+    return f"{short_st} {el_h:.1f}h r:{r_pct:.1f}/{th_pct:.1f}% C:{cyc_n}{debt_tag}"
 
 
 def format_comparative_table(
@@ -1005,8 +1003,10 @@ def format_comparative_table(
             continue
         arm = norm_arm(row.get("arm"))
         tier = norm_tier(row.get("tier"))
-        if arm in ARM_META and tier:
-            if tier_filter and tier not in tier_filter:
+        if arm in ARM_META:
+            if tier_filter and (not tier or tier not in tier_filter):
+                continue
+            if not tier:
                 continue
             snap_by_key[(arm, tier)] = row
             present_tiers.add(tier)
@@ -1054,43 +1054,57 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _read_new_jsonl_rows(path: Path, key: str, state: NotifierState) -> list[tuple[int, dict[str, Any]]]:
-    """Read complete JSONL lines from offset; returns [(end_offset, obj), ...] without mutating state."""
+def _iter_new_jsonl_rows(
+    path: Path,
+    key: str,
+    state: NotifierState,
+    *,
+    max_line_bytes: int = MAX_JSONL_LINE_BYTES,
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Stream complete JSONL lines from saved byte offset in O(1) RAM."""
     if not path.is_file():
-        return []
+        return
     try:
         st = path.stat()
     except OSError:
-        return []
+        return
 
     ino = _i(getattr(st, "st_ino", 0), 0)
     prev_ino = state.file_inodes.get(key, 0)
     offset = state.file_offsets.get(key, 0)
     if st.st_size < offset or (ino > 0 and prev_ino > 0 and ino != prev_ino):
         offset = 0
+    state.file_inodes[key] = ino
+    if st.st_size == offset:
+        return
 
-    rows: list[tuple[int, dict[str, Any]]] = []
     try:
         with path.open("rb") as fh:
             fh.seek(offset)
             while True:
-                line = fh.readline()
-                if not line or not line.endswith(b"\n"):
+                line = fh.readline(max_line_bytes)
+                if not line:
                     break
+                if not line.endswith(b"\n"):
+                    if len(line) < max_line_bytes:
+                        break
+                    rem = fh.readline()
+                    if not rem or not rem.endswith(b"\n"):
+                        break
+                    yield fh.tell(), {}
+                    continue
                 end_off = fh.tell()
                 txt = line.decode("utf-8", errors="replace").strip()
                 if not txt:
-                    rows.append((end_off, {}))
+                    yield end_off, {}
                     continue
                 try:
                     obj = json.loads(txt)
-                    rows.append((end_off, obj if isinstance(obj, dict) else {}))
+                    yield end_off, obj if isinstance(obj, dict) else {}
                 except ValueError:
-                    rows.append((end_off, {}))
+                    yield end_off, {}
     except OSError:
-        return rows
-    state.file_inodes[key] = ino
-    return rows
+        return
 
 
 def _process_event_row(
@@ -1100,13 +1114,14 @@ def _process_event_row(
     state: NotifierState,
     sender: TelegramSender,
     tag: str,
+    portfolio_index: dict[tuple[str, str], dict[str, Any]] | None = None,
 ) -> bool:
     et = str(row.get("event_type") or "").strip().lower()
-    if not et or et in ("markout_update", "queue_abort", "funding_settlement", "feeder_status"):
+    if not et or et in _IGNORED_EVENT_TYPES:
         return True
     row_arm = norm_arm(row.get("arm")) or arm
     tier = norm_tier(row.get("tier"))
-    if tier_filter and tier and tier not in tier_filter:
+    if tier_filter and (not tier or tier not in tier_filter):
         return True
     ts_ns = _i(row.get("ts_ns"))
 
@@ -1127,7 +1142,10 @@ def _process_event_row(
         key = f"liq:{row_arm}:{tier}:tid:{tid}" if tid > 0 else f"liq:{row_arm}:{tier}:{sym}:{side}:{ts_ns}"
         if state.has_key(key):
             return True
-        if not sender.send(format_liquidation_alert({**row, "arm": row_arm, "tier": tier}, tag, from_trade=False)):
+        portfolio = (portfolio_index or {}).get((row_arm, tier))
+        if not sender.send(
+            format_liquidation_alert({**row, "arm": row_arm, "tier": tier}, tag, from_trade=False, portfolio=portfolio)
+        ):
             return False
         state.mark_key(key)
         return True
@@ -1181,7 +1199,7 @@ def _process_trade_row(
         return True
     row_arm = norm_arm(row.get("arm")) or arm
     tier = norm_tier(row.get("tier"))
-    if tier_filter and tier and tier not in tier_filter:
+    if tier_filter and (not tier or tier not in tier_filter):
         return True
     ts_ns = _i(row.get("close_ts_ns") or row.get("ts_ns"))
     sym = str(row.get("symbol") or "").upper()
@@ -1192,7 +1210,10 @@ def _process_trade_row(
         key = f"liq:{row_arm}:{tier}:tid:{tid}" if tid > 0 else f"liq:{row_arm}:{tier}:{sym}:{side}:{ts_ns}"
         if state.has_key(key):
             return True
-        if not sender.send(format_liquidation_alert({**row, "arm": row_arm, "tier": tier}, tag, from_trade=True)):
+        portfolio = (portfolio_index or {}).get((row_arm, tier))
+        if not sender.send(
+            format_liquidation_alert({**row, "arm": row_arm, "tier": tier}, tag, from_trade=True, portfolio=portfolio)
+        ):
             return False
         state.mark_key(key)
         return True
@@ -1226,61 +1247,9 @@ def _process_trade_row(
     return True
 
 
-def _check_v3_transition(
+def _check_tier100_hit150(
     arm: str,
     tier: str,
-    cf: dict[str, Any] | None,
-    pulse_seq: int,
-    tier_filter: set[str],
-    state: NotifierState,
-    sender: TelegramSender,
-    tag: str,
-) -> bool:
-    if not isinstance(cf, dict):
-        return True
-    variant = str(cf.get("variant") or "").upper()
-    if variant != "V3" and arm not in V3_ARMS:
-        return True
-    if tier_filter and tier and tier not in tier_filter:
-        return True
-
-    curr_state = str(cf.get("cycle_state") or "").strip().upper()
-    if not curr_state:
-        return True
-    curr_cycles = _i(cf.get("cycles_completed"), 0)
-    st_key = f"{arm}:{tier}"
-    prev = state.v3_states.get(st_key) or {}
-    prev_state = str(prev.get("state") or "")
-    prev_cycles = _i(prev.get("cycles_completed"), 0)
-    prev_seq = _i(prev.get("last_pulse_seq"), 0)
-
-    if pulse_seq > 0 and prev_seq > 0:
-        if pulse_seq < prev_seq:
-            return True
-        if pulse_seq == prev_seq and curr_state == prev_state and curr_cycles == prev_cycles:
-            return True
-
-    should_send = False
-    if curr_state == "ARMED" and prev_state != "ARMED":
-        should_send = True
-    elif prev_state == "ARMED" and curr_state in ("WATCHING", "LOCKED_24H") and curr_cycles <= prev_cycles:
-        should_send = True
-
-    if should_send:
-        msg = format_v3_transition_alert(arm, tier, curr_state, prev_state, cf, tag)
-        if not sender.send(msg):
-            return False
-
-    state.v3_states[st_key] = {
-        "state": curr_state,
-        "cycles_completed": curr_cycles,
-        "last_pulse_seq": max(prev_seq, pulse_seq),
-    }
-    return True
-
-
-def _check_micro64_hit95(
-    arm: str,
     snap: dict[str, Any],
     reg_tr: dict[str, Any] | None,
     sum_tr: dict[str, Any] | None,
@@ -1289,15 +1258,18 @@ def _check_micro64_hit95(
     sender: TelegramSender,
     tag: str,
 ) -> bool:
-    if tier_filter and "Micro64" not in tier_filter:
+    t_norm = norm_tier(tier or snap.get("tier"))
+    if tier_filter and (not t_norm or t_norm not in tier_filter):
         return True
-    if state.has_hit_95(arm):
+    if t_norm != "Tier100":
+        return True
+    if state.has_hit_150(arm):
         return True
     op_w, upnl, vl, e_tot = compute_portfolio_mtm_e8(snap, reg_tr, sum_tr)
-    if e_tot >= TARGET_95_E8:
-        if not sender.send(format_hit_95_alert(arm, op_w, upnl, vl, e_tot, tag)):
+    if e_tot >= TARGET_150_E8:
+        if not sender.send(format_hit_150_alert(arm, op_w, upnl, vl, e_tot, tag)):
             return False
-        state.mark_hit_95(arm)
+        state.mark_hit_150(arm)
     return True
 
 
@@ -1361,14 +1333,15 @@ def poll_once(
     tier_filter: set[str] | None = None,
     include_tp_arms: set[str] | None = None,
     tp_tier: str | set[str] | None = DEFAULT_TP_TIER,
+    emit_eof_summary: bool = False,
     now_ts: float | None = None,
 ) -> int:
-    """Poll all 9 isolated V4 vaults once, dispatch anti-spam alerts, and return sent count delta."""
+    """Poll all 9 isolated V4.1 vaults once, dispatch anti-spam alerts, and return sent count delta."""
     if not vault_dir.is_dir():
         return 0
 
-    t_filter = tier_filter or set()
-    tp_arms = include_tp_arms or set()
+    t_filter = parse_tier_filter(DEFAULT_TIERS) if tier_filter is None else tier_filter
+    tp_arms = parse_arm_set(DEFAULT_INCLUDE_TP_ARMS) if include_tp_arms is None else include_tp_arms
     tp_t_filter = _resolve_tp_tier_filter(tp_tier)
     before_sent = sender.sent_count
     now = time.time() if now_ts is None else float(now_ts)
@@ -1403,56 +1376,55 @@ def poll_once(
         sum_tr_by_key if use_summary_for_port else {},
     )
 
-    # 1. Per-vault JSONL event, trade, and regime_1m streams.
+    # 1. Per-vault JSONL event, trade, and regime_1m streams (strict O(1) RAM streaming).
     for arm, vdir, _, _, _ in V4_ARMS:
         vp = vault_dir / vdir
         if not vp.is_dir():
             continue
 
         ev_key = f"{vdir}/events.jsonl"
-        for end_off, row in _read_new_jsonl_rows(vp / "events.jsonl", ev_key, state):
-            if row and not _process_event_row(arm, row, t_filter, state, sender, tag):
-                break
-            state.file_offsets[ev_key] = end_off
+        with closing(_iter_new_jsonl_rows(vp / "events.jsonl", ev_key, state)) as ev_rows:
+            for end_off, row in ev_rows:
+                if row and not _process_event_row(arm, row, t_filter, state, sender, tag, portfolio_index=portfolio_index):
+                    break
+                state.file_offsets[ev_key] = end_off
 
         tr_key = f"{vdir}/trades.jsonl"
-        for end_off, row in _read_new_jsonl_rows(vp / "trades.jsonl", tr_key, state):
-            if row and not _process_trade_row(
-                arm,
-                row,
-                t_filter,
-                tp_arms,
-                tp_t_filter,
-                portfolio_index,
-                state,
-                sender,
-                tag,
-            ):
-                break
-            state.file_offsets[tr_key] = end_off
+        with closing(_iter_new_jsonl_rows(vp / "trades.jsonl", tr_key, state)) as tr_rows:
+            for end_off, row in tr_rows:
+                if row and not _process_trade_row(
+                    arm,
+                    row,
+                    t_filter,
+                    tp_arms,
+                    tp_t_filter,
+                    portfolio_index,
+                    state,
+                    sender,
+                    tag,
+                ):
+                    break
+                state.file_offsets[tr_key] = end_off
 
         reg_key = f"{vdir}/regime_1m.jsonl"
-        for end_off, row in _read_new_jsonl_rows(vp / "regime_1m.jsonl", reg_key, state):
-            if row:
-                p_seq = _i(row.get("pulse_seq"), 0)
-                ok = True
-                for tr in row.get("tiers") or ():
-                    if not isinstance(tr, dict):
-                        continue
-                    tier = norm_tier(tr.get("tier"))
-                    if not tier:
-                        continue
-                    if not _check_v3_transition(arm, tier, tr.get("cycle_flush"), p_seq, t_filter, state, sender, tag):
-                        ok = False
+        with closing(_iter_new_jsonl_rows(vp / "regime_1m.jsonl", reg_key, state)) as reg_rows:
+            for end_off, row in reg_rows:
+                if row:
+                    ok = True
+                    for tr in row.get("tiers") or ():
+                        if not isinstance(tr, dict):
+                            continue
+                        tier = norm_tier(tr.get("tier"))
+                        if not tier:
+                            continue
+                        if not _check_tier100_hit150(arm, tier, tr, tr, None, t_filter, state, sender, tag):
+                            ok = False
+                            break
+                    if not ok:
                         break
-                    if tier == "Micro64" and not _check_micro64_hit95(arm, tr, tr, None, t_filter, state, sender, tag):
-                        ok = False
-                        break
-                if not ok:
-                    break
-            state.file_offsets[reg_key] = end_off
+                state.file_offsets[reg_key] = end_off
 
-    # 2. V3 state transitions & Micro64 $64 -> $95 check on latest_state.json
+    # 2. Tier100 $100 -> $150 check on latest_state.json
     if latest is not None:
         for snap in latest.get("snapshots") or ():
             if not isinstance(snap, dict):
@@ -1462,12 +1434,19 @@ def poll_once(
             if arm not in ARM_META or not tier:
                 continue
             reg_tr = reg_by_key.get((arm, tier))
-            cf = snap.get("cycle_flush") or (reg_tr or {}).get("cycle_flush")
-            _check_v3_transition(arm, tier, cf, latest_seq, t_filter, state, sender, tag)
-            if tier == "Micro64":
-                _check_micro64_hit95(arm, snap, reg_tr, sum_tr_by_key.get((arm, tier)), t_filter, state, sender, tag)
+            _check_tier100_hit150(
+                arm,
+                tier,
+                snap,
+                reg_tr,
+                sum_tr_by_key.get((arm, tier)),
+                t_filter,
+                state,
+                sender,
+                tag,
+            )
 
-    # 3. Micro64 $64 -> $95 check + EOF comparative summary on summary_all.json
+    # 3. Tier100 $100 -> $150 check + optional EOF comparative summary on summary_all.json
     eof_run_id = ""
     if sum_all is not None:
         s_inner = sum_all.get("summary") if isinstance(sum_all.get("summary"), dict) else {}
@@ -1477,28 +1456,42 @@ def poll_once(
                 continue
             arm = norm_arm(snap.get("arm"))
             tier = norm_tier(snap.get("tier"))
-            if arm in ARM_META and tier == "Micro64":
-                _check_micro64_hit95(arm, snap, reg_by_key.get((arm, tier)), sum_tr_by_key.get((arm, tier)), t_filter, state, sender, tag)
+            if arm in ARM_META and tier:
+                _check_tier100_hit150(
+                    arm,
+                    tier,
+                    snap,
+                    reg_by_key.get((arm, tier)),
+                    sum_tr_by_key.get((arm, tier)),
+                    t_filter,
+                    state,
+                    sender,
+                    tag,
+                )
 
         raw_rid = str(sum_all.get("run_id") or "").strip()
         ev_tot = _i(s_inner.get("events_total") or sum_all.get("events_total"))
         eof_run_id = raw_rid or f"eof:{ev_tot}:{len(eof_snaps)}"
-        if eof_run_id and eof_run_id != state.eof_run_id:
+        if emit_eof_summary and eof_run_id and eof_run_id != state.eof_run_id:
             drift = _i(sum_all.get("global_max_abs_drift_e8") or s_inner.get("global_max_abs_drift_e8"))
-            m_cum = _i(s_inner.get("m_cum_ref"), 321)
+            m_cum = _i(s_inner.get("m_cum_ref"), 327)
             cls = str(s_inner.get("classification") or "DIAGNOSTIC_ABLATION_ONLY")
             title = f"🏁 RESUMEN FINAL EOF ({cls} | Run: {eof_run_id} | Ev: {ev_tot:,} | M_cum={m_cum} | drift_e8={drift})"
             eof_msg = format_comparative_table(title, eof_snaps, reg_by_key, sum_tr_by_key, t_filter, tag)
             if eof_msg is not None and sender.send(eof_msg):
                 state.eof_run_id = eof_run_id
 
-    # 4. Periodic comparative 4h heartbeat (only while active and not yet finalized for current run)
-    is_finished = bool(eof_run_id and state.eof_run_id == eof_run_id and (not latest_rid or latest_rid == eof_run_id))
+    # 4. Optional periodic comparative heartbeat (disabled by default when heartbeat_secs <= 0)
+    is_finished = bool(
+        eof_run_id
+        and (not emit_eof_summary or state.eof_run_id == eof_run_id)
+        and (not latest_rid or latest_rid == eof_run_id)
+    )
     if heartbeat_secs > 0 and latest is not None and not is_finished:
         if (now - state.last_heartbeat_ts) >= heartbeat_secs:
             ev_proc = _i(latest.get("events_processed"))
             drift = _i(latest.get("global_max_abs_drift_e8"))
-            title = f"📊 HEARTBEAT 4H (Pulse #{latest_seq} | Ev: {ev_proc:,} | drift_e8={drift})"
+            title = f"📊 HEARTBEAT (Pulse #{latest_seq} | Ev: {ev_proc:,} | drift_e8={drift})"
             hb_msg = format_comparative_table(
                 title,
                 latest.get("snapshots") or [],
@@ -1518,6 +1511,26 @@ def run_self_test() -> int:
     _ensure_utf8_stdio()
     assert redact_secrets("https://api.telegram.org/bot123456:FAKE_TOKEN_VALUE/sendMessage chat=-998877", "123456:FAKE_TOKEN_VALUE", "-998877").count("FAKE_TOKEN_VALUE") == 0
 
+    # CLI & parser contracts
+    def_args = parse_args([])
+    assert def_args.tiers == "Tier100"
+    assert def_args.include_tp_arm == "ALL"
+    assert def_args.tp_tier == "Tier100"
+    assert def_args.heartbeat_secs == 0.0
+    assert def_args.eof_summary is False
+    assert parse_args(["--eof-summary"]).eof_summary is True
+    assert parse_args(["--eof-summary", "--no-eof-summary"]).eof_summary is False
+    assert parse_arm_set("NONE") == set()
+    assert parse_arm_set("OFF") == set()
+    assert parse_arm_set("") == set()
+    assert len(parse_arm_set("ALL")) == 9
+    assert norm_tier("100") == "Tier100"
+    assert norm_tier("tier200") == "Tier200"
+    assert norm_tier("1000") == "Tier1000"
+    assert norm_tier("2000") == "Tier2000"
+    assert norm_tier("all") == "ALL"
+    assert norm_tier("300") == "Tier300"
+
     with tempfile.TemporaryDirectory(prefix="v4_tg_selftest_") as tmp:
         root = Path(tmp)
         vdir = root / "vault"
@@ -1531,205 +1544,243 @@ def run_self_test() -> int:
             with (vdir / sub / fname).open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps(obj, separators=(",", ":")) + "\n")
 
-        for arm, sub, _, is_ref, cv in V4_ARMS:
-            if not is_ref:
-                _app(sub, "events.jsonl", {
-                    "event_type": "cycle_flush", "ts_ns": base_ns + 100, "arm": arm, "tier": "Tier500",
-                    "variant": cv, "cycle_num": 1, "cycle_elapsed_secs": 95400.0,
-                    "g_cycle_e8": 2_000_000_000, "actual_red_cost_e8": 150_000_000, "net_post_e8": 1_850_000_000,
-                    "vault_transfer_e8": 1_000_000_000, "capital_retained_e8": 850_000_000,
-                    "op_wallet_after_e8": 50_850_000_000, "vault_locked_after_e8": 1_000_000_000,
-                    "reds_closed": 2, "maker_fills": 2, "taker_fills": 0,
-                    "theta_pct": 12.5, "ratio_pct": 7.5, "drift_e8": 0,
-                })
-            _app(sub, "trades.jsonl", {
-                "trade_id": 10, "arm": arm, "tier": "Micro64", "symbol": "SOLUSDT", "side": "Long",
-                "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 101 * SCALE_E8, "close_ts_ns": base_ns + 200,
-                "hold_ns": 8_500_000_000, "fee_in_e8": 0, "fee_out_e8": 400_000,
-                "net_e8": 10_000_000, "net_bps": 10.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 64 * SCALE_E8,
-            })
-            _app(sub, "trades.jsonl", {
-                "trade_id": 11, "arm": arm, "tier": "Micro64", "symbol": "DOGEUSDT", "side": "Short",
-                "entry_px_e8": 10 * SCALE_E8, "exit_px_e8": 10 * SCALE_E8, "close_ts_ns": base_ns + 300,
-                "net_e8": -1_000_000, "net_bps": -1.0, "exit_reason": "PruneAntiStub", "wallet_after_e8": 63_990_000_000,
-            })
+        # Stream noise test: 250 noisy events across arms (must produce 0 alerts & advance offsets)
+        for idx in range(50):
+            for etype in ("markout_update", "post_close_update", "queue_abort", "funding_settlement", "feeder_status"):
+                _app("M3_CycleV1", "events.jsonl", {"event_type": etype, "ts_ns": base_ns + idx, "arm": "M3CycleV1", "tier": "Tier100"})
 
-        _app("M1_CycleV2", "events.jsonl", {
-            "event_type": "liquidation", "ts_ns": base_ns + 400, "arm": "M1CycleV2", "tier": "Control2000",
-            "symbol": "AVAXUSDT", "side": "Long", "entry_px_e8": 20 * SCALE_E8, "mark_px_e8": 16 * SCALE_E8,
-            "margin_lost_e8": 10_000_000_000, "net_e8": -10_000_000_000, "trade_id": 77,
+        # (1) Tier100 critical + WIN events
+        _app("M3_CycleV1", "events.jsonl", {
+            "event_type": "cycle_flush", "ts_ns": base_ns + 100, "arm": "M3CycleV1", "tier": "Tier100",
+            "variant": "V1", "cycle_num": 1, "cycle_elapsed_secs": 95400.0,
+            "g_cycle_e8": 2_000_000_000, "cycle_op_gain_e8": 2_000_000_000,
+            "actual_red_cost_e8": 150_000_000, "net_post_e8": 1_850_000_000,
+            "debt_paid_e8": 350_000_000, "liq_debt_e8": 50_000_000,
+            "vault_transfer_e8": 750_000_000, "capital_retained_e8": 1_100_000_000,
+            "op_wallet_after_e8": 11_100_000_000, "vault_locked_after_e8": 750_000_000,
+            "reds_closed": 2, "babies_spared": 3, "taker_fills": 2,
+            "theta_pct": 15.0, "ratio_pct": 7.5, "drift_e8": 0,
         })
-        _app("M1_CycleV2", "trades.jsonl", {
-            "trade_id": 77, "arm": "M1CycleV2", "tier": "Control2000", "symbol": "AVAXUSDT", "side": "Long",
+        _app("M1_CycleV2", "events.jsonl", {
+            "event_type": "cycle_flush", "ts_ns": base_ns + 150, "arm": "M1CycleV2", "tier": "Tier100",
+            "variant": "V2", "cycle_num": 1, "cycle_elapsed_secs": 90000.0,
+            "g_cycle_e8": 1_000_000_000, "cycle_op_gain_e8": 1_000_000_000,
+            "actual_red_cost_e8": 100_000_000, "net_post_e8": 900_000_000,
+            "debt_paid_e8": 0, "liq_debt_e8": 0,
+            "vault_transfer_e8": 450_000_000, "capital_retained_e8": 450_000_000,
+            "op_wallet_after_e8": 10_450_000_000, "vault_locked_after_e8": 450_000_000,
+            "reds_closed": 1, "babies_spared": 1, "taker_fills": 1,
+            "theta_pct": 11.0, "ratio_pct": 10.0, "drift_e8": 0,
+        })
+        _app("M3_Ref", "trades.jsonl", {
+            "trade_id": 10, "arm": "M3Ref", "tier": "Tier100", "symbol": "SOLUSDT", "side": "Long",
+            "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 101 * SCALE_E8, "close_ts_ns": base_ns + 200,
+            "hold_ns": 8_500_000_000, "fee_in_e8": 0, "fee_out_e8": 400_000,
+            "net_e8": 12_000_000, "net_bps": 12.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 10_012_000_000,
+        })
+        _app("M3_Ref", "trades.jsonl", {
+            "trade_id": 11, "arm": "M3Ref", "tier": "Tier100", "symbol": "DOGEUSDT", "side": "Short",
+            "entry_px_e8": 10 * SCALE_E8, "exit_px_e8": 10 * SCALE_E8, "close_ts_ns": base_ns + 300,
+            "net_e8": -1_000_000, "net_bps": -1.0, "exit_reason": "PruneAntiStub", "wallet_after_e8": 10_011_000_000,
+        })
+        # Cross-file liquidation dedup in Tier100 with LiqDebt from cycle_flush
+        _app("M4_CycleV1", "events.jsonl", {
+            "event_type": "liquidation", "ts_ns": base_ns + 400, "arm": "M4CycleV1", "tier": "Tier100",
+            "symbol": "AVAXUSDT", "side": "Long", "entry_px_e8": 20 * SCALE_E8, "mark_px_e8": 16 * SCALE_E8,
+            "margin_lost_e8": 1_500_000_000, "net_e8": -1_500_000_000, "trade_id": 77,
+        })
+        _app("M4_CycleV1", "trades.jsonl", {
+            "trade_id": 77, "arm": "M4CycleV1", "tier": "Tier100", "symbol": "AVAXUSDT", "side": "Long",
             "entry_px_e8": 20 * SCALE_E8, "exit_px_e8": 16 * SCALE_E8, "close_ts_ns": base_ns + 400,
-            "net_e8": -10_000_000_000, "exit_reason": "IsolatedLiquidation", "wallet_after_e8": 1900 * SCALE_E8,
+            "net_e8": -1_500_000_000, "exit_reason": "IsolatedLiquidation", "wallet_after_e8": 8_500_000_000,
         })
         _app("M1_Ref", "events.jsonl", {
-            "event_type": "prune_action", "ts_ns": base_ns + 500, "arm": "M1Ref", "tier": "Micro64",
+            "event_type": "prune_action", "ts_ns": base_ns + 500, "arm": "M1Ref", "tier": "Tier100",
             "symbol": "ZETAUSDT", "side": "Long", "rule": "Emergency", "action": "emergency_taker_close",
             "cost_e8": 120_000_000, "dist_liq_pct": 8.5, "mae_bps": 1150.0, "sinking_fund_e8": 30_000_000,
         })
         _app("M1_Ref", "trades.jsonl", {
-            "trade_id": 88, "arm": "M1Ref", "tier": "Micro64", "symbol": "ZETAUSDT", "side": "Long",
+            "trade_id": 88, "arm": "M1Ref", "tier": "Tier100", "symbol": "ZETAUSDT", "side": "Long",
             "close_ts_ns": base_ns + 1_000_000_000, "net_e8": -120_000_000,
-            "exit_reason": "PruneEmergency", "wallet_after_e8": 62 * SCALE_E8,
+            "exit_reason": "PruneEmergency", "wallet_after_e8": 9_880_000_000,
         })
         _app("M3_Ref", "events.jsonl", {
-            "event_type": "vault_sweep", "ts_ns": base_ns + 600, "arm": "M3Ref", "tier": "Micro64",
-            "amount_e8": 100_000_000, "op_wallet_after_e8": 65 * SCALE_E8,
+            "event_type": "vault_sweep", "ts_ns": base_ns + 600, "arm": "M3Ref", "tier": "Tier100",
+            "amount_e8": 100_000_000, "op_wallet_after_e8": 10_100_000_000,
             "vault_pending_after_e8": 0, "vault_locked_after_e8": 100_000_000, "phase_after": "Payback",
         })
 
-        # Latest state: V3 ARMED + Micro64 $95 exact (Op=$70 + uPnL=$5 + VL=$20 = $95; poisoned eq=$999 ignored)
+        # (2) Out-of-scope Tier200 / Tier1000 / Tier2000 & missing-tier events MUST be strictly silenced when --tiers Tier100
+        for bad_tier in ("Tier200", "Tier1000", "Tier2000", ""):
+            _app("M4_CycleV2", "events.jsonl", {
+                "event_type": "cycle_flush", "ts_ns": base_ns + 1000, "arm": "M4CycleV2", "tier": bad_tier,
+                "variant": "V2", "cycle_num": 9, "cycle_elapsed_secs": 90000.0,
+                "cycle_op_gain_e8": 500_000_000, "actual_red_cost_e8": 50_000_000, "net_post_e8": 450_000_000,
+                "debt_paid_e8": 0, "liq_debt_e8": 0, "vault_transfer_e8": 225_000_000,
+                "capital_retained_e8": 225_000_000, "op_wallet_after_e8": 20_225_000_000, "vault_locked_after_e8": 225_000_000,
+                "reds_closed": 1, "babies_spared": 0, "taker_fills": 1, "theta_pct": 11.0, "ratio_pct": 10.0, "drift_e8": 0,
+            })
+            _app("M4_Ref", "events.jsonl", {
+                "event_type": "vault_sweep", "ts_ns": base_ns + 1100, "arm": "M4Ref", "tier": bad_tier,
+                "amount_e8": 200_000_000, "op_wallet_after_e8": 20_200_000_000,
+                "vault_pending_after_e8": 0, "vault_locked_after_e8": 200_000_000, "phase_after": "Payback",
+            })
+            _app("M1_Ref", "trades.jsonl", {
+                "trade_id": 901, "arm": "M1Ref", "tier": bad_tier, "symbol": "SUIUSDT", "side": "Long",
+                "entry_px_e8": 2 * SCALE_E8, "exit_px_e8": 2_050_000_00, "close_ts_ns": base_ns + 1200,
+                "net_e8": 50_000_000, "net_bps": 25.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 20_050_000_000,
+            })
+            _app("M3_CycleV2", "trades.jsonl", {
+                "trade_id": 902, "arm": "M3CycleV2", "tier": bad_tier, "symbol": "XRPUSDT", "side": "Short",
+                "entry_px_e8": 1 * SCALE_E8, "exit_px_e8": 1_200_000_00, "close_ts_ns": base_ns + 1300,
+                "net_e8": -5_000_000_000, "exit_reason": "IsolatedLiquidation", "wallet_after_e8": 15_000_000_000,
+            })
+
+        # Latest state + summary_all: M1CycleV1 Tier100 hits $150 exact (Op=$120 + uPnL=$10 + VL=$20 = $150; poisoned eq=$999 ignored)
         snaps: list[dict[str, Any]] = []
         for arm, _, _, is_ref, cv in V4_ARMS:
-            for tier, w0_usd in (("Micro64", 64), ("Tier500", 500), ("Control2000", 2000)):
-                op_w = 70 * SCALE_E8 if (arm == "M1CycleV3" and tier == "Micro64") else w0_usd * SCALE_E8
-                upnl = 5 * SCALE_E8 if (arm == "M1CycleV3" and tier == "Micro64") else 0
-                vl = 20 * SCALE_E8 if (arm == "M1CycleV3" and tier == "Micro64") else 0
+            for tier, w0_usd in (("Tier100", 100), ("Tier200", 200), ("Tier1000", 1000), ("Tier2000", 2000)):
+                op_w = 120 * SCALE_E8 if (arm == "M1CycleV1" and tier == "Tier100") else w0_usd * SCALE_E8
+                upnl = 10 * SCALE_E8 if (arm == "M1CycleV1" and tier == "Tier100") else 0
+                vl = 20 * SCALE_E8 if (arm == "M1CycleV1" and tier == "Tier100") else 0
                 row: dict[str, Any] = {
                     "arm": arm, "tier": tier, "wallet_e8": op_w, "unrealized_pnl_e8": upnl,
-                    "equity_mtm_e8": 999 * SCALE_E8 if (arm == "M1CycleV3" and tier == "Micro64") else (op_w + upnl + vl),
-                    "vault_locked_e8": vl, "liquidations_count": 0, "max_abs_drift_e8": 0,
+                    "equity_mtm_e8": 999 * SCALE_E8 if (arm == "M1CycleV1" and tier == "Tier100") else (op_w + upnl + vl),
+                    "vault_locked_e8": vl, "liquidations_count": 1 if (arm == "M4CycleV1" and tier == "Tier100") else 0,
+                    "max_abs_drift_e8": 0,
                 }
                 if not is_ref:
                     row["cycle_flush"] = {
                         "variant": cv,
-                        "cycle_state": "ARMED" if (arm == "M1CycleV3" and tier == "Micro64") else "WATCHING",
-                        "cycle_elapsed_h": 25.0, "ratio_pct": 6.5, "theta_pct": 11.2,
-                        "r_min_bps": 650 if cv == "V3" else None,
-                        "entry_freeze": (arm == "M1CycleV3" and tier == "Micro64"),
-                        "cycles_completed": 1, "vault_locked_e8": vl,
+                        "cycle_state": "WATCHING",
+                        "cycle_elapsed_h": 25.0,
+                        "cycle_op_gain_e8": 150_000_000,
+                        "liq_debt_e8": 1_500_000_000 if (arm == "M4CycleV1" and tier == "Tier100") else 0,
+                        "debt_paid_e8": 0,
+                        "babies_spared": 0,
+                        "ratio_pct": 6.5,
+                        "theta_pct": 15.0,
+                        "cycles_completed": 1,
+                        "vault_locked_e8": vl,
                     }
                 snaps.append(row)
         (vdir / "latest_state.json").write_text(
-            json.dumps({"run_id": "v4_selftest", "pulse_seq": 10, "ts_ns": base_ns + 700, "events_processed": 1234, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
-            encoding="utf-8",
-        )
-
-        # Phase 1: default silent mode for normal trades across all 9 arms & 3 tiers.
-        sent: list[str] = []
-        sender = TelegramSender(dry_run=True, sink=sent.append)
-        st = NotifierState.load(state_path)
-        n1 = poll_once(vdir, st, sender, heartbeat_secs=14400.0, now_ts=100_000.0)
-        st.save_atomic(state_path)
-
-        assert n1 == 12, f"expected 12 messages (6 CycleFlush + 1 Liq + 1 Prune + 1 Sweep + 1 V3 ARMED + 1 Hit95 + 1 HB), got {n1}: {sent}"
-        joined = "\n".join(sent)
-        assert "SOLUSDT Long" not in joined and "DOGEUSDT Short" not in joined
-        assert "CycleFlushV1" in joined and "CycleFlushV2" in joined and "CycleFlushV3" in joined
-        assert "V3 ARMED" in joined and "ISOLATED LIQUIDATION" in joined and "PRUNE EMERGENCY" in joined
-        assert "VAULT SWEEP" in joined and "META $64 -> $95 ALCANZADA" in joined and "HEARTBEAT 4H" in joined
-        assert "M1CycleV3-M1Ref=" in joined and "M4CycleV3-M4Ref=" in joined
-
-        # Phase 2: activate --include-tp-arm ALL --tp-tier Micro64 over existing state (respects trades_offset: 0 old trades re-sent),
-        # then append new Micro64 + Tier500 + Control2000 trades and verify decoupled Micro64 live format.
-        st_live = NotifierState.load(state_path)
-        sent_zero: list[str] = []
-        n_old = poll_once(
-            vdir,
-            st_live,
-            TelegramSender(dry_run=True, sink=sent_zero.append),
-            heartbeat_secs=0.0,
-            include_tp_arms=parse_arm_set("ALL"),
-            tp_tier="Micro64",
-        )
-        assert n_old == 0, f"expected 0 re-sent historical trades on offset resume, got {n_old}: {sent_zero}"
-
-        for row in snaps:
-            if row["arm"] == "M1CycleV3" and row["tier"] == "Micro64":
-                row["wallet_e8"] = 6_402_380_000
-                row["unrealized_pnl_e8"] = -14_200_000
-                row["vault_locked_e8"] = 0
-                row["equity_mtm_e8"] = 999 * SCALE_E8
-                row["realized_net_e8"] = 2_380_000
-                row["cycle_flush"]["vault_locked_e8"] = 0
-        (vdir / "latest_state.json").write_text(
-            json.dumps({"run_id": "v4_selftest", "pulse_seq": 10, "ts_ns": base_ns + 750, "events_processed": 1260, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
-            encoding="utf-8",
-        )
-        _app("M1_CycleV3", "trades.jsonl", {
-            "trade_id": 101, "arm": "M1CycleV3", "tier": "Micro64", "symbol": "EDENUSDT", "side": "Short",
-            "entry_px_e8": 10_000_000, "exit_px_e8": 9_988_000, "close_ts_ns": base_ns + 760,
-            "hold_ns": 12_300_000_000, "fee_in_e8": 0, "fee_out_e8": 420_000,
-            "net_e8": 2_380_000, "net_bps": 12.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 6_402_380_000,
-        })
-        _app("M1_CycleV3", "trades.jsonl", {
-            "trade_id": 102, "arm": "M1CycleV3", "tier": "Tier500", "symbol": "EDENUSDT", "side": "Short",
-            "entry_px_e8": 10_000_000, "exit_px_e8": 9_988_000, "close_ts_ns": base_ns + 765,
-            "net_e8": 18_000_000, "net_bps": 12.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 50_018_000_000,
-        })
-        _app("M3_Ref", "trades.jsonl", {
-            "trade_id": 103, "arm": "M3Ref", "tier": "Micro64", "symbol": "SOLUSDT", "side": "Long",
-            "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 99_900_000_00, "close_ts_ns": base_ns + 770,
-            "hold_secs": 45.0, "fees_e8": 120_000,
-            "net_e8": -500_000, "net_bps": -10.0, "exit_reason": "BreakevenDecay", "wallet_after_e8": 6_399_500_000,
-        })
-
-        sent_live: list[str] = []
-        n_live = poll_once(
-            vdir,
-            st_live,
-            TelegramSender(dry_run=True, sink=sent_live.append),
-            heartbeat_secs=0.0,
-            include_tp_arms=parse_arm_set("ALL"),
-            tp_tier="Micro64",
-        )
-        assert n_live == 2, f"expected 2 Micro64 trade alerts (1 WIN + 1 LOSS, Tier500 silenced), got {n_live}: {sent_live}"
-        sample_msg = next(m for m in sent_live if "M1CycleV3" in m)
-        loss_msg = next(m for m in sent_live if "M3Ref" in m)
-        assert "🟢 WIN | M1V3 | M1CycleV3 ($64) | EDENUSDT Short" in sample_msg
-        assert "Wallet: $64.0238 | Vault: $0.0000 | Neto: +$0.0238" in sample_msg
-        assert "uPnL: -$0.1420 (-0.22%) | MTM: $63.8818 (-0.18%)" in sample_msg
-        assert "🔴 LOSS | M3R | M3Ref ($64) | SOLUSDT Long" in loss_msg
-        for txt in sent_live:
-            low = txt.lower()
-            assert "razón" not in low and "razon" not in low and "drift" not in low and "opt-in" not in low
-
-        # Phase 3: reload after restart + V3 DISARMED + EOF summary (restore $95 MTM for DISARMED state transition test)
-        for row in snaps:
-            if row["arm"] == "M1CycleV3" and row["tier"] == "Micro64":
-                row["cycle_flush"]["cycle_state"] = "WATCHING"
-                row["cycle_flush"]["entry_freeze"] = False
-        (vdir / "latest_state.json").write_text(
-            json.dumps({"run_id": "v4_selftest", "pulse_seq": 11, "ts_ns": base_ns + 800, "events_processed": 1300, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
+            json.dumps({"run_id": "v41_selftest", "pulse_seq": 10, "ts_ns": base_ns + 700, "events_processed": 1234, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
             encoding="utf-8",
         )
         (vdir / "summary_all.json").write_text(
-            json.dumps({"run_id": "v4_selftest", "global_max_abs_drift_e8": 0, "arm_vaults": [], "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 321, "events_total": 1300, "global_max_abs_drift_e8": 0, "portfolios": snaps}}),
+            json.dumps({"run_id": "v41_selftest", "global_max_abs_drift_e8": 0, "arm_vaults": [], "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 327, "events_total": 1300, "global_max_abs_drift_e8": 0, "portfolios": snaps}}),
             encoding="utf-8",
         )
-        sent2: list[str] = []
-        sender2 = TelegramSender(dry_run=True, sink=sent2.append)
-        st2 = NotifierState.load(state_path)
-        n2 = poll_once(vdir, st2, sender2, heartbeat_secs=14400.0, now_ts=100_010.0)
-        st2.save_atomic(state_path)
-        assert n2 == 2, f"expected 2 messages (V3 DISARMED + EOF), got {n2}: {sent2}"
-        assert "V3 DISARMED" in sent2[0] and "RESUMEN FINAL EOF" in sent2[1]
 
-        # Polling again after EOF produces zero duplicates.
-        n3 = poll_once(vdir, NotifierState.load(state_path), TelegramSender(dry_run=True, sink=sent2.append), heartbeat_secs=14400.0, now_ts=120_000.0)
-        assert n3 == 0, f"expected 0 duplicates after EOF, got {n3}"
+        # Pass 1: --tiers Tier100, heartbeat_secs=0.0, emit_eof_summary=False, --include-tp-arm ALL
+        # Expected 7 alerts: 2 CycleFlush (V1+V2) + 1 WIN (M3Ref SOLUSDT) + 1 Liq (M4CycleV1 w/ LiqDebt=$15) + 1 PruneEmg + 1 Sweep + 1 Hit150.
+        # Zero Tier200/Tier1000/Tier2000 leaks, zero PruneAntiStub, zero heartbeat, zero EOF summary!
+        sent: list[str] = []
+        sender = TelegramSender(dry_run=True, sink=sent.append)
+        st = NotifierState.load(state_path)
+        n1 = poll_once(
+            vdir,
+            st,
+            sender,
+            heartbeat_secs=0.0,
+            tier_filter=parse_tier_filter("Tier100"),
+            include_tp_arms=parse_arm_set("ALL"),
+            tp_tier="Tier100",
+            emit_eof_summary=False,
+            now_ts=100_000.0,
+        )
+        st.save_atomic(state_path)
+
+        assert n1 == 7, f"expected 7 Tier100 alerts (0 HB, 0 EOF, 0 Tier200/1000/2000 leaks), got {n1}: {sent}"
+        joined = "\n".join(sent)
+        assert "CycleFlushV1" in joined and "CycleFlushV2" in joined
+        assert "G_c: $20.0000" in joined and "debt_paid: $3.5000" in joined
+        assert "to_vault" in joined and "babies_spared=3" in joined and "taker=2" in joined
+        assert "SOLUSDT Long" in joined and "DOGEUSDT Short" not in joined
+        assert "ISOLATED LIQUIDATION" in joined and "LiqDebt acum: $15.0000" in joined
+        assert "PRUNE EMERGENCY" in joined and "VAULT SWEEP" in joined
+        assert "META $100 -> $150 ALCANZADA | M1V1 | M1CycleV1 ($100 Tier100)" in joined
+        for forbidden_tier in ("Tier200", "Tier1000", "Tier2000", "SUIUSDT", "XRPUSDT", "HEARTBEAT", "RESUMEN FINAL EOF"):
+            assert forbidden_tier not in joined, f"unexpected token {forbidden_tier!r} in Tier100 no-summary output: {joined}"
+
+        # Pass 2: Reload state & re-poll -> 0 duplicates (with summary_all.json still present, emit_eof_summary=False)
+        sent_dup: list[str] = []
+        st2 = NotifierState.load(state_path)
+        n2 = poll_once(
+            vdir,
+            st2,
+            TelegramSender(dry_run=True, sink=sent_dup.append),
+            heartbeat_secs=0.0,
+            tier_filter=parse_tier_filter("Tier100"),
+            include_tp_arms=parse_arm_set("ALL"),
+            tp_tier="Tier100",
+            emit_eof_summary=False,
+            now_ts=120_000.0,
+        )
+        assert n2 == 0, f"expected 0 duplicates after reload, got {n2}: {sent_dup}"
+
+        # Pass 3: Verify --include-tp-arm NONE silences TakeProfitSv in Tier100
+        _app("M3_Ref", "trades.jsonl", {
+            "trade_id": 55, "arm": "M3Ref", "tier": "Tier100", "symbol": "SOLUSDT", "side": "Long",
+            "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 101 * SCALE_E8, "close_ts_ns": base_ns + 2000,
+            "net_e8": 5_000_000, "net_bps": 5.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 10_017_000_000,
+        })
+        sent_none: list[str] = []
+        n3 = poll_once(
+            vdir,
+            st2,
+            TelegramSender(dry_run=True, sink=sent_none.append),
+            heartbeat_secs=0.0,
+            tier_filter=parse_tier_filter("Tier100"),
+            include_tp_arms=parse_arm_set("NONE"),
+            tp_tier="Tier100",
+            emit_eof_summary=False,
+        )
+        assert n3 == 0, f"expected 0 alerts with --include-tp-arm NONE, got {n3}: {sent_none}"
+
+        # Pass 4: Explicit emit_eof_summary=True still respects tier_filter={"Tier100"} and prints dM3/dM1/dM4
+        sent_eof: list[str] = []
+        n4 = poll_once(
+            vdir,
+            st2,
+            TelegramSender(dry_run=True, sink=sent_eof.append),
+            heartbeat_secs=14400.0,
+            tier_filter=parse_tier_filter("Tier100"),
+            include_tp_arms=parse_arm_set("ALL"),
+            tp_tier="Tier100",
+            emit_eof_summary=True,
+            now_ts=130_000.0,
+        )
+        assert n4 == 1, f"expected 1 EOF summary when emit_eof_summary=True, got {n4}: {sent_eof}"
+        assert "RESUMEN FINAL EOF" in sent_eof[0]
+        assert "M_cum=327" in sent_eof[0]
+        assert "dM3:" in sent_eof[0] and "dM1:" in sent_eof[0] and "dM4:" in sent_eof[0]
+        assert "Tier200" not in sent_eof[0] and "Tier1000" not in sent_eof[0] and "Tier2000" not in sent_eof[0]
+
+        sample_msg = next(m for m in sent if "🟢 WIN" in m)
 
     try:
         print(f"--- SAMPLE TRADE MESSAGE ---\n{sample_msg}\n--- END SAMPLE TRADE MESSAGE ---")
     except UnicodeEncodeError:
         safe_sample = sample_msg.encode("ascii", "ignore").decode("ascii")
         print(f"--- SAMPLE TRADE MESSAGE ---\n{safe_sample}\n--- END SAMPLE TRADE MESSAGE ---")
-    print("SELF-TEST PASS (12 immediate+HB + 2 Micro64 live + 2 DISARMED+EOF + 0 restart duplicates, 0 network calls)")
+    print("SELF-TEST PASS (7 Tier100 alerts + 0 Tier200/1000/2000 leaks + 0 HB/EOF by default + 0 restart duplicates, 0 network calls)")
     return 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Dedicated anti-spam Telegram notifier for VORTEX-ALFA-4 (9 isolated vaults).")
-    p.add_argument("--vault-dir", default=DEFAULT_VAULT_DIR, help=f"V4 9-vault root directory (default: {DEFAULT_VAULT_DIR})")
+    p = argparse.ArgumentParser(description="Dedicated anti-spam Telegram notifier for VORTEX-ALFA-4.1 (9 isolated vaults).")
+    p.add_argument("--vault-dir", default=DEFAULT_VAULT_DIR, help=f"V4.1 9-vault root directory (default: {DEFAULT_VAULT_DIR})")
     p.add_argument("--state-file", default=DEFAULT_STATE_FILE, help=f"Atomic state JSON path (default: {DEFAULT_STATE_FILE})")
-    p.add_argument("--heartbeat-secs", type=float, default=DEFAULT_HEARTBEAT_SECS, help="Comparative heartbeat interval in seconds (default: 14400)")
+    p.add_argument("--heartbeat-secs", type=float, default=DEFAULT_HEARTBEAT_SECS, help="Comparative heartbeat interval in seconds (default: 0.0, disabled)")
     p.add_argument("--poll-secs", type=float, default=DEFAULT_POLL_SECS, help="Polling interval in seconds (default: 2.0)")
     p.add_argument("--tag", default=DEFAULT_TAG, help="Fixed message header tag")
-    p.add_argument("--include-tp-arm", "--include-tp-arms", dest="include_tp_arm", default="", help="Optional 'ALL' or comma-separated arms for individual normal trade alerts (OFF by default)")
+    p.add_argument("--include-tp-arm", "--include-tp-arms", dest="include_tp_arm", default=DEFAULT_INCLUDE_TP_ARMS, help="Arms for individual normal trade alerts ('ALL', CSV, or 'NONE'/'OFF'; default: ALL)")
     p.add_argument("--tp-tier", default=DEFAULT_TP_TIER, help=f"Capital tier scope for normal trade alerts (default: {DEFAULT_TP_TIER})")
-    p.add_argument("--tiers", default="ALL", help="Global tier filter CSV for critical alerts/tables (default: ALL active tiers)")
+    p.add_argument("--tiers", default=DEFAULT_TIERS, help="Global tier filter CSV for alerts/tables (default: Tier100)")
+    p.add_argument("--eof-summary", dest="eof_summary", action="store_true", default=False, help="Emit comparative EOF summary when summary_all.json appears (disabled by default)")
+    p.add_argument("--no-eof-summary", dest="eof_summary", action="store_false", help="Disable comparative EOF summary (default)")
     p.add_argument("--dry-run", action="store_true", help="Print formatted messages to stdout without network calls")
     p.add_argument("--once", action="store_true", help="Run a single poll pass and exit")
     p.add_argument("--self-test", action="store_true", help="Run deterministic offline self-test suite and exit")
@@ -1778,6 +1829,7 @@ def main(argv: list[str] | None = None) -> int:
             tier_filter=tier_filter,
             include_tp_arms=include_tp_arms,
             tp_tier=args.tp_tier,
+            emit_eof_summary=bool(args.eof_summary),
         )
         state.save_atomic(state_path)
         if args.once or stop_requested:

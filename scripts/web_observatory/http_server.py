@@ -1,8 +1,11 @@
-"""Strict V4 HTTP API router and offline HTML server for the 9-vault Cycle-Flush observatory."""
+"""Strict V4.1 HTTP API router, status cache, and offline HTML server for the 9-vault Cycle-Flush observatory."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler
 import json
+from pathlib import Path
+import threading
+import time
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -37,8 +40,25 @@ def _qint(qs: dict[str, list[str]], key: str, default: int) -> int:
         raise ValueError(f"invalid integer parameter {key!r}: {raw!r}") from exc
 
 
+def _file_sig(path: Path | None) -> tuple[int, int]:
+    if path is None:
+        return (0, 0)
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def _status_disk_sig(store: Any) -> tuple[tuple[int, int], ...]:
+    vd = getattr(store, "vault_dir", None)
+    if vd is not None:
+        return (_file_sig(vd / "latest_state.json"), _file_sig(vd / "summary_all.json"))
+    return (_file_sig(getattr(store, "summary_path", None)), _file_sig(getattr(store, "events_path", None)))
+
+
 def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
-    """Return status payload enriched with V4 UI/API aliases and dynamic 9xN heatmap without mutating input."""
+    """Return status payload enriched with V4.1 UI/API aliases and dynamic 9xN heatmap without mutating input."""
     out = dict(raw)
     ports: list[dict[str, Any]] = []
     for p in raw.get("portfolios") or ():
@@ -79,6 +99,9 @@ def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
                 "liquidations": int(p.get("liquidations", 0)),
                 "drift_e8": int(p.get("max_abs_drift_e8", 0)),
                 "cycle_state": str(p.get("cycle_state") or ("N/A (Ref)" if not cyc_var else "LOCKED_24H")),
+                "cycle_op_gain_usd": round(float(p.get("cycle_op_gain_usd", 0.0)), 4),
+                "liq_debt_usd": round(float(p.get("liq_debt_usd", 0.0)), 4),
+                "babies_spared": int(p.get("babies_spared", 0)),
                 "ratio_pct": round(float(p.get("ratio_pct", 0.0)), 2),
                 "theta_pct": round(float(p.get("theta_pct", 0.0)), 2),
                 "cycles_completed": int(p.get("cycles_completed", 0)),
@@ -105,7 +128,6 @@ def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
     ]
     out["ts_ns"] = max(ts_cands, default=0)
     out["heatmap"] = heatmap
-    out["heatmap_9x3"] = heatmap
     return out
 
 
@@ -124,7 +146,10 @@ def _build_audit_json(raw: dict[str, Any]) -> dict[str, Any]:
         "global_max_abs_drift_e8": raw.get("global_max_abs_drift_e8"),
         "vaults_health": raw.get("vaults_health"),
         "differentials": raw.get("differentials"),
-        "goal_64_to_95": raw.get("goal_64_to_95"),
+        "goal_100_to_150": raw.get("goal_100_to_150"),
+        "feeder_health": raw.get("feeder_health"),
+        "post_close_summary": raw.get("post_close_summary"),
+        "mid_e8_coverage": raw.get("mid_e8_coverage"),
         "summary_meta": {
             "mode": raw.get("mode"),
             "status": raw.get("status"),
@@ -142,9 +167,29 @@ def _build_audit_json(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def make_observatory_handler(
-    store: VaultObservatoryStore, klines_cache: KlinesCache,
+    store: VaultObservatoryStore, klines_cache: KlinesCache, status_cache_ttl_s: float = 2.0,
 ) -> type[BaseHTTPRequestHandler]:
-    """Create strict BaseHTTPRequestHandler bound to VaultObservatoryStore and KlinesCache."""
+    """Create strict BaseHTTPRequestHandler bound to VaultObservatoryStore and KlinesCache with cached /api/status."""
+    status_lock = threading.Lock()
+    status_cache: dict[str, Any] = {"ts": 0.0, "sig": None, "body": b""}
+    ttl_s = max(0.0, float(status_cache_ttl_s))
+
+    def _get_status_bytes() -> bytes:
+        now = time.monotonic()
+        sig = _status_disk_sig(store)
+        with status_lock:
+            if (
+                status_cache["body"]
+                and ttl_s > 0.0
+                and (now - status_cache["ts"]) < ttl_s
+                and status_cache["sig"] == sig
+            ):
+                return status_cache["body"]
+            body = _json_bytes(_enrich_status(store.get_audit_payload()))
+            status_cache["ts"] = time.monotonic()
+            status_cache["sig"] = _status_disk_sig(store)
+            status_cache["body"] = body
+            return body
 
     class ObservatoryHandler(BaseHTTPRequestHandler):
         def _send(self, code: int, ctype: str, body: bytes) -> None:
@@ -176,7 +221,7 @@ def make_observatory_handler(
                     self._send_json(200, {"ok": True})
                     return
                 if path == "/api/status":
-                    self._send_json(200, _enrich_status(store.get_audit_payload()))
+                    self._send(200, "application/json; charset=utf-8", _get_status_bytes())
                     return
                 if path == "/api/audit":
                     if _qstr(qs, "format").strip().lower() in ("text", "txt"):

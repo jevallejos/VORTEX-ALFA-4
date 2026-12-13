@@ -7,8 +7,8 @@ HOST="${VORTEX_WEB_HOST:-127.0.0.1}"
 PORT="${VORTEX_WEB_PORT:-8794}"
 VAULT_DIR="${VORTEX_VAULT_DIR:-data_local/vault_v4_168h}"
 SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
-EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-${VORTEX_OUT_JSONL:-data_local/v4_168h_events.jsonl}}"
-TRADES_JSONL="${VORTEX_TRADES_JSONL:-data_local/v4_168h_trades.jsonl}"
+EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-}"
+TRADES_JSONL="${VORTEX_TRADES_JSONL:-}"
 
 if [ ! -f "$SCRIPT" ]; then
     echo "[run_v4_web] ERROR: web observatory script not found: $SCRIPT" >&2
@@ -25,9 +25,14 @@ ARGS=(
     --host "$HOST"
     --port "$PORT"
     --summary-json "$SUMMARY_JSON"
-    --events-jsonl "$EVENTS_JSONL"
-    --trades-jsonl "$TRADES_JSONL"
 )
+
+if [ -n "$EVENTS_JSONL" ]; then
+    ARGS+=(--events-jsonl "$EVENTS_JSONL")
+fi
+if [ -n "$TRADES_JSONL" ]; then
+    ARGS+=(--trades-jsonl "$TRADES_JSONL")
+fi
 
 case "$HELP_OUT" in
     *--vault-dir*)

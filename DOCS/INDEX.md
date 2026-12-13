@@ -1,6 +1,6 @@
-# VORTEX-ALFA-4 — Cycle-Flush Ablation Lab & Clean Hexagonal Core (`v2.0-clean-core`)
+# VORTEX-ALFA-4.1 — Cycle-Flush Ablation Lab & Clean Hexagonal Core (`v2.0-clean-core`)
 
-> **Status**: `VORTEX-ALFA-4` Pre-Deployment Certified (`GO` for `168 h` on `sniper-tokio-v4`, `main`, `DIAGNOSTIC_ABLATION_ONLY`) | **Remote**: `https://github.com/jevallejos/VORTEX-ALFA-4.git` | **Crate Dependencies**: `3` (`thiserror`, `serde`, `serde_json`, `0` dev-deps) | **Architecture**: Pure Hexagonal Clean DDD (`51` Rust files / `9,830` lines, `src/` `<= 350` lines/file, `MAX_RS = 348`, `0` `unsafe`/`unwrap`/`expect`/`panic!`, 100% UTF-8 no-BOM + LF-only) | **Test Baseline**: `70/70` Rust (`12` suites) + `40/40` Python (`6` suites) + `--self-test` + `certify_v4_e2e.py --full` | **Multiple Testing**: `M_cum_base = 170` (`t_crit_170 = 4.0175`), `M_cum_ref = 321` (`t_crit = 4.1649`)
+> **Status**: `VORTEX-ALFA-4.1` Pre-Deployment Certified (`GO` for `168 h` on `sniper-tokio-4`, `main`, `DIAGNOSTIC_ABLATION_ONLY`) | **Remote**: `https://github.com/jevallejos/VORTEX-ALFA-4.git` | **Crate Dependencies**: `3` (`thiserror`, `serde`, `serde_json`, `0` dev-deps) | **Architecture**: Pure Hexagonal Clean DDD (`56` Rust files / `10,360` lines, `src/` `<= 350` lines/file, `MAX_RS = 348`, `0` `unsafe`/`unwrap`/`expect`/`panic!`, 100% UTF-8 no-BOM + LF-only) | **Matrix**: `9` arms (`M3Ref`, `M3CycleV1/V2`, `M1Ref`, `M1CycleV1/V2`, `M4Ref`, `M4CycleV1/V2`) × `4` tiers (`Tier100/200/1000/2000`) = `36` portfolios (`9` vaults) | **Test Baseline**: `84/84` Rust (`14` suites) + `42/42` Python + `--self-test` + `certify_v4_e2e.py --full` | **Multiple Testing**: `M_cum_base = 170` (`t_crit_170 = 4.0175`), `M_cum_ref = 327` (`t_crit = 4.1691`)
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Document | Purpose | Scope |
 |---|---|---|
-| [`INDEX.md`](./INDEX.md) | `VORTEX-ALFA-4` Clean Hexagonal Core, 4 Laws D, 9-arm Cycle-Flush module map (`M_cum_ref = 321`, `t_crit = 4.1649`), CLI quickstart, and clean artifact registry | `main` entrypoint |
+| [`INDEX.md`](./INDEX.md) | `VORTEX-ALFA-4.1` Clean Hexagonal Core, 4 Laws D, `9 x 4 = 36` Cycle-Flush module map (`M_cum_ref = 327`, `t_crit = 4.1691`), CLI quickstart, and clean artifact registry | `main` entrypoint |
 | [`PHASE_V4_CYCLE_FLUSH_CLOSURE_REPORT.md`](./PHASE_V4_CYCLE_FLUSH_CLOSURE_REPORT.md) | Forensic V4 Cycle-Flush Closure certificate (`VORTEX-ALFA-4`, `main`): 9 isolated arms (`M3Ref`, `M1Ref`, `M1CycleV1..V3`, `M4Ref`, `M4CycleV1..V3`), 9 per-arm forensic vaults, `CycleFlushV1..V3` (`CycleFlex-Ratchet` FSM, sub-bps V3 ramp `600_000`, `50%/r/(50%-r)` HWM settlement, monotonic post-ceiling limbo), `M_cum_ref = 321` (`t_crit = 4.1649`), `deploy/v4/` `168h` `sniper-tokio-v4` (`drift_e8 == 0`) | `VORTEX-ALFA-4` (`main`) |
 | [`PHASE_V4_TELEGRAM_PATCH_REPORT.md`](./PHASE_V4_TELEGRAM_PATCH_REPORT.md) | Forensic Micro-Patch V4-TG certificate (`0` bytes Rust diff): dedicated pure-stdlib anti-spam Telegram notifier (`scripts/vortex_alfa4_telegram.py`, `CycleFlushV1..V3`, `V3 ARMED/DISARMED`, `IsolatedLiquidation`, `PruneEmergency` 2A/2B, `VaultSweep`, `$64->$95` anti-double-count, 4h comparative heartbeat + EOF, `TakeProfitSv`/`PruneAntiStub` silenced), `deploy/v4/vortex-alfa4-tg.service`, `.env` mode-`600` check in `install_v4_tokio.sh`, `vault_store.py` 3-service health | `VORTEX-ALFA-4` (`main`) |
 | [`PHASE_V4_FINAL_CERTIFICATION_REPORT.md`](./PHASE_V4_FINAL_CERTIFICATION_REPORT.md) | Final Pre-Deployment Audit, Anti-Cross-Contamination Purge, Live 24-Symbol (`180 s`, `159,440` events) E2E, Deterministic Chaos `1–4` & `git archive` Certificate (`GO` for `168 h` on `sniper-tokio-v4` `52.194.189.19`) | `VORTEX-ALFA-4` (`main`) |
@@ -25,6 +25,7 @@
 | [`GATE_V4_38H_PRE_V41.md`](./GATE_V4_38H_PRE_V41.md) | Final Offline Gate on clean V4.0 EOF snapshot (`37.9005 h` op / `37.9129 h` EOF, `pulse_seq = 2274`, `drift_e8 == 0`, `max_eof_resid_e8 == 0`, `0%` `TakeProfitSv` markout corruption): `9 x 3` EOF closing table (`25` canonical Liqs, `835/835m` deadlock solved `0/835m` by `Liq-Debt Carve-Out`), Decision #1 (`V3` ELIMINATED, `V1/V2` survive + `M3_Cycle` exact `E8`), Decision #2 (`sig60 <= 120` `GO_V41` [alt `180`], `Q_FIX_{1,2,4}h` `NO_GO`, `E6_cap {3,4,5}` `NO_GO`), Decision #3 (`Pess_Zombie` + `Pess_BB` -> `TP_ESTANDAR + MEDIR_EN_POST_CLOSE_UPDATE` + `Baby Immunity <30m/-250bp` `GO_V41`), 10-row Frozen V4.1 Spec, `7/7 --self-test`, dual-run `SHA-256` (`0` src diff) | `VORTEX-ALFA-4` (`main`, Offline Research) |
 | [`PHASE_V41_A_CHASSIS_VAULT_REPORT.md`](./PHASE_V41_A_CHASSIS_VAULT_REPORT.md) | Forensic V4.1-A Hardened Rust Chassis & Zero-Alloc Vault Report (`55` `.rs` / `10,395` L, `MAX_SRC = 348`, `MAX_V41A = 343`): Patches `1–5` (`resolved_si` `24`-sym, `last_exit_px_e8` vs VWAP, per-fill `FillMkt` + `b_lpx`, `echo_zero` + `qa_logged`, `TradeMarkoutQueue` in-place `shrink_to(256)` + pulse/EOF `BufWriter` + `Cycle` `compound_e8`/`effective_clip_e8` + `FeederStatus`), Block 2A `post_close_update` (`96 B/slot`, `4.50 MiB` heap-only, `0` hot-path allocs, `+15..300s` + barriers `p8`/`m5_p15`/`m8_p15`), Block 2B `mid_e8` `100%` causal in `regime_1m.jsonl`, `76/76` Rust (`13` suites) + `42/42` Python + handoff V4.1-B (`M_cum = 327`) | `VORTEX-ALFA-4` (`main`, Phase V4.1-A) |
 | [`PHASE_V41_B_CYCLE_ENGINE_REPORT.md`](./PHASE_V41_B_CYCLE_ENGINE_REPORT.md) | Forensic V4.1-B CycleFlush Engine & `9 x 4 = 36` Matrix Report (`56` `.rs` / `10,360` L, `MAX_SRC = 348`, `MAX_V41B = 346`): total `V3` purge (`2`-state FSM `Locked24h`/`Watching`, `0` `entry_freeze`), `M3CycleV1/V2` on `STANDARD_12`, `NET_50_50 + Liq-Debt Carve-Out` (`i128 E8`, `drift_e8 == 0`), `Baby Immunity` (`<30m & >-250bp`), `sigma_60s <= 120.0 bps` (`VolCap` on `6` Cycle arms only, `3` Ref frozen), uniform `Tier100/200/1000/2000` naming, `8` V4.1 diffs, `M_cum = 327` (`t_crit = 4.1691`), `84/84` Rust (`14` suites) & handoff V4.1-C | `VORTEX-ALFA-4` (`main`, Phase V4.1-B) |
+| [`PHASE_V41_C_SATELLITE_AND_CERT_REPORT.md`](./PHASE_V41_C_SATELLITE_AND_CERT_REPORT.md) | Final Pre-Deployment V4.1-C Satellite RAM-Bounded Refactor, Telegram `Tier100` (`--heartbeat-secs 0` no summary), `deploy/v4/` (`sniper-tokio-4`) & Gate 1–3 (`84/84` Rust `14` suites, `42/42` Python, `--self-test`, `certify_v4_e2e.py --full` Cert A/B/C) Certificate (`0` bytes core diff) | `VORTEX-ALFA-4.1` (`main`, Phase V4.1-C) |
 | [`v13_hivol_universe_ex_ante.json`](./v13_hivol_universe_ex_ante.json) | Frozen live ex-ante 5-gate `HIVOL_12` universe selection snapshot (`2026-12-09T23:50:25Z`, Bybit V5 Linear + Binance USDT-M, verified 1:1 by `tests/v13_prompt2_m1_hivol_tests.rs`) | Protected Ex-Ante Universe Fixture |
 | [`v13_extra6_universe_ex_ante.json`](./v13_extra6_universe_ex_ante.json) | Frozen live ex-ante 5-gate Bybit-liquidity `EXTRA_6` snapshot (`2026-12-10T00:50:03Z`, `vol24h_byb` desc, `HIVOL_12` overlap, and `24`-symbol `union_all_universes` map, verified 1:1 by `tests/v13_prompt3_m4_18coins_tests.rs`) | Protected Ex-Ante Universe Fixture |
 
@@ -116,43 +117,43 @@ tests/
 ├── v4_cycle_flush_tests.rs         # [V4] 5 deterministic Cycle-Flush tests: closed-form theta/1500m ramp, <30m reds/green/0-red, 4-cycle HWM, 72h limbo, 9x3x24 E2E
 └── v4_redteam_edge_tests.rs        # [V4] 5 Red-Team V4 tests: L2A/2B exclusion on Cycle vs Ref, 5x Liq + 30m cooldown, L0/L1 preservation, V3 FSM + 30s Maker->Taker, pathological guards
 scripts/
-├── live_feeder_bybit.py            # Pure-stdlib Bybit/Binance WS public market feeder -> NDJSON (`v4`/`v13` 24-sym / `v12` 13-sym / `--symbols`, `VORTEX-ALFA-4/4.0-LiveFeeder`, 10-topic chunking, C03)
-├── run_pilot_15m.ps1               # Windows PowerShell 5.1 15-minute V4 live pilot launcher (`--tiers 64,500,2000`, `:8794`)
-├── vortex_alfa4_telegram.py        # [V4-TG] Pure-stdlib anti-spam Telegram notifier (9 vaults, CycleFlushV1..V3, V3 ARMED/DISARMED, 4h HB + EOF, `--self-test`)
-├── vortex_paper_ablation_web.py    # [V4] Modular 9-vault Web Observatory CLI facade (`127.0.0.1:8794`, `--vault-dir`, `--offline-klines`, plus C02 `PilotStateStore`)
-├── web_observatory/                # [V4] 9-module pure-stdlib 9-vault observatory (2,576 lines total, zero CDNs, strict no-ALL HTTP 400)
-│   ├── __init__.py                 # Strict V4 metadata (`M_CUM_V4=321`, `T_CRIT_V4=4.1649`), 9 arms/5 tiers/universes, `resolve_arm_strict` & `resolve_tier_strict`
-│   ├── goal_metrics.py             # Observational Micro64 `$64 -> $95` (+48.44%) tracker across 9 arms, `compress_series` (<=300 pts), ETA & `cycle_flush` vault read
-│   ├── vault_store.py              # Thread-safe 9-vault `VaultObservatoryStore`, anti-double-count `E_total_MTM`, live `cycle_flush` + Option A+ (1.75%/3.50%) + 3-unit health
-│   ├── klines_cache.py             # Thread-safe 128-entry LRU Bybit V5 OHLC kline cache (`VORTEX-ALFA-4/4.0`) + vault offline fallback + position overlays
-│   ├── http_server.py              # `make_observatory_handler` strict REST/HTML router (`/`, `/legacy`, `/health`, `/api/status`, `/api/audit`, `/api/vault/*`, `/api/klines`, `/api/trades`)
-│   ├── ui_styles.py                # Self-contained dark-mode CSS (`.b-cyc`, `.b-lock`, `.b-freeze` Cycle-Flush badges, sticky headers, accessible tabs)
-│   ├── ui_charts_js.py             # Pure HTML5 `<canvas>` engine (OHLC + ENTRY/TP/SL/LIQ 5x, FIFO capacity, 9-arm `$64->$95` curves)
-│   ├── ui_app_js.py                # Vanilla JS controllers (`APP_JS`, `COMMON_JS`, `LEGACY_JS`) for 5-tab V4 observatory (`/`, `cycleBody`) and `/legacy`
-│   └── ui_templates.py             # Standalone offline HTML templates (`render_dashboard_html`, `render_legacy_html`) with 9-arm selectors, Cycle-Flush table & `cycle_flush` filter
+├── live_feeder_bybit.py            # Pure-stdlib Bybit/Binance WS public market feeder -> NDJSON (`v4`/`v13` 24-sym / `v12` 13-sym / `--symbols`, `VORTEX-ALFA-4/4.0-LiveFeeder`, 10-topic chunking, `feeder_status`, C03; 1,493 L)
+├── run_pilot_15m.ps1               # Windows PowerShell 5.1 15-minute V4.1 live pilot launcher (`--tiers 100,200,1000,2000`, `:8794`; 58 L)
+├── vortex_alfa4_telegram.py        # [V4.1-TG] Pure-stdlib anti-spam Telegram notifier (9 vaults, `--tiers Tier100 --heartbeat-secs 0` no summary by default, `CycleFlushV1/V2`, `LiqDebt acum`, `$100->$150` anti-double-count, O(1) JSONL tail, `--self-test`; 1,843 L)
+├── vortex_paper_ablation_web.py    # [V4.1] Modular 9-vault Web Observatory CLI facade (`127.0.0.1:8794`, `BoundedThreadingHTTPServer` max_workers=8, `--vault-dir`, `--offline-klines`, plus C02 `PilotStateStore` 12-Ref retrocompat; 392 L)
+├── web_observatory/                # [V4.1] 9-module pure-stdlib 9-vault observatory (3,454 lines total, zero CDNs, bounded RAM, strict no-ALL HTTP 400)
+│   ├── __init__.py                 # Strict V4.1 metadata (`M_CUM_V4=327`, `T_CRIT_V4=4.1691`), 9 arms (`M3CycleV1/V2` incl., V3 purged), 4 tiers (`Tier100..2000`), strict resolvers (143 L)
+│   ├── goal_metrics.py             # Observational Tier100 `$100 -> $150` (+50.00%) tracker across 9 arms, `compress_compact_series` (<=300 pts), ETA & `cycle_flush` vault read (225 L)
+│   ├── vault_store.py              # Thread-safe bounded-RAM 9-vault `VaultObservatoryStore` (256 KiB `_JsonlTail`, `__slots__`, `sys.intern`, caps 2000/1000/1500/240, discards `queue_abort`/`post_close_update` keeping summaries), 36p/32d, `feeder_health`, `post_close_summary`, `mid_e8_coverage` (1,162 L)
+│   ├── klines_cache.py             # Thread-safe 128-entry LRU Bybit V5 OHLC kline cache (`VORTEX-ALFA-4.1/4.1`) + 1 MiB streaming `_iter_jsonl_tail`/`mid_e8` offline fallback (`15.0 s` TTL) + overlays (278 L)
+│   ├── http_server.py              # `make_observatory_handler` strict REST/HTML router (`/`, `/legacy`, `/health`, `/api/status` 2.0s TTL + `stat` invalidation, `/api/audit`, `/api/vault/*`, `/api/klines`, `/api/trades`; 302 L)
+│   ├── ui_styles.py                # Self-contained dark-mode CSS (`.b-cyc`, `.b-lock` Cycle-Flush badges, sticky headers, accessible tabs; 132 L)
+│   ├── ui_charts_js.py             # Pure HTML5 `<canvas>` engine (OHLC + ENTRY/TP/SL/LIQ 5x, FIFO capacity, 9-arm `$100->$150` curves; 371 L)
+│   ├── ui_app_js.py                # Vanilla JS controllers (`APP_JS`, `COMMON_JS`, `LEGACY_JS`) for 5-tab V4.1 observatory (`/`, `cycleBody`, `epistemicSummary`, `vol_cap`) and `/legacy` (504 L)
+│   └── ui_templates.py             # Standalone offline HTML5 templates (`render_dashboard_html`, `render_legacy_html`) with 9 V4.1 arms, 4 tiers, `vol_cap`, `cycle_flush` filter (337 L)
 ├── research/
 │   ├── audit_v4_14h_v41_feasibility.py # Offline deterministic 15.66h forensic audit & V4.1 feasibility script (pure stdlib, 0 network)
 │   ├── lab_v2_convex12_first_pass.py   # Offline exact-E8 V2-Convex12 first-pass lab (15.67h empirical + 72h synthetic, `--self-test`, 0 network)
 │   └── test_liq_predictor_offline.py   # Offline causal LIQ_HAZARD_DIR benchmark, Bachelier-Levy audit, LOSO & `--self-test` suite (pure stdlib, 0 network)
 └── tools/
-    ├── README.md                   # Clean workspace & VORTEX-ALFA-4 scripts/deploy inventory
-    ├── certify_v4_e2e.py           # [V4-FINAL] Pre-deployment Anti-Cross, 4 Leyes D, Live 24-sym Smoke (180s), Chaos 1–4 & `git archive` certifier
-    ├── record_raw_tape.py          # Pure-stdlib local raw NDJSON(.gz) tape recorder + `--universe v4/v13/v12` / `--symbols` forwarding + manifest + `--verify`
-    ├── select_v13_universe.py      # Pure-stdlib ex-ante 5-gate universe selector (`--mode hivol`/`extra6`, `--offline-fixture`)
-    ├── test_py_c02_c03_fixes.py    # Offline stdlib unittest + Rust NDJSON E2E contract tests for V4 Ref retrocompat (`PilotStateStore`, `M_cum_ref=321`) & C03
-    ├── test_record_raw_tape.py     # Offline stdlib unittest suite for record_raw_tape.py (0 network calls)
-    ├── test_select_v13_universe.py # Offline stdlib unittest suite for select_v13_universe.py (0 network calls)
-    ├── test_v4_integration.py      # [V4] Offline unittest + Release E2E suite (24-sym `v4`/`v13` parity, 10-topic Bybit, `deploy/v4/` 3 units & `.env` 600 checks, 0 hardcoded secrets, 9x3x24 E2E)
-    ├── test_v4_telegram.py         # [V4-TG] Offline stdlib unittest suite for `vortex_alfa4_telegram.py` (`8` tests, `0` network calls)
-    └── test_v4_web_observatory.py  # [V4] Offline HTTP `ThreadingHTTPServer` + `vortex-alfa` 24-sym E2E QA suite for Web Observatory `:8794`
+    ├── README.md                   # Clean workspace & VORTEX-ALFA-4.1 scripts/deploy inventory (50 L)
+    ├── certify_v4_e2e.py           # [V4.1-FINAL] Pre-deployment Anti-Cross (V3 & V4.0 purge), 4 Leyes D, Live 24-sym Smoke (180s), Web RSS (<160 MiB), Telegram Tier100, Chaos 1–4 & `git archive` certifier (959 L)
+    ├── record_raw_tape.py          # Pure-stdlib local raw NDJSON(.gz) tape recorder + `--universe v4/v13/v12` / `--symbols` forwarding + manifest + `--verify` (825 L)
+    ├── select_v13_universe.py      # Pure-stdlib ex-ante 5-gate universe selector (`--mode hivol`/`extra6`, `--offline-fixture`; 591 L)
+    ├── test_py_c02_c03_fixes.py    # Offline stdlib unittest + Rust NDJSON E2E contract tests for V4.1 `PilotStateStore` (`M_cum_ref=327`, `vol_cap`) & C03 (669 L)
+    ├── test_record_raw_tape.py     # Offline stdlib unittest suite for record_raw_tape.py (0 network calls; 522 L)
+    ├── test_select_v13_universe.py # Offline stdlib unittest suite for select_v13_universe.py (0 network calls; 397 L)
+    ├── test_v4_integration.py      # [V4.1] Offline unittest + Release E2E suite (24-sym `v4`/`v13` parity, 10-topic Bybit, `deploy/v4/` V4.1 checks, 0 secrets/V3/V4.0 tokens, 9x4=36 E2E; 876 L)
+    ├── test_v4_telegram.py         # [V4.1-TG] Offline stdlib unittest suite for `vortex_alfa4_telegram.py` (`9` tests, `0` network calls; 1,606 L)
+    └── test_v4_web_observatory.py  # [V4.1] Offline HTTP `ThreadingHTTPServer` + `tracemalloc` bounded-RAM (`<25 MiB`) + `2.0s` TTL cache + `vortex-alfa` 24-sym E2E QA suite for `:8794` (1,031 L)
 deploy/
-└── v4/                             # [V4] Single-shot 168h deployment pack for `sniper-tokio-v4`
-    ├── install_v4_tokio.sh         # Idempotent 168h installer (`-j 1` release build, NTP, >= 5 GiB, `.env` mode 600 check, 3 systemd units without enable, `--dry-run`)
-    ├── run_v4_168h.sh              # FIFO pipeline wrapper (`feeder --universe v4` -> `vortex-alfa --tiers 64,500,2000 --vault-dir data_local/vault_v4_168h`)
-    ├── run_v4_web.sh               # Loopback Web Observatory wrapper (`127.0.0.1:8794`, conditional `--vault-dir` check via `--help`)
-    ├── vortex-alfa4-168h.service   # Single-shot 168h systemd service (`Restart=no`, `640M`/`1024M`, `KillMode=mixed`, `KillSignal=SIGINT`, `TimeoutStopSec=30`)
-    ├── vortex-alfa4-tg.service     # [V4-TG] Dedicated anti-spam Telegram notifier (`EnvironmentFile=.../.env`, `96M`/`128M`, `Nice=15`, `IOSchedulingClass=idle`, `Restart=on-failure`)
-    └── vortex-alfa4-web.service    # Loopback Web Observatory service (`VORTEX_WEB_PORT=8794`, `VORTEX_VAULT_DIR=data_local/vault_v4_168h`, `ReadOnlyPaths=.../data_local`)
+└── v4/                             # [V4.1] Single-shot 168h deployment pack for `sniper-tokio-4` (578 lines total across 6 files)
+    ├── install_v4_tokio.sh         # Idempotent 168h installer (`-j 1` release build, NTP, >= 5 GiB, `.env` mode 600 check, 3 systemd units without enable, `--dry-run`; 314 L)
+    ├── run_v4_168h.sh              # FIFO pipeline wrapper (`feeder --universe v4` -> `vortex-alfa --tiers 100,200,1000,2000 --vault-dir data_local/vault_v4_168h --out-jsonl /dev/null`, no `--trades-jsonl`; 126 L)
+    ├── run_v4_web.sh               # Loopback Web Observatory wrapper (`127.0.0.1:8794`, conditional `--vault-dir` check via `--help`; 45 L)
+    ├── vortex-alfa4-168h.service   # Single-shot 168h systemd service (`36 Portfolios, 9 Vaults`, `Restart=no`, `640M`/`1024M`, `KillMode=mixed`, `KillSignal=SIGINT`, `TimeoutStopSec=30`; 31 L)
+    ├── vortex-alfa4-tg.service     # [V4.1-TG] Dedicated anti-spam Telegram notifier (`--tiers Tier100 --heartbeat-secs 0` no summary, `EnvironmentFile=.../.env`, `96M`/`128M`, `Nice=15`, `IOSchedulingClass=idle`, `Restart=on-failure`; 30 L)
+    └── vortex-alfa4-web.service    # Loopback Web Observatory service (`MALLOC_ARENA_MAX=2`, `MemoryHigh=160M`/`MemoryMax=256M`, `VORTEX_WEB_PORT=8794`, `VORTEX_VAULT_DIR=data_local/vault_v4_168h`, `ReadOnlyPaths=.../data_local`; 32 L)
 ```
 
 ---
@@ -178,7 +179,7 @@ deploy/
 
 ## 5. CLI Quickstart (`vortex-alfa`)
 
-Check chassis health, reserved global multiple-testing counter `M_cum_base = 170` (`t_crit_170 = 4.0175`), and run the 9-arm V4 Cycle-Flush ablation (`M_cum_ref = 321`, `t_crit = 4.1649`):
+Check chassis health, reserved global multiple-testing counter `M_cum_base = 170` (`t_crit_170 = 4.0175`), and run the 9-arm × 4-tier (`36` portfolios) V4.1 Cycle-Flush ablation (`M_cum_ref = 327`, `t_crit = 4.1691`):
 
 ```powershell
 cargo run -- chassis-info
@@ -187,11 +188,11 @@ cargo run -- chassis-info --out chassis_info.json
 
 ---
 
-## 6. Lab & Isolation Rules (`VORTEX-ALFA-4`)
+## 6. Lab & Isolation Rules (`VORTEX-ALFA-4.1`)
 
-`VORTEX-ALFA-4` (`main`) hosts the 9-arm Cycle-Flush causal ablation lab (`DIAGNOSTIC_ABLATION_ONLY`, `M_cum_ref = 321`, `t_crit = 4.1649`) atop the sterile `v2.0-clean-core` hexagonal core (`M_cum_base = 170`, `t_crit_170 = 4.0175`), with zero ALFA-3 cross-contamination and full E2E + Chaos certification recorded in [`PHASE_V4_FINAL_CERTIFICATION_REPORT.md`](./PHASE_V4_FINAL_CERTIFICATION_REPORT.md):
+`VORTEX-ALFA-4.1` (`main`) hosts the 9-arm (`M3Ref`, `M3CycleV1/V2`, `M1Ref`, `M1CycleV1/V2`, `M4Ref`, `M4CycleV1/V2`) × 4-tier (`Tier100`, `Tier200`, `Tier1000`, `Tier2000` = `36` portfolios) Cycle-Flush causal ablation lab (`DIAGNOSTIC_ABLATION_ONLY`, `M_cum_ref = 327`, `t_crit = 4.1691`) atop the sterile `v2.0-clean-core` hexagonal core (`M_cum_base = 170`, `t_crit_170 = 4.0175`), with zero ALFA-3 cross-contamination and full V4.1 E2E + RAM + Chaos certification recorded in [`PHASE_V41_C_SATELLITE_AND_CERT_REPORT.md`](./PHASE_V41_C_SATELLITE_AND_CERT_REPORT.md) (building upon [`PHASE_V41_B_CYCLE_ENGINE_REPORT.md`](./PHASE_V41_B_CYCLE_ENGINE_REPORT.md) and [`PHASE_V4_FINAL_CERTIFICATION_REPORT.md`](./PHASE_V4_FINAL_CERTIFICATION_REPORT.md)):
 
-1. **Strict Hexagonal Boundaries & 4 Laws D**: All production code stays within `src/domain/`, `src/application/`, `src/infrastructure/`, and `src/interfaces/` (`<= 350` lines/file, `3` Cargo deps, zero `unsafe`/`unwrap`/`expect`/`panic!`, zero `#[allow(dead_code)]`, 100% UTF-8 no-BOM + LF-only).
-2. **Multiple-Testing Accounting**: Account all cumulative Cycle-Flush and Ref hypotheses against `M_cum_ref = 321` (`t_crit_holm(321) = 4.1649`) atop the reserved `M_cum_base = 170` baseline (`t_crit_holm(170) = 4.0175`).
-3. **Strict Workspace & Runtime Isolation**: Never cross-contaminate peer workspaces (`VORTEX-ALFA`, `VORTEX-ALFA-2`, `VORTEX-ALFA-3`) or re-introduce purged ALFA-3 components (`176.34.1.60`, `:8793`, `deploy/v13/`, `vortex-ablation-*`, `M0`/`M2`, `pilot168h_*`, `pilot72h_*`).
-4. **Disjoint Experimental Extensions**: Populate only designated hexagonal extension points (`src/domain/arms/`, `src/domain/signals/`, `src/application/`, `src/infrastructure/`, `src/interfaces/cli_*.rs`, `tests/`, `scripts/`, `deploy/v4/`), preserving canonical statistical/accounting core files (`stats.rs`, `normal_dist.rs`, `ledger.rs`, `fees.rs`, `treasury.rs`, `cycle_flush*.rs`, `ablation_cycle_flush.rs`, `ablation_fifo.rs`, `ablation_ledger.rs`).
+1. **Strict Hexagonal Boundaries & 4 Laws D**: All production code stays within `src/domain/`, `src/application/`, `src/infrastructure/`, and `src/interfaces/` (`56` `.rs` / `10,360` lines, `<= 350` lines/file, `3` Cargo deps, zero `unsafe`/`unwrap`/`expect`/`panic!`, zero `#[allow(dead_code)]`, `84/84` Rust tests across `14` suites, 100% UTF-8 no-BOM + LF-only).
+2. **Multiple-Testing Accounting**: Account all cumulative Cycle-Flush (`V1/V2`, incl. `M3CycleV1/V2`) and Ref hypotheses against `M_cum_ref = 327` (`t_crit_holm(327) = 4.1691`) atop the reserved `M_cum_base = 170` baseline (`t_crit_holm(170) = 4.0175`).
+3. **Strict Workspace & Runtime Isolation**: Never cross-contaminate peer workspaces (`VORTEX-ALFA`, `VORTEX-ALFA-2`, `VORTEX-ALFA-3`) or re-introduce purged ALFA-3 components (`176.34.1.60`, `:8793`, `deploy/v13/`, `vortex-ablation-*`, `M0`/`M2`, `pilot168h_*`, `pilot72h_*`) or purged V4.0 tokens (`M1CycleV3`, `M4CycleV3`, `CycleFlushV3`, `ARMED`/`DISARMED`, `entry_freeze`, `Micro64`, `Tier500`, `Control2000`, `r_min_pct`). Preserve intact `data_local/audit_v4_*` directories.
+4. **Disjoint Experimental Extensions**: Populate only designated hexagonal extension points (`src/domain/arms/`, `src/domain/signals/`, `src/application/`, `src/infrastructure/`, `src/interfaces/cli_*.rs`, `tests/`, `scripts/`, `deploy/v4/`), preserving canonical statistical/accounting core files (`stats.rs`, `normal_dist.rs`, `ledger.rs`, `fees.rs`, `treasury.rs`, `cycle_flush*.rs`, `ablation_cycle_flush.rs`, `ablation_fifo.rs`, `ablation_ledger.rs`, `ablation_post_close.rs`).

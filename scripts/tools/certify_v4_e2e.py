@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Pre-deployment E2E, anti-cross-contamination, 4 Leyes D, and Chaos certifier for VORTEX-ALFA-4.
+"""Pre-deployment E2E, anti-cross-contamination, 4 Leyes D, and Chaos certifier for VORTEX-ALFA-4.1.
 
 Pure Python 3 stdlib (`--full` and `--offline-only`).
-Cleans 100% of temporary directories under %TEMP%/TMPDIR on exit.
+Cleans 100% of temporary directories under %TEMP%/TMPDIR on exit and preserves data_local/audit_v4_*.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -39,20 +40,20 @@ import live_feeder_bybit as feeder  # noqa: E402
 from web_observatory import E8, M_CUM_V4, T_CRIT_V4, V4_ARMS  # noqa: E402
 
 DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-EXPECTED_TIERS = ("Micro64", "Tier500", "Control2000")
+EXPECTED_TIERS = ("Tier100", "Tier200", "Tier1000", "Tier2000")
 EXPECTED_ARM_VAULTS = {vdir for _, vdir, *_ in V4_ARMS}
 EXPECTED_REF_ARMS = {arm for arm, _, _, _, tr_on, *_ in V4_ARMS if tr_on}
 EXPECTED_CYCLE_ARMS = {arm for arm, _, _, _, tr_on, *_ in V4_ARMS if not tr_on}
 EXPECTED_UNIVERSE_COUNTS = {
     "M3_Ref": 12,
+    "M3_CycleV1": 12,
+    "M3_CycleV2": 12,
     "M1_Ref": 12,
     "M1_CycleV1": 12,
     "M1_CycleV2": 12,
-    "M1_CycleV3": 12,
     "M4_Ref": 18,
     "M4_CycleV1": 18,
     "M4_CycleV2": 18,
-    "M4_CycleV3": 18,
 }
 
 
@@ -84,7 +85,25 @@ def _v3_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
         ("v13_" + "run_", re.escape("v13_" + "run_")),
         ("vortex_paper_ablation_" + "telegram", re.escape("vortex_paper_ablation_" + "telegram")),
         ("VORTEX-ALFA-" + "3", re.escape("VORTEX-ALFA-" + "3")),
-        ("sniper-" + "tokio(?!-v4)", r"sniper-" + r"tokio(?![-_]?v4)"),
+        ("sniper-" + "tokio(?!-v?4)", r"sniper-" + r"tokio(?![-_]?v?4)"),
+    )
+    return tuple((lbl, re.compile(pat)) for lbl, pat in specs)
+
+
+def _v40_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """Construct purged V4.0 patterns via concatenation to avoid self-matching."""
+    specs = (
+        ("Micro" + "64", r"\b" + "Micro" + r"64\b"),
+        ("Tier" + "500", r"\b" + "Tier" + r"500\b"),
+        ("Control" + "2000", r"\b" + "Control" + r"2000\b"),
+        ("M1Cycle" + "V3", r"\b" + "M1Cycle" + r"V3\b"),
+        ("M4Cycle" + "V3", r"\b" + "M4Cycle" + r"V3\b"),
+        ("CycleFlush" + "V3", r"\b" + "CycleFlush" + r"V3\b"),
+        ("ARM" + "ED", r"\b" + "ARM" + r"ED\b"),
+        ("DIS" + "ARMED", r"\b" + "DIS" + r"ARMED\b"),
+        ("EXECUTING_" + "MAKER", r"\b" + "EXECUTING_" + r"MAKER\b"),
+        ("entry_" + "freeze", r"\b" + "entry_" + r"freeze\b"),
+        ("r_min_" + "pct", r"\b" + "r_min_" + r"pct\b"),
     )
     return tuple((lbl, re.compile(pat)) for lbl, pat in specs)
 
@@ -154,6 +173,63 @@ def _stop_proc(proc: subprocess.Popen[Any]) -> None:
             proc.wait(timeout=5.0)
 
 
+def _process_rss_mib(proc: subprocess.Popen[Any]) -> float:
+    """Measure live OS resident memory (RSS / WorkingSetSize) of child process in MiB."""
+    if proc.poll() is not None:
+        raise RuntimeError(f"Cannot measure RSS of exited process pid={proc.pid}")
+    if os.name == "nt":
+        from ctypes import wintypes
+
+        class _ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+
+        get_mem = getattr(k32, "K32GetProcessMemoryInfo", None)
+        if get_mem is None:
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            get_mem = psapi.GetProcessMemoryInfo
+        get_mem.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessMemoryCounters), wintypes.DWORD]
+        get_mem.restype = wintypes.BOOL
+
+        handle = k32.OpenProcess(0x1000 | 0x0010, False, int(proc.pid))
+        if not handle:
+            handle = k32.OpenProcess(0x0400 | 0x0010, False, int(proc.pid))
+        if not handle:
+            raise OSError(ctypes.get_last_error(), f"OpenProcess failed for pid={proc.pid}")
+        try:
+            pmc = _ProcessMemoryCounters()
+            pmc.cb = ctypes.sizeof(pmc)
+            if not get_mem(handle, ctypes.byref(pmc), pmc.cb):
+                raise OSError(ctypes.get_last_error(), f"GetProcessMemoryInfo failed for pid={proc.pid}")
+            return float(pmc.WorkingSetSize) / (1024.0 * 1024.0)
+        finally:
+            k32.CloseHandle(handle)
+
+    status_path = Path(f"/proc/{proc.pid}/status")
+    for line in status_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("VmRSS:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                return float(int(parts[1])) / 1024.0
+    raise RuntimeError(f"VmRSS not found in {status_path}")
+
+
 def _start_web_proc(vault_dir: Path, port: int) -> tuple[subprocess.Popen[str], str]:
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -187,18 +263,28 @@ def _start_web_proc(vault_dir: Path, port: int) -> tuple[subprocess.Popen[str], 
 
 def _assert_anti_double_count(status_payload: dict[str, Any]) -> None:
     ports = status_payload.get("portfolios") or []
-    assert len(ports) == 27, f"expected 27 portfolios, got {len(ports)}"
+    assert len(ports) == 36, f"expected 36 portfolios, got {len(ports)}"
+    assert set(status_payload.get("active_tiers") or ()) == set(EXPECTED_TIERS)
     for p in ports:
         op_e8 = int(p["op_wallet_e8"])
         up_e8 = int(p["upnl_e8"])
         vl_e8 = int(p["vault_locked_e8"])
         eq_e8 = int(p["e_total_mtm_e8"])
         assert eq_e8 == op_e8 + up_e8 + vl_e8, f"E_total_MTM_e8 mismatch on {p['arm']}/{p['tier']}"
-        diff_usd = abs(float(p["equity_mtm_usd"]) - (float(p["op_wallet_usd"]) + float(p["upnl_usd"]) + float(p["vault_locked_usd"])))
+        diff_usd = abs(
+            float(p["equity_mtm_usd"])
+            - (float(p["op_wallet_usd"]) + float(p["upnl_usd"]) + float(p["vault_locked_usd"]))
+        )
         assert diff_usd < 1e-6, f"USD anti-double-count diff={diff_usd} on {p['arm']}/{p['tier']}"
 
 
-def _validate_vaults(vault_dir: Path, expected_syms_present: bool = True) -> dict[str, Any]:
+def _validate_vaults(
+    vault_dir: Path,
+    *,
+    expected_syms_present: bool = True,
+    require_feeder_status: bool = False,
+    check_mid_e8: bool = True,
+) -> dict[str, Any]:
     sum_all_path = vault_dir / "summary_all.json"
     latest_path = vault_dir / "latest_state.json"
     assert sum_all_path.is_file(), f"missing {sum_all_path}"
@@ -212,19 +298,52 @@ def _validate_vaults(vault_dir: Path, expected_syms_present: bool = True) -> dic
     assert actual_dirs == EXPECTED_ARM_VAULTS, f"vault dirs mismatch: {actual_dirs}"
 
     regime_sym_counts: dict[str, int] = {}
+    feeder_counts: dict[str, int] = {}
+    post_close_counts: dict[str, int] = {}
+    echo_zero_total = 0
+
     for _, vdir, *_ in V4_ARMS:
         vp = vault_dir / vdir
         for fn in ("trades.jsonl", "events.jsonl", "regime_1m.jsonl", "summary.json"):
             assert (vp / fn).is_file(), f"missing {vp / fn}"
         arm_sum = json.loads((vp / "summary.json").read_text(encoding="utf-8"))
         assert int(arm_sum["max_abs_drift_e8"]) == 0
+        assert len(arm_sum["tiers"]) == 4, f"{vdir}: expected 4 tiers, got {len(arm_sum['tiers'])}"
+        assert {t["tier"] for t in arm_sum["tiers"]} == set(EXPECTED_TIERS)
+
         for ln in (vp / "trades.jsonl").read_text(encoding="utf-8").splitlines():
             if ln.strip():
                 tr = json.loads(ln)
                 assert tr["symbol"] != "BTCUSDT", f"BTCUSDT traded in {vdir}"
                 assert tr["symbol"] != "DECOYUSDT", f"DECOYUSDT traded in {vdir}"
                 assert int(tr["drift_e8"]) == 0
+
+        fs_cnt = 0
+        pc_cnt = 0
+        for ln in (vp / "events.jsonl").read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            ev = json.loads(ln)
+            et = ev.get("event_type")
+            if et == "feeder_status":
+                fs_cnt += 1
+            elif et == "post_close_update":
+                pc_cnt += 1
+            elif et == "queue_abort" and int(ev.get("cancelled_orders") or 0) == 0:
+                echo_zero_total += 1
+        assert echo_zero_total == 0, f"echo_zero queue_abort detected in {vdir}"
+        if require_feeder_status:
+            assert fs_cnt > 0, f"expected feeder_status > 0 in {vdir}"
+        feeder_counts[vdir] = fs_cnt
+        post_close_counts[vdir] = pc_cnt
+
         reg_lines = [json.loads(ln) for ln in (vp / "regime_1m.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if check_mid_e8:
+            for rr in reg_lines:
+                for sr in rr.get("symbols") or ():
+                    assert sr.get("mid_e8") is not None and int(sr["mid_e8"]) > 0, (
+                        f"missing/non-positive mid_e8 in {vdir}: {sr}"
+                    )
         if reg_lines:
             syms = [s["symbol"] for s in (reg_lines[-1].get("symbols") or [])]
             assert "BTCUSDT" not in syms, f"BTCUSDT found in {vdir} regime_1m"
@@ -232,17 +351,31 @@ def _validate_vaults(vault_dir: Path, expected_syms_present: bool = True) -> dic
             if expected_syms_present:
                 assert len(syms) == EXPECTED_UNIVERSE_COUNTS[vdir], f"{vdir}: expected {EXPECTED_UNIVERSE_COUNTS[vdir]} symbols, got {len(syms)}"
             regime_sym_counts[vdir] = len(syms)
-    return {"sum_all": sum_all, "regime_sym_counts": regime_sym_counts}
+
+    return {
+        "sum_all": sum_all,
+        "regime_sym_counts": regime_sym_counts,
+        "feeder_status_counts": feeder_counts,
+        "post_close_counts": post_close_counts,
+        "echo_zero_count": echo_zero_total,
+    }
 
 
 def run_cert_a() -> dict[str, Any]:
-    """Cert A: Static V3 anti-cross-contamination audit + 4 Leyes D verification."""
+    """Cert A: Static V3 & V4.0 anti-cross-contamination audit + 4 Leyes D verification."""
+    assert M_CUM_V4 == 327, f"expected M_CUM_V4=327, got {M_CUM_V4}"
+    assert abs(T_CRIT_V4 - 4.1691) < 1e-6, f"expected T_CRIT_V4=4.1691, got {T_CRIT_V4}"
+
     patterns = _v3_patterns()
     v3_hits: list[str] = []
+    research_dir = REPO_ROOT / "scripts" / "research"
     scan_roots = (REPO_ROOT / "src", REPO_ROOT / "scripts", REPO_ROOT / "deploy" / "v4", REPO_ROOT / "Cargo.toml")
     scanned_v3_files = 0
     for root in scan_roots:
-        files = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+        files = [root] if root.is_file() else sorted(
+            p for p in root.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts and research_dir not in p.parents
+        )
         for path in files:
             scanned_v3_files += 1
             txt = path.read_text(encoding="utf-8", errors="replace")
@@ -253,6 +386,26 @@ def run_cert_a() -> dict[str, Any]:
                         v3_hits.append(f"{rel}:{idx}: {lbl}")
 
     assert not v3_hits, f"V3 contamination detected: {v3_hits[:10]}"
+
+    v40_pats = _v40_patterns()
+    v40_targets = [
+        REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py",
+        REPO_ROOT / "scripts" / "vortex_paper_ablation_web.py",
+        REPO_ROOT / "scripts" / "run_pilot_15m.ps1",
+    ]
+    for sub in ("scripts/web_observatory", "deploy/v4"):
+        v40_targets.extend(
+            sorted(p for p in (REPO_ROOT / sub).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+        )
+    v40_hits: list[str] = []
+    for path in v40_targets:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        for idx, line in enumerate(txt.splitlines(), 1):
+            for lbl, rx in v40_pats:
+                if rx.search(line):
+                    v40_hits.append(f"{rel}:{idx}: {lbl}")
+    assert not v40_hits, f"V4.0 legacy contamination detected: {v40_hits[:10]}"
 
     rs_files = sorted((REPO_ROOT / "src").rglob("*.rs"))
     rs_counts = [(len(p.read_text(encoding="utf-8").splitlines()), p.relative_to(REPO_ROOT).as_posix()) for p in rs_files]
@@ -284,7 +437,7 @@ def run_cert_a() -> dict[str, Any]:
     pycache_dirs: list[str] = []
     text_files_checked = 0
     for item in sorted(REPO_ROOT.rglob("*")):
-        if any(part in {".git", "target"} for part in item.parts):
+        if any(part in {".git", "target", "data_local"} for part in item.parts):
             continue
         if item.is_dir() and item.name == "__pycache__":
             pycache_dirs.append(item.relative_to(REPO_ROOT).as_posix())
@@ -306,12 +459,18 @@ def run_cert_a() -> dict[str, Any]:
     assert not pycache_dirs, f"__pycache__ directories found: {pycache_dirs}"
 
     dl = REPO_ROOT / "data_local"
-    dl_items = [p.relative_to(REPO_ROOT).as_posix() for p in dl.rglob("*")] if dl.exists() else []
-    assert not dl_items, f"data_local/ is not empty: {dl_items}"
+    if dl.exists():
+        audit_dirs = sorted(p.name for p in dl.iterdir() if p.is_dir() and p.name.startswith("audit_v4_"))
+        unexpected = [p.name for p in dl.iterdir() if not p.name.startswith("audit_v4_")]
+    else:
+        audit_dirs, unexpected = [], []
+    assert not unexpected, f"unexpected items in data_local/: {unexpected}"
 
     return {
         "scanned_v3_files": scanned_v3_files,
         "v3_hits": 0,
+        "v40_targets_checked": len(v40_targets),
+        "v40_hits": 0,
         "src_rs_files": len(rs_files),
         "max_rs_lines": max_lines,
         "max_rs_file": max_file,
@@ -320,12 +479,13 @@ def run_cert_a() -> dict[str, Any]:
         "forbidden_src_tokens": 0,
         "text_files_utf8_lf_checked": text_files_checked,
         "pycache_dirs": 0,
-        "data_local_items": 0,
+        "data_local_audit_dirs": audit_dirs,
+        "data_local_unexpected": 0,
     }
 
 
 def run_cert_b(smoke_secs: float) -> dict[str, Any]:
-    """Cert B: Live 24-symbol Bybit+Binance smoke capture -> release engine -> Web :8794 -> Telegram V4."""
+    """Cert B: Live 24-symbol Bybit+Binance smoke capture -> release engine (36p) -> Web :8794 (RSS) -> Telegram Tier100."""
     bin_path = _release_binary()
     expected_24 = set(feeder.resolve_symbols("v4"))
     assert len(expected_24) == 24
@@ -336,7 +496,6 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
         vault_dir = tdir / "vault_v4"
         out_jsonl = tdir / "v4_smoke_events.jsonl"
         sum_json = tdir / "v4_smoke_summary.json"
-        trades_jsonl = tdir / "v4_smoke_trades.jsonl"
         tg_state = tdir / "v4_tg_state.json"
 
         env = dict(os.environ)
@@ -363,6 +522,7 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
         spec_syms: set[str] = set()
         book_counts: Counter[str] = Counter()
         bbo_counts: Counter[str] = Counter()
+        feeder_status_tape = 0
         total_events = 0
         with tape_path.open("r", encoding="utf-8") as fh:
             for ln in fh:
@@ -378,20 +538,23 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
                     book_counts[sym] += 1
                 elif et == "OracleBbo":
                     bbo_counts[sym] += 1
+                elif et == "feeder_status":
+                    feeder_status_tape += 1
 
         assert spec_syms == expected_24, f"missing specs: {expected_24 - spec_syms}"
         missing_book = sorted(sym for sym in expected_24 if book_counts[sym] <= 0)
         missing_bbo = sorted(sym for sym in expected_24 if bbo_counts[sym] <= 0)
         assert not missing_book, f"symbols missing Bybit BookL2: {missing_book}"
         assert not missing_bbo, f"symbols missing Binance OracleBbo: {missing_bbo}"
+        assert feeder_status_tape > 0, "expected feeder_status > 0 during live capture"
 
         with tape_path.open("rb") as stdin_fh:
             eng_proc = subprocess.run(
                 [
                     str(bin_path), "paper-live-ablation", "--input", "-", "--rtt-ms", "4.0",
-                    "--pulse-secs", "60", "--tiers", "64,500,2000",
+                    "--pulse-secs", "60", "--tiers", "100,200,1000,2000",
                     "--vault-dir", str(vault_dir), "--out-jsonl", str(out_jsonl),
-                    "--summary-json", str(sum_json), "--trades-jsonl", str(trades_jsonl),
+                    "--summary-json", str(sum_json),
                 ],
                 cwd=str(REPO_ROOT), stdin=stdin_fh, capture_output=True, text=True, timeout=120, check=False,
             )
@@ -399,10 +562,10 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
         summary = json.loads(sum_json.read_text(encoding="utf-8"))
         assert int(summary["specs_loaded"]) == 24
         assert int(summary["malformed_lines"]) == 0
-        assert int(summary["m_cum_ref"]) == M_CUM_V4
+        assert int(summary["m_cum_ref"]) == M_CUM_V4 == 327
         assert int(summary["global_max_abs_drift_e8"]) == 0
-        assert len(summary["portfolios"]) == 27
-        v_check = _validate_vaults(vault_dir, expected_syms_present=True)
+        assert len(summary["portfolios"]) == 36
+        v_check = _validate_vaults(vault_dir, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True)
 
         port = _find_free_port()
         web_proc, base_url = _start_web_proc(vault_dir, port)
@@ -412,40 +575,56 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
                 assert code == 200, f"GET {route} returned {code}"
             status = json.loads(_http_get(base_url, "/api/status")[2])
             assert status["status"] == "FINAL_SUMMARY"
-            assert int(status["m_cum"]) == M_CUM_V4 and abs(float(status["t_crit"]) - T_CRIT_V4) < 1e-6
+            assert int(status["m_cum"]) == 327 and abs(float(status["t_crit"]) - 4.1691) < 1e-6
+            assert "goal_100_to_150" in status and len(status["goal_100_to_150"]["arms"]) == 9
+            assert status["feeder_health"]["events_count"] > 0
+            assert status["mid_e8_coverage"]["coverage_pct"] == 100.0
             _assert_anti_double_count(status)
             for arm, *_ in V4_ARMS:
-                c_tr, _, _ = _http_get(base_url, f"/api/vault/{arm}/trades?tier=Micro64")
+                c_tr, _, _ = _http_get(base_url, f"/api/vault/{arm}/trades?tier=Tier100")
                 assert c_tr == 200, f"/api/vault/{arm}/trades returned {c_tr}"
-            for sym, arm in (("ZETAUSDT", "M1CycleV3"), ("AAVEUSDT", "M4CycleV3")):
-                c_kl, _, kl_b = _http_get(base_url, f"/api/klines?symbol={sym}&interval=5m&arm={arm}&tier=Micro64")
+            for sym, arm in (("ZETAUSDT", "M1CycleV1"), ("AAVEUSDT", "M4CycleV1")):
+                c_kl, _, kl_b = _http_get(base_url, f"/api/klines?symbol={sym}&interval=5m&arm={arm}&tier=Tier100")
                 assert c_kl == 200 and json.loads(kl_b)["symbol"] == sym
+            purged_arm = "M1Cycle" + "V3"
+            purged_tier = "Micro" + "64"
             for bad in (
-                "/api/vault/ALL/trades?tier=Micro64",
-                "/api/vault/M1CycleV3/trades?tier=Todos",
-                "/api/klines?symbol=ALL&interval=5m&arm=M1CycleV3&tier=Micro64",
-                "/api/trades?arm=Todos&tier=Micro64",
+                "/api/vault/ALL/trades?tier=Tier100",
+                "/api/vault/M1CycleV1/trades?tier=Todos",
+                "/api/klines?symbol=ALL&interval=5m&arm=M1CycleV1&tier=Tier100",
+                "/api/trades?arm=Todos&tier=Tier100",
+                f"/api/vault/{purged_arm}/trades?tier=Tier100",
+                f"/api/vault/M1CycleV1/trades?tier={purged_tier}",
             ):
                 b_code, _, _ = _http_get(base_url, bad)
                 assert b_code == 400, f"expected 400 on {bad}, got {b_code}"
+
+            web_rss_mib = round(_process_rss_mib(web_proc), 2)
+            assert 0.0 < web_rss_mib < 160.0, f"Web Observatory RSS out of bounds: {web_rss_mib} MiB"
         finally:
             _stop_proc(web_proc)
 
         tg_cmd = [
             sys.executable, "-B", str(REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py"),
             "--vault-dir", str(vault_dir), "--state-file", str(tg_state),
-            "--heartbeat-secs", "1", "--dry-run", "--once",
+            "--tiers", "Tier100", "--heartbeat-secs", "0", "--dry-run", "--once",
         ]
-        tg1 = subprocess.run(tg_cmd, cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=30, check=False)
-        tg2 = subprocess.run(tg_cmd, cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=30, check=False)
+        tg1 = subprocess.run(tg_cmd, cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+        tg2 = subprocess.run(tg_cmd, cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
         assert tg1.returncode == 0 and tg2.returncode == 0
-        assert "[DRY-RUN TG]" in tg1.stdout and "RESUMEN FINAL EOF" in tg1.stdout
+        assert "HEARTBEAT" not in tg1.stdout and "RESUMEN FINAL EOF" not in tg1.stdout
+        for leak in ("Tier200", "Tier1000", "Tier2000", "$200", "$1,000", "$2,000"):
+            assert leak not in tg1.stdout, f"Tier leak {leak!r} in Tier100 Telegram output"
         assert "[DRY-RUN TG]" not in tg2.stdout, "Telegram pass 2 emitted duplicate messages!"
 
-        spot_syms = {s: {"book": book_counts[s], "bbo": bbo_counts[s]} for s in ("BTCUSDT", "1000PEPEUSDT", "ZETAUSDT", "IOTXUSDT", "STRKUSDT", "EDENUSDT", "AAVEUSDT")}
+        spot_syms = {
+            s: {"book": book_counts[s], "bbo": bbo_counts[s]}
+            for s in ("BTCUSDT", "1000PEPEUSDT", "ZETAUSDT", "IOTXUSDT", "STRKUSDT", "EDENUSDT", "AAVEUSDT")
+        }
         return {
             "smoke_secs": smoke_secs,
             "tape_events": total_events,
+            "feeder_status_tape": feeder_status_tape,
             "specs": len(spec_syms),
             "bybit_24_24": True,
             "binance_24_24": True,
@@ -453,7 +632,14 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
             "min_bbo": min(bbo_counts[s] for s in expected_24),
             "spot_syms": spot_syms,
             "engine_events": summary["events_total"],
+            "portfolios": len(summary["portfolios"]),
+            "m_cum_ref": summary["m_cum_ref"],
             "regime_sym_counts": v_check["regime_sym_counts"],
+            "feeder_status_vault_min": min(v_check["feeder_status_counts"].values()),
+            "post_close_events_total": sum(v_check["post_close_counts"].values()),
+            "echo_zero_count": v_check["echo_zero_count"],
+            "mid_e8_coverage_pct": status["mid_e8_coverage"]["coverage_pct"],
+            "web_rss_mib": web_rss_mib,
             "drift_e8": summary["global_max_abs_drift_e8"],
             "tg_pass1_msgs": tg1.stdout.count("[DRY-RUN TG]"),
             "tg_pass2_msgs": tg2.stdout.count("[DRY-RUN TG]"),
@@ -476,6 +662,24 @@ def _spec_event(sym: str, ts_ns: int = 1) -> dict[str, Any]:
     }
 
 
+def _seed_all_book_mids(syms: list[str], ts_ns: int = 900_000_000) -> list[dict[str, Any]]:
+    overrides = {
+        "SOLUSDT": (100 * E8, 1_000_000, 100 * E8),
+        "ZETAUSDT": (5 * E8, 100_000, 500 * E8),
+        "DOGEUSDT": (20_000_000, 10_000, 1_000 * E8),
+        "1000PEPEUSDT": (1_000_000, 100, 50_000 * E8),
+        "BTCUSDT": (50_000 * E8, 10_000_000, E8),
+    }
+    out: list[dict[str, Any]] = []
+    for idx, sym in enumerate(syms):
+        if sym in overrides:
+            px, tick, qty = overrides[sym]
+        else:
+            px, tick, qty = (10 + (idx % 20)) * E8, 100_000, 100 * E8
+        out.append({"type": "BookL2", "recv_ns": ts_ns + idx, "exch_ns": ts_ns + idx, "symbol": sym, "bids": [[px, qty]], "asks": [[px + tick, qty]]})
+    return out
+
+
 def _open_flow_events(sym: str, px: int, tick: int, t0: int, q0: int) -> list[dict[str, Any]]:
     delta = max(tick, px // 500)
     q1 = q0 * 2
@@ -495,14 +699,16 @@ def _open_flow_events(sym: str, px: int, tick: int, t0: int, q0: int) -> list[di
 def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     syms_24 = list(feeder.resolve_symbols("v4"))
     base_specs = [_spec_event(s, i + 1) for i, s in enumerate(syms_24)]
+    base_mids = _seed_all_book_mids(syms_24, ts_ns=900_000_000)
     btc_spec = {"type": "OracleBbo", "recv_ns": 1_000_000_000, "exch_ns": 1_000_000_000, "symbol": "BTCUSDT", "bid_e8": 50_000 * E8, "ask_e8": 50_001 * E8, "bid_qty_e8": E8, "ask_qty_e8": E8}
+    fs_ev = {"type": "feeder_status", "recv_ns": 1_100_000_000, "exch_ns": 1_100_000_000, "status": "HEALTH", "detail": "chaos_ok"}
 
-    # Chaos 1: Corrupt lines + DECOYUSDT intruder + BTCUSDT bursts
+    # Chaos 1: Corrupt lines + DECOYUSDT intruder + BTCUSDT bursts (without --trades-jsonl)
     with tempfile.TemporaryDirectory(prefix="va4_chaos1_") as tmp:
         tdir = Path(tmp)
         tape_p, vault_d = tdir / "chaos1.ndjson", tdir / "vault"
-        sum_p, ev_p, tr_p = tdir / "sum.json", tdir / "ev.jsonl", tdir / "tr.jsonl"
-        c1_events = base_specs + [_spec_event("DECOYUSDT", 50), btc_spec]
+        sum_p, ev_p = tdir / "sum.json", tdir / "ev.jsonl"
+        c1_events = base_specs + base_mids + [_spec_event("DECOYUSDT", 50), btc_spec, fs_ev]
         c1_events += _open_flow_events("DECOYUSDT", 40 * E8, 100_000, 1_000_000_000, 100 * E8)
         c1_events += _open_flow_events("BTCUSDT", 50_000 * E8, 10_000_000, 1_000_000_000, E8)
         c1_events += _open_flow_events("SOLUSDT", 100 * E8, 1_000_000, 1_000_000_000, 100 * E8)
@@ -515,23 +721,32 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 
         p1 = subprocess.run(
             [str(bin_path), "paper-live-ablation", "--input", str(tape_p), "--rtt-ms", "4.0", "--pulse-secs", "30",
-             "--tiers", "64,500,2000", "--vault-dir", str(vault_d), "--out-jsonl", str(ev_p),
-             "--summary-json", str(sum_p), "--trades-jsonl", str(tr_p)],
+             "--tiers", "100,200,1000,2000", "--vault-dir", str(vault_d), "--out-jsonl", str(ev_p),
+             "--summary-json", str(sum_p)],
             cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=60, check=False,
         )
         assert p1.returncode == 0, f"Chaos 1 failed rc={p1.returncode}: {p1.stderr}"
         s1 = json.loads(sum_p.read_text(encoding="utf-8"))
         assert int(s1["malformed_lines"]) == len(bad_lines)
+        assert int(s1["m_cum_ref"]) == 327
+        assert len(s1["portfolios"]) == 36
         assert int(s1["global_max_abs_drift_e8"]) == 0
-        _validate_vaults(vault_d, expected_syms_present=True)
-        c1_res = {"rc": p1.returncode, "malformed_lines": s1["malformed_lines"], "drift_e8": s1["global_max_abs_drift_e8"], "decoy_btc_trades": 0}
+        v1 = _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True)
+        c1_res = {
+            "rc": p1.returncode,
+            "malformed_lines": s1["malformed_lines"],
+            "portfolios": len(s1["portfolios"]),
+            "drift_e8": s1["global_max_abs_drift_e8"],
+            "echo_zero": v1["echo_zero_count"],
+            "decoy_btc_trades": 0,
+        }
 
-    # Chaos 2: Abrupt EOF with open positions simultaneously in Ref AND Cycle arms
+    # Chaos 2: Abrupt EOF with open positions simultaneously in 3 Ref AND 6 Cycle arms (reading vault/<arm>/trades.jsonl)
     with tempfile.TemporaryDirectory(prefix="va4_chaos2_") as tmp:
         tdir = Path(tmp)
         tape_p, vault_d = tdir / "chaos2.ndjson", tdir / "vault"
-        sum_p, ev_p, tr_p = tdir / "sum.json", tdir / "ev.jsonl", tdir / "tr.jsonl"
-        c2_events = base_specs + [btc_spec]
+        sum_p, ev_p = tdir / "sum.json", tdir / "ev.jsonl"
+        c2_events = base_specs + base_mids + [btc_spec, fs_ev]
         c2_events += _open_flow_events("DOGEUSDT", 20_000_000, 10_000, 1_000_000_000, 1_000 * E8)
         c2_events += _open_flow_events("SOLUSDT", 100 * E8, 1_000_000, 1_000_000_000, 100 * E8)
         c2_events += _open_flow_events("ZETAUSDT", 5 * E8, 100_000, 1_000_000_000, 500 * E8)
@@ -540,24 +755,33 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 
         p2 = subprocess.run(
             [str(bin_path), "paper-live-ablation", "--input", str(tape_p), "--rtt-ms", "0.0", "--pulse-secs", "30",
-             "--tiers", "64,500,2000", "--vault-dir", str(vault_d), "--out-jsonl", str(ev_p),
-             "--summary-json", str(sum_p), "--trades-jsonl", str(tr_p)],
+             "--tiers", "100,200,1000,2000", "--vault-dir", str(vault_d), "--out-jsonl", str(ev_p),
+             "--summary-json", str(sum_p)],
             cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=60, check=False,
         )
         assert p2.returncode == 0, f"Chaos 2 failed rc={p2.returncode}: {p2.stderr}"
         s2 = json.loads(sum_p.read_text(encoding="utf-8"))
         assert int(s2["global_max_abs_drift_e8"]) == 0
+        assert len(s2["portfolios"]) == 36
         assert all(int(p["active_slots"]) == 0 for p in s2["portfolios"]), "open positions left after EOF!"
         eof_arms: Counter[str] = Counter()
-        for ln in tr_p.read_text(encoding="utf-8").splitlines():
-            if ln.strip():
-                tr = json.loads(ln)
-                if tr["exit_reason"] == "EndOfStreamMtm":
-                    eof_arms[tr["arm"]] += 1
+        for arm, vdir, *_ in V4_ARMS:
+            for ln in (vault_d / vdir / "trades.jsonl").read_text(encoding="utf-8").splitlines():
+                if ln.strip():
+                    tr = json.loads(ln)
+                    if tr["exit_reason"] == "EndOfStreamMtm":
+                        eof_arms[arm] += 1
         assert EXPECTED_REF_ARMS.issubset(eof_arms.keys()), f"missing EOF closes on Ref arms: {eof_arms}"
         assert EXPECTED_CYCLE_ARMS.issubset(eof_arms.keys()), f"missing EOF closes on Cycle arms: {eof_arms}"
-        _validate_vaults(vault_d, expected_syms_present=True)
-        c2_res = {"rc": p2.returncode, "eof_closes_total": sum(eof_arms.values()), "arms_with_eof_mtm": len(eof_arms), "open_positions_after": 0, "drift_e8": s2["global_max_abs_drift_e8"]}
+        assert len(eof_arms) == 9, f"expected 9/9 arms with EndOfStreamMtm, got {eof_arms}"
+        _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True)
+        c2_res = {
+            "rc": p2.returncode,
+            "eof_closes_total": sum(eof_arms.values()),
+            "arms_with_eof_mtm": len(eof_arms),
+            "open_positions_after": 0,
+            "drift_e8": s2["global_max_abs_drift_e8"],
+        }
 
     return c1_res, c2_res
 
@@ -565,14 +789,16 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     syms_24 = list(feeder.resolve_symbols("v4"))
     base_specs = [_spec_event(s, i + 1) for i, s in enumerate(syms_24)]
+    base_mids = _seed_all_book_mids(syms_24, ts_ns=900_000_000)
     btc_spec = {"type": "OracleBbo", "recv_ns": 1_000_000_000, "exch_ns": 1_000_000_000, "symbol": "BTCUSDT", "bid_e8": 50_000 * E8, "ask_e8": 50_001 * E8, "bid_qty_e8": E8, "ask_qty_e8": E8}
+    fs_ev = {"type": "feeder_status", "recv_ns": 1_100_000_000, "exch_ns": 1_100_000_000, "status": "HEALTH", "detail": "chaos3_ok"}
 
-    # Chaos 3: Concurrent engine writes + 4 HTTP workers + sequential Telegram dry-run
+    # Chaos 3: Concurrent engine writes + 4 HTTP workers (V4.1 routes) + sequential Telegram dry-run (Tier100, hb=0)
     with tempfile.TemporaryDirectory(prefix="va4_chaos3_") as tmp:
         tdir = Path(tmp)
         vault_d = tdir / "vault"
         tg_state = tdir / "tg_state.json"
-        sum_p, ev_p, tr_p = tdir / "sum.json", tdir / "ev.jsonl", tdir / "tr.jsonl"
+        sum_p, ev_p = tdir / "sum.json", tdir / "ev.jsonl"
         port = _find_free_port()
         web_proc, base_url = _start_web_proc(vault_d, port)
         stop_ev = threading.Event()
@@ -584,7 +810,12 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
 
         def http_worker(wid: int) -> None:
-            routes = ("/api/status", "/api/audit", "/api/vault/M1CycleV3/trades?tier=Micro64", "/api/klines?symbol=SOLUSDT&interval=5m&arm=M1CycleV3&tier=Micro64")
+            routes = (
+                "/api/status",
+                "/api/audit",
+                "/api/vault/M1CycleV1/trades?tier=Tier100",
+                "/api/klines?symbol=SOLUSDT&interval=5m&arm=M1CycleV1&tier=Tier100",
+            )
             idx = wid
             while not stop_ev.is_set():
                 r = routes[idx % len(routes)]
@@ -606,20 +837,25 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         def tg_worker() -> None:
             while not stop_ev.is_set():
                 res = subprocess.run(
-                    [sys.executable, "-B", str(REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py"),
-                     "--vault-dir", str(vault_d), "--state-file", str(tg_state), "--heartbeat-secs", "1", "--dry-run", "--once"],
+                    [
+                        sys.executable, "-B", str(REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py"),
+                        "--vault-dir", str(vault_d), "--state-file", str(tg_state),
+                        "--tiers", "Tier100", "--heartbeat-secs", "0", "--dry-run", "--once",
+                    ],
                     cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=20, check=False,
                 )
                 with lock:
                     tg_runs[0] += 1
                     if res.returncode != 0:
                         errors.append(f"TG rc={res.returncode}: {res.stderr}")
+                    elif "HEARTBEAT" in res.stdout or "RESUMEN FINAL EOF" in res.stdout:
+                        errors.append(f"TG unexpected summary in Tier100/hb=0 mode: {res.stdout[:200]}")
                 time.sleep(0.25)
 
         eng_proc = subprocess.Popen(
             [str(bin_path), "paper-live-ablation", "--input", "-", "--rtt-ms", "4.0", "--pulse-secs", "1",
-             "--tiers", "64,500,2000", "--vault-dir", str(vault_d), "--out-jsonl", str(ev_p),
-             "--summary-json", str(sum_p), "--trades-jsonl", str(tr_p)],
+             "--tiers", "100,200,1000,2000", "--vault-dir", str(vault_d), "--out-jsonl", str(ev_p),
+             "--summary-json", str(sum_p)],
             cwd=str(REPO_ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         try:
@@ -628,7 +864,11 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
                 futs = [pool.submit(http_worker, i) for i in range(4)] + [pool.submit(tg_worker)]
                 try:
                     assert eng_proc.stdin is not None
-                    for ev in base_specs + [btc_spec] + _open_flow_events("SOLUSDT", 100 * E8, 1_000_000, 1_000_000_000, 100 * E8):
+                    init_evs = sorted(
+                        base_specs + base_mids + [btc_spec, fs_ev] + _open_flow_events("SOLUSDT", 100 * E8, 1_000_000, 1_000_000_000, 100 * E8),
+                        key=lambda e: int(e["recv_ns"]),
+                    )
+                    for ev in init_evs:
                         eng_proc.stdin.write(json.dumps(ev, separators=(",", ":")) + "\n")
                     eng_proc.stdin.flush()
                     for sec in range(6, 12):
@@ -649,8 +889,16 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
             fin = json.loads(_http_get(base_url, "/api/status")[2])
             assert fin["status"] == "FINAL_SUMMARY" and int(fin["global_max_abs_drift_e8"]) == 0
             _assert_anti_double_count(fin)
-            _validate_vaults(vault_d, expected_syms_present=True)
-            c3_res = {"rc": 0, "http_requests": http_reqs[0], "tg_polls": tg_runs[0], "errors": 0, "final_status": fin["status"], "drift_e8": 0}
+            _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True)
+            c3_res = {
+                "rc": 0,
+                "http_requests": http_reqs[0],
+                "tg_polls": tg_runs[0],
+                "errors": 0,
+                "final_status": fin["status"],
+                "portfolios": len(fin["portfolios"]),
+                "drift_e8": 0,
+            }
         finally:
             _stop_proc(web_proc)
 
@@ -685,7 +933,7 @@ def run_cert_c() -> dict[str, Any]:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4 Pre-Deployment E2E + Chaos Certifier")
+    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4.1 Pre-Deployment E2E + Chaos Certifier")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--full", action="store_true", help="Run Cert A + live Cert B (180s) + Cert C (Chaos 1-4)")
     mode.add_argument("--offline-only", action="store_true", help="Run offline Cert A + Cert C (Chaos 1-4) only")

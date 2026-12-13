@@ -1,4 +1,4 @@
-"""CSS design tokens and layout styles for the V4 5-tab Cycle-Flush and legacy UIs."""
+"""CSS design tokens and layout styles for the V4.1 5-tab Cycle-Flush and legacy UIs."""
 
 from __future__ import annotations
 
@@ -49,7 +49,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .b-info { background: #0c4a6e; color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
 .b-cyc { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.4); }
 .b-lock { background: #1e293b; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
-.b-freeze { background: #7c2d12; color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.45); margin-left: 4px; }
 .b-long { background: #064e3b; color: #6ee7b7; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; }
 .b-short { background: #7f1d1d; color: #fca5a5; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; }
 .b-stub { background: #78350f; color: #fde68a; padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-left: 4px; }

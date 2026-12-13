@@ -1,16 +1,20 @@
-"""Vanilla JS state controllers and DOM renderers for the V4 5-tab Cycle-Flush and /legacy UIs."""
+"""Vanilla JS state controllers and DOM renderers for the V4.1 5-tab Cycle-Flush and /legacy UIs."""
 
 from __future__ import annotations
 
 COMMON_JS: str = r"""
-const ARMS_ORDER = ["M3Ref", "M1Ref", "M1CycleV1", "M1CycleV2", "M1CycleV3", "M4Ref", "M4CycleV1", "M4CycleV2", "M4CycleV3"];
-const DEFAULT_TIERS = ["Micro64", "Tier500", "Control2000"];
-const TIER_W0 = { Micro64: 64, Tier200: 200, Tier500: 500, Tier1000: 1000, Control2000: 2000 };
-const TIER_LBL = { Micro64: "$64", Tier200: "$200", Tier500: "$500", Tier1000: "$1,000", Control2000: "$2,000" };
+const ARMS_ORDER = ["M3Ref", "M3CycleV1", "M3CycleV2", "M1Ref", "M1CycleV1", "M1CycleV2", "M4Ref", "M4CycleV1", "M4CycleV2"];
+const DEFAULT_TIERS = ["Tier100", "Tier200", "Tier1000", "Tier2000"];
+const TIER_W0 = { Tier100: 100, Tier200: 200, Tier1000: 1000, Tier2000: 2000 };
+const TIER_LBL = { Tier100: "$100", Tier200: "$200", Tier1000: "$1,000", Tier2000: "$2,000" };
 const STD_12 = ["ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT", "PENDLEUSDT", "SOLUSDT", "SUIUSDT", "UNIUSDT", "XLMUSDT", "XRPUSDT"];
 const HIVOL_12 = ["ZETAUSDT", "IOTXUSDT", "STRKUSDT", "RIVERUSDT", "EDENUSDT", "ALGOUSDT", "NMRUSDT", "ENAUSDT", "1000PEPEUSDT", "FILUSDT", "UNIUSDT", "DOGEUSDT"];
 const U18 = STD_12.concat(["EDENUSDT", "ENAUSDT", "STRKUSDT", "1000PEPEUSDT", "AAVEUSDT", "ALGOUSDT"]);
-const FALLBACK_UNIV = { M3Ref: STD_12, M1Ref: HIVOL_12, M1CycleV1: HIVOL_12, M1CycleV2: HIVOL_12, M1CycleV3: HIVOL_12, M4Ref: U18, M4CycleV1: U18, M4CycleV2: U18, M4CycleV3: U18 };
+const FALLBACK_UNIV = {
+  M3Ref: STD_12, M3CycleV1: STD_12, M3CycleV2: STD_12,
+  M1Ref: HIVOL_12, M1CycleV1: HIVOL_12, M1CycleV2: HIVOL_12,
+  M4Ref: U18, M4CycleV1: U18, M4CycleV2: U18,
+};
 const byId = (id) => document.getElementById(id);
 const onEvt = (id, ev, fn) => { const el = byId(id); if (el) el.addEventListener(ev, fn); };
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -54,7 +58,7 @@ function syncTierSelect(id, st, cur) {
   ((st && st.tiers_meta) || []).forEach((t) => { metaMap[t.tier] = t.label; });
   const html = tiers.map((t) => `<option value="${esc(t)}">${esc(metaMap[t] || TIER_LBL[t] || t)} (${esc(t)})</option>`).join("");
   if (sel.dataset.last !== html) { sel.innerHTML = html; sel.dataset.last = html; }
-  const next = tiers.includes(cur) ? cur : (tiers[0] || "Micro64");
+  const next = tiers.includes(cur) ? cur : (tiers[0] || "Tier100");
   sel.value = next;
   return next;
 }
@@ -69,15 +73,18 @@ function syncSelectOpts(id, values, emptyLabel, preferred) {
   sel.value = values.includes(cur) ? cur : (emptyLabel !== null ? "" : (values[0] || ""));
   return sel.value;
 }
-function cycStateBadge(st, freeze) {
+function cycStateBadge(st) {
   const s = String(st || "LOCKED_24H");
-  const c = s === "EXECUTING_MAKER" ? "b-ok" : (s === "ARMED" ? "b-warn" : (s === "WATCHING" ? "b-info" : (s === "N/A (Ref)" ? "b-cyc" : "b-lock")));
-  return `<span class="badge ${c}">${esc(s)}</span>${freeze ? '<span class="badge b-freeze">FREEZE</span>' : ""}`;
+  const c = s === "WATCHING" ? "b-info" : (s === "N/A (Ref)" ? "b-cyc" : "b-lock");
+  return `<span class="badge ${c}">${esc(s)}</span>`;
 }
 function normPort(p) {
-  const w0 = Number(p.w0_usd || TIER_W0[p.tier] || 64), al = Number(p.active_longs ?? p.active_long ?? 0), as = Number(p.active_shorts ?? p.active_short ?? 0);
+  const w0 = Number(p.w0_usd || TIER_W0[p.tier] || 100), al = Number(p.active_longs ?? p.active_long ?? 0), as = Number(p.active_shorts ?? p.active_short ?? 0);
   const eMtm = Number(p.e_total_mtm_usd ?? p.equity_mtm_usd ?? w0), opW = Number(p.op_wallet_usd ?? p.wallet_usd ?? w0), wOp = Number(p.w_op_usd ?? opW);
   const cv = String(p.cycle_variant ?? (p.cycle_flush && p.cycle_flush.variant) ?? "");
+  const gUsd = Number(p.cycle_op_gain_usd ?? (p.cycle_op_gain_e8 != null ? p.cycle_op_gain_e8 / 1e8 : 0));
+  const ldUsd = Number(p.liq_debt_usd ?? (p.liq_debt_e8 != null ? p.liq_debt_e8 / 1e8 : 0));
+  const dpUsd = Number(p.debt_paid_usd ?? (p.debt_paid_e8 != null ? p.debt_paid_e8 / 1e8 : 0));
   return {
     ...p, w0_usd: w0, w_op_usd: wOp, op_wallet_usd: opW, e_total_mtm_usd: eMtm,
     e_mtm_pct_w0: Number(p.e_mtm_pct_w0 ?? p.mtm_pct ?? ((eMtm - w0) / Math.max(w0, 1)) * 100),
@@ -88,11 +95,12 @@ function normPort(p) {
     b_max_usd: Number(p.b_max_usd ?? (p.b_max_e8 != null ? p.b_max_e8 / 1e8 : wOp * 0.035)),
     min_sweep_lot_usd: Number(p.min_sweep_lot_usd ?? (p.min_sweep_lot_e8 != null ? p.min_sweep_lot_e8 / 1e8 : w0 * 0.01)),
     cycle_variant: cv, cycle_state: String(p.cycle_state || (cv ? "LOCKED_24H" : "N/A (Ref)")),
-    cycle_elapsed_h: Number(p.cycle_elapsed_h || 0), cycle_realized_net_usd: Number(p.cycle_realized_net_usd || 0),
+    cycle_elapsed_h: Number(p.cycle_elapsed_h || 0), cycle_op_gain_usd: gUsd,
+    liq_debt_usd: ldUsd, debt_paid_usd: dpUsd, babies_spared: Number(p.babies_spared || 0),
     g_min_usd: Number(p.g_min_usd || 0), red_positions_count: Number(p.red_positions_count || 0),
     red_close_cost_usd: Number(p.red_close_cost_usd || 0), ratio_pct: Number(p.ratio_pct || 0),
-    theta_pct: Number(p.theta_pct || 0), r_min_pct: p.r_min_pct != null ? Number(p.r_min_pct) : null,
-    entry_freeze: Boolean(p.entry_freeze), cycles_completed: Number(p.cycles_completed || 0), limbo_hours: Number(p.limbo_hours || 0),
+    theta_pct: Number(p.theta_pct || 0), cycles_completed: Number(p.cycles_completed || 0),
+    limbo_hours: Number(p.limbo_hours || 0), vetoes: p.vetoes || {},
   };
 }
 function normPos(p) {
@@ -194,20 +202,29 @@ async function toggleAuditBox() {
     catch (e) { byId("auditPre").textContent = "Error: " + e; }
   }
 }
-function renderServerHealthHtml(sh) {
+function renderServerHealthHtml(sh, fh) {
   if (!sh || !Object.keys(sh).length) return '<div class="mut">Sin telemetria de host disponible.</div>';
   const sv = Object.entries(sh.services || {}).map(([k, v]) => `<span class="badge ${v && v.state === "active" ? "b-ok" : "b-warn"}">${esc(k)}: ${esc((v && v.state) || "?")} (${esc((v && v.mem_mib) || 0)} MiB)</span>`).join("");
   const ram = sh.host_ram_avail_mb != null ? `RAM libre: ${sh.host_ram_avail_mb}/${sh.host_ram_total_mb || 0} MB` : "";
   const dsk = sh.disk_free_gb != null ? `Disco libre: ${sh.disk_free_gb}/${sh.disk_total_gb || 0} GB (${sh.disk_used_pct || 0}%)` : "";
-  const fh = (sh.feeder_health || []).slice(-2).map((x) => `<div>${esc(x)}</div>`).join("");
+  const fhLine = fh && fh.events_count != null ? `<div class="sub">Feeder: status=${esc(fh.last_status || "-")} | last_ts_ns=${esc(fh.last_ts_ns || 0)} (${esc(fh.last_utc || "-")}) | reconnects=${esc(fh.reconnects_count ?? 0)} | events=${esc(fh.events_count ?? 0)}</div>` : "";
   const wrn = (sh.warnings || []).slice(-3).map((x) => `<div class="warn">${esc(x)}</div>`).join("");
-  return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${sv}</div><div class="sub">${esc([ram, dsk].filter(Boolean).join(" | "))}</div>${fh}${wrn}`;
+  return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${sv}</div><div class="sub">${esc([ram, dsk].filter(Boolean).join(" | "))}</div>${fhLine}${wrn}`;
 }
 """
 
 APP_JS: str = r"""
-const ST = { tier: "Micro64", arm: "M1CycleV3", tab: "tab1", kSym: "", kIv: "5m", evType: "", trSym: "", trSize: 50, trOff: 0, trTotal: 0, auto: true, status: null, audit: null, klines: null, fifo: null };
-const DIFF_SPECS = [["M1V1 - M1Ref", "M1CycleV1", "M1Ref"], ["M1V2 - M1Ref", "M1CycleV2", "M1Ref"], ["M1V3 - M1Ref", "M1CycleV3", "M1Ref"], ["M4V1 - M4Ref", "M4CycleV1", "M4Ref"], ["M4V2 - M4Ref", "M4CycleV2", "M4Ref"], ["M4V3 - M4Ref", "M4CycleV3", "M4Ref"], ["M1Ref - M3Ref", "M1Ref", "M3Ref"], ["M4Ref - M3Ref", "M4Ref", "M3Ref"]];
+const ST = { tier: "Tier100", arm: "M1CycleV1", tab: "tab1", kSym: "", kIv: "5m", evType: "", trSym: "", trSize: 50, trOff: 0, trTotal: 0, auto: true, status: null, audit: null, klines: null, fifo: null };
+const DIFF_SPECS = [
+  ["M3V1 - M3Ref", "M3CycleV1", "M3Ref"],
+  ["M3V2 - M3Ref", "M3CycleV2", "M3Ref"],
+  ["M1V1 - M1Ref", "M1CycleV1", "M1Ref"],
+  ["M1V2 - M1Ref", "M1CycleV2", "M1Ref"],
+  ["M4V1 - M4Ref", "M4CycleV1", "M4Ref"],
+  ["M4V2 - M4Ref", "M4CycleV2", "M4Ref"],
+  ["M1Ref - M3Ref", "M1Ref", "M3Ref"],
+  ["M4Ref - M3Ref", "M4Ref", "M3Ref"],
+];
 function computeDifferentials(d, tier) {
   const raw = (d.differentials || []).filter((x) => x.tier === tier), byArm = {};
   (d.portfolios || []).filter((p) => p.tier === tier).forEach((p) => { byArm[p.arm] = normPort(p); });
@@ -224,27 +241,30 @@ function hmBg(pct) {
   return n > 0.001 ? `rgba(16,185,129,${a.toFixed(2)})` : (n < -0.001 ? `rgba(239,68,68,${a.toFixed(2)})` : "rgba(51,65,85,0.22)");
 }
 function renderTab1(d) {
-  const activeTiers = getActiveTiers(d), capTxt = `${ST.tier} (${TIER_LBL[ST.tier] || "$" + (TIER_W0[ST.tier] || 64)})`;
+  const activeTiers = getActiveTiers(d), capTxt = `${ST.tier} (${TIER_LBL[ST.tier] || "$" + (TIER_W0[ST.tier] || 100)})`;
   const ports = (d.portfolios || []).filter((p) => p.tier === ST.tier).map(normPort).sort((a, b) => ARMS_ORDER.indexOf(a.arm) - ARMS_ORDER.indexOf(b.arm));
   byId("t1CapLbl").textContent = capTxt; byId("t1CycLbl").textContent = capTxt;
   byId("armsBody").innerHTML = ports.length ? ports.map((p) => {
     const vb = p.cycle_variant ? `<span class="badge b-cyc">${esc(p.cycle_variant)}</span>` : '<span class="badge b-info">OptA+</span>';
-    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${vb}</td><td>${fmtUsd(p.op_wallet_usd)}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${clsNum(p.upnl_usd)}">${fmtUsd(p.upnl_usd, true)} <span class="sub">(${fmtNum(p.upnl_pct_cap, 2, true)}% Cap)</span></td><td class="${clsNum(p.e_mtm_pct_w0)}">${fmtUsd(p.e_total_mtm_usd)} <span class="sub">(${fmtNum(p.e_mtm_pct_w0, 2, true)}%)</span></td><td class="${clsNum(p.realized_net_usd)}">${fmtUsd(p.realized_net_usd, true)}</td><td>${p.trades_closed ?? 0}</td><td>${fmtNum(p.win_rate_pct, 1)}%</td><td class="${p.liquidations > 0 ? "neg" : "pos"}">${p.liquidations}</td><td>${p.active_slots} (${p.active_longs}L/${p.active_shorts}S)</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
-  }).join("") : '<tr><td colspan="12" class="l mut">Sin datos de portafolios aun.</td></tr>';
+    const vc = Number((p.vetoes && p.vetoes.vol_cap) || 0);
+    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${vb}</td><td>${fmtUsd(p.op_wallet_usd)}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${clsNum(p.upnl_usd)}">${fmtUsd(p.upnl_usd, true)} <span class="sub">(${fmtNum(p.upnl_pct_cap, 2, true)}% Cap)</span></td><td class="${clsNum(p.e_mtm_pct_w0)}">${fmtUsd(p.e_total_mtm_usd)} <span class="sub">(${fmtNum(p.e_mtm_pct_w0, 2, true)}%)</span></td><td class="${clsNum(p.realized_net_usd)}">${fmtUsd(p.realized_net_usd, true)}</td><td>${p.trades_closed ?? 0}</td><td>${fmtNum(p.win_rate_pct, 1)}%</td><td class="${p.liquidations > 0 ? "neg" : "pos"}">${p.liquidations}</td><td>${p.active_slots} (${p.active_longs}L/${p.active_shorts}S)</td><td class="${vc > 0 ? "warn" : "mut"}">${vc}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
+  }).join("") : '<tr><td colspan="13" class="l mut">Sin datos de portafolios aun.</td></tr>';
   byId("cycleBody").innerHTML = ports.length ? ports.map((p) => {
     const c = Boolean(p.cycle_variant);
-    const rs = c ? `${fmtNum(p.ratio_pct, 2)}% vs ${fmtNum(p.theta_pct, 2)}%${p.r_min_pct != null ? ` <span class="sub">(min ${fmtNum(p.r_min_pct, 2)}%)</span>` : ""}` : "-";
-    const gs = c ? `<span class="${clsNum(p.cycle_realized_net_usd)}">${fmtUsd(p.cycle_realized_net_usd, true, 2)}</span> <span class="sub">/ ${fmtUsd(p.g_min_usd, false, 2)}</span>` : "-";
-    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${cycStateBadge(p.cycle_state, p.entry_freeze)}</td><td>${c ? fmtNum(p.cycle_elapsed_h, 2) + "h" : "-"}</td><td>${gs}</td><td>${c ? `${p.red_positions_count} / ${fmtUsd(p.red_close_cost_usd, false, 2)}` : "-"}</td><td>${rs}</td><td>${p.cycles_completed}</td><td>${c ? fmtNum(p.limbo_hours, 2) + "h" : "-"}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
-  }).join("") : '<tr><td colspan="10" class="l mut">Sin telemetria de ciclos aun.</td></tr>';
+    const gs = c ? `<span class="${clsNum(p.cycle_op_gain_usd)}">${fmtUsd(p.cycle_op_gain_usd, true, 2)}</span> <span class="sub">/ ${fmtUsd(p.g_min_usd, false, 2)}</span>` : "-";
+    const ds = c ? `<span class="${p.liq_debt_usd > 0 ? "neg" : ""}">${fmtUsd(p.liq_debt_usd, false, 2)}</span> <span class="sub">/ ${fmtUsd(p.debt_paid_usd, false, 2)}</span>` : "-";
+    const rs = c ? `${p.red_positions_count} (${fmtUsd(p.red_close_cost_usd, false, 2)}) / ${p.babies_spared}` : "-";
+    const rt = c ? `${fmtNum(p.ratio_pct, 2)}% vs ${fmtNum(p.theta_pct, 2)}%` : "-";
+    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${cycStateBadge(p.cycle_state)}</td><td>${c ? fmtNum(p.cycle_elapsed_h, 2) + "h" : "-"}</td><td>${gs}</td><td>${ds}</td><td>${rs}</td><td>${rt}</td><td>${p.cycles_completed}</td><td>${c ? fmtNum(p.limbo_hours, 2) + "h" : "-"}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
+  }).join("") : '<tr><td colspan="11" class="l mut">Sin telemetria de ciclos aun.</td></tr>';
   if (byId("hmHead")) byId("hmHead").innerHTML = `<th scope="col" class="l">Brazo</th>${activeTiers.map((t) => `<th scope="col">${esc(t)} (${esc(TIER_LBL[t] || t)})</th>`).join("")}`;
-  const hm = (d.heatmap || d.heatmap_9x3 || []).length ? (d.heatmap || d.heatmap_9x3) : ((d.portfolios || []).length ? ARMS_ORDER.map((arm) => ({ arm, short: arm, cells: activeTiers.map((t) => { const f = (d.portfolios || []).find((p) => p.arm === arm && p.tier === t); return f ? normPort(f) : { tier: t, e_total_mtm_usd: TIER_W0[t], e_mtm_pct_w0: 0 }; }) })) : []);
+  const hm = (d.heatmap || []).length ? d.heatmap : ((d.portfolios || []).length ? ARMS_ORDER.map((arm) => ({ arm, short: arm, cells: activeTiers.map((t) => { const f = (d.portfolios || []).find((p) => p.arm === arm && p.tier === t); return f ? normPort(f) : { tier: t, e_total_mtm_usd: TIER_W0[t], e_mtm_pct_w0: 0 }; }) })) : []);
   byId("hmBody").innerHTML = hm.map((row) => `<tr><th scope="row">${esc(row.short || row.arm)} <span class="mut">${esc(row.arm)}</span></th>${activeTiers.map((t) => {
     const c = (row.cells || []).find((x) => x.tier === t) || {}, pct = Number(c.e_mtm_pct_w0 ?? c.mtm_pct ?? 0);
     return `<td class="hm-cell ${row.arm === ST.arm && t === ST.tier ? "hm-active" : ""}" style="background:${hmBg(pct)}" onclick="jumpCell('${esc(row.arm)}','${esc(t)}')"><span class="hm-val ${clsNum(pct)}">${fmtUsd(c.e_total_mtm_usd ?? c.equity_mtm_usd, false, 2)}</span><span class="hm-pct">${fmtNum(pct, 2, true)}% | T:${c.trades_closed ?? 0} L:${c.liquidations ?? c.liquidations_count ?? 0}</span></td>`;
   }).join("")}</tr>`).join("");
   byId("diffCards").innerHTML = computeDifferentials(d, ST.tier).map((x) => `<div class="card"><div class="lbl">${esc(x.pair)} (${esc(ST.tier)})</div><div class="val ${clsNum(x.d_e_mtm_usd)}">${fmtUsd(x.d_e_mtm_usd, true)}</div><div class="sub">dNet: <span class="${clsNum(x.d_net_usd)}">${fmtUsd(x.d_net_usd, true)}</span> | dFees: ${fmtUsd(x.d_fees_usd, true)}</div><div class="sub">dWR: <span class="${clsNum(x.d_wr_pct)}">${fmtNum(x.d_wr_pct, 1, true)}%</span> | dLiq: ${x.d_liq > 0 ? "+" : ""}${x.d_liq}</div></div>`).join("");
-  byId("goalStrip").innerHTML = ((d.goal_64_to_95 && d.goal_64_to_95.arms) || []).map((a) => `<div class="card" style="cursor:pointer" onclick="activateTab('tab5',true)"><div class="lbl">${esc(a.short || a.arm)} &bull; Meta $64 &rarr; $95</div><div class="val ${a.hit_95 ? "pos" : "info"}">${fmtUsd(a.current_e_mtm_usd, false, 2)} <span class="sub">(${fmtNum(a.progress_pct, 1)}%)</span></div><div class="sub">${a.hit_95 ? "META ALCANZADA" : "Falta " + fmtUsd(a.remaining_usd, false, 2)}</div></div>`).join("");
+  byId("goalStrip").innerHTML = ((d.goal_100_to_150 && d.goal_100_to_150.arms) || []).map((a) => `<div class="card" style="cursor:pointer" onclick="activateTab('tab5',true)"><div class="lbl">${esc(a.short || a.arm)} &bull; Meta $100 &rarr; $150</div><div class="val ${a.hit_150 ? "pos" : "info"}">${fmtUsd(a.current_e_mtm_usd, false, 2)} <span class="sub">(${fmtNum(a.progress_pct, 1)}%)</span></div><div class="sub">${a.hit_150 ? "META ALCANZADA" : "Falta " + fmtUsd(a.remaining_usd, false, 2)}</div></div>`).join("");
 }
 function renderTab2(d) {
   const open = (d.open_positions || []).filter((p) => p.arm === ST.arm && p.tier === ST.tier).map(normPos);
@@ -264,20 +284,20 @@ function renderTab2(d) {
 function renderTab3(d) {
   const rawP = (d.portfolios || []).find((x) => x.arm === ST.arm && x.tier === ST.tier), box = byId("treasuryBox");
   if (!rawP) { box.innerHTML = '<div class="mut">Sin datos de ciclo o tesoreria.</div>'; return; }
-  const p = normPort(rawP);
+  const p = normPort(rawP), vc = Number((p.vetoes && p.vetoes.vol_cap) || 0);
   if (p.cycle_variant) {
     const theta = Math.max(p.theta_pct, 0.01), rPct = Math.min(100, (p.ratio_pct / 35.0) * 100), thTick = Math.min(100, (p.theta_pct / 35.0) * 100);
-    const gPct = p.g_min_usd > 0 ? Math.max(0, Math.min(100, (p.cycle_realized_net_usd / p.g_min_usd) * 100)) : 0;
+    const gPct = p.g_min_usd > 0 ? Math.max(0, Math.min(100, (p.cycle_op_gain_usd / p.g_min_usd) * 100)) : 0;
     box.innerHTML = `<div class="grid-3">
-      <div class="card"><div class="lbl">Cycle-Flush ${esc(p.cycle_variant)} (${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val info">${cycStateBadge(p.cycle_state, p.entry_freeze)}</div><div class="sub" style="margin-top:6px">Ciclo transcurrido: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Ciclos completados: <b>${p.cycles_completed}</b></div><div class="sub">Limbo (post-24h sin flush): <b>${fmtNum(p.limbo_hours, 3)}h</b></div></div>
-      <div class="card"><div class="lbl">Ratio Rojas / G_ciclo vs Theta</div><div class="val ${p.ratio_pct <= theta && p.theta_pct > 0 ? "pos" : "warn"}">${fmtNum(p.ratio_pct, 2)}% <span class="sub">/ theta ${fmtNum(p.theta_pct, 2)}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${rPct.toFixed(1)}%;background:${p.ratio_pct <= theta && p.theta_pct > 0 ? "#10b981" : "#f59e0b"}"></div><span class="bar-tick" style="left:${thTick.toFixed(1)}%"><span class="bar-tick-lbl">&theta; ${fmtNum(p.theta_pct, 1)}%</span></span></div><div class="sub">Rojas abiertas: ${p.red_positions_count} (Costo cierre: ${fmtUsd(p.red_close_cost_usd, false, 4)}) | r_min: ${p.r_min_pct != null ? fmtNum(p.r_min_pct, 2) + "%" : "-"}</div></div>
-      <div class="card"><div class="lbl">G_ciclo, VaultLocked &amp; Podas L0/L1</div><div class="val ${clsNum(p.cycle_realized_net_usd)}">${fmtUsd(p.cycle_realized_net_usd)} <span class="sub">/ G_min ${fmtUsd(p.g_min_usd, false, 2)} (${fmtNum(gPct, 0)}%)</span></div><div class="sub">VaultLocked: <b class="pos">${fmtUsd(p.vault_locked_usd)}</b> | W_op: ${fmtUsd(p.w_op_usd)} | Drift E8: <span class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</span></div><div class="sub">Podas: AntiStub=${p.prunes_anti_stub ?? 0} | BE Decay=${p.prunes_breakeven_decay ?? 0} | Clip: ${fmtUsd(p.effective_clip_usd)}</div></div></div>`;
+      <div class="card"><div class="lbl">Cycle-Flush ${esc(p.cycle_variant)} (${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val info">${cycStateBadge(p.cycle_state)}</div><div class="sub" style="margin-top:6px">Ciclo transcurrido: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Ciclos completados: <b>${p.cycles_completed}</b></div><div class="sub">Limbo (post-cap): <b>${fmtNum(p.limbo_hours, 3)}h</b> | Veto VolCap (&sigma;&gt;120): <b class="${vc > 0 ? "warn" : ""}">${vc}</b></div></div>
+      <div class="card"><div class="lbl">Ratio Rojas / G_c vs Theta</div><div class="val ${p.ratio_pct <= theta && p.theta_pct > 0 ? "pos" : "warn"}">${fmtNum(p.ratio_pct, 2)}% <span class="sub">/ theta ${fmtNum(p.theta_pct, 2)}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${rPct.toFixed(1)}%;background:${p.ratio_pct <= theta && p.theta_pct > 0 ? "#10b981" : "#f59e0b"}"></div><span class="bar-tick" style="left:${thTick.toFixed(1)}%"><span class="bar-tick-lbl">&theta; ${fmtNum(p.theta_pct, 1)}%</span></span></div><div class="sub">Rojas maduras: ${p.red_positions_count} (Costo: ${fmtUsd(p.red_close_cost_usd, false, 4)}) | Bebes spared: <b>${p.babies_spared}</b></div></div>
+      <div class="card"><div class="lbl">G_c, LiqDebt, VaultLocked &amp; Podas</div><div class="val ${clsNum(p.cycle_op_gain_usd)}">${fmtUsd(p.cycle_op_gain_usd, true)} <span class="sub">/ G_min ${fmtUsd(p.g_min_usd, false, 2)} (${fmtNum(gPct, 0)}%)</span></div><div class="sub">LiqDebt: <b class="${p.liq_debt_usd > 0 ? "neg" : "pos"}">${fmtUsd(p.liq_debt_usd)}</b> | DebtPaid: <b class="pos">${fmtUsd(p.debt_paid_usd)}</b></div><div class="sub">VaultLocked: <b class="pos">${fmtUsd(p.vault_locked_usd)}</b> | W_op: ${fmtUsd(p.w_op_usd)} | Drift E8: <span class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</span></div><div class="sub">Podas: AntiStub=${p.prunes_anti_stub ?? 0} | BE Decay=${p.prunes_breakeven_decay ?? 0} | Clip: ${fmtUsd(p.effective_clip_usd)}</div></div></div>`;
     return;
   }
   const sf = Number(p.sinking_fund_usd || 0), vp = Number(p.vault_pending_usd || 0);
   const sfPct = Math.min(100, (sf / Math.max(p.b_max_usd, 1e-6)) * 100), midTick = Math.min(100, (p.b_mid_usd / Math.max(p.b_max_usd, 1e-6)) * 100), vpPct = Math.min(100, (vp / Math.max(p.min_sweep_lot_usd, 1e-6)) * 100);
   box.innerHTML = `<div class="grid-3">
-    <div class="card"><div class="lbl">Sinking Fund (Colchon Poda 0.0175 / 0.035)</div><div class="val info">${fmtUsd(sf)} <span class="sub">/ B_max ${fmtUsd(p.b_max_usd, false, 2)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${sfPct.toFixed(1)}%"></div><span class="bar-tick" style="left:${midTick.toFixed(1)}%"><span class="bar-tick-lbl">B_mid (1.75%)</span></span><span class="bar-tick" style="left:100%"><span class="bar-tick-lbl" style="transform:translateX(-90%)">B_max (3.50%)</span></span></div><div class="sub">B_mid=${fmtUsd(p.b_mid_usd)} | Nivel 0/1/2A/2B activos (Ref)</div></div>
+    <div class="card"><div class="lbl">Sinking Fund (Colchon Poda 0.0175 / 0.035)</div><div class="val info">${fmtUsd(sf)} <span class="sub">/ B_max ${fmtUsd(p.b_max_usd, false, 2)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${sfPct.toFixed(1)}%"></div><span class="bar-tick" style="left:${midTick.toFixed(1)}%"><span class="bar-tick-lbl">B_mid (1.75%)</span></span><span class="bar-tick" style="left:100%"><span class="bar-tick-lbl" style="transform:translateX(-90%)">B_max (3.50%)</span></span></div><div class="sub">B_mid=${fmtUsd(p.b_mid_usd)} | Nivel 0/1/2A/2B activos (Ref) | Veto VolCap: <b>${vc}</b></div></div>
     <div class="card"><div class="lbl">Vault Pending (Lote Barrido)</div><div class="val warn">${fmtUsd(vp)} <span class="sub">/ Lote ${fmtUsd(p.min_sweep_lot_usd, false, 2)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${vpPct.toFixed(1)}%;background:#f59e0b"></div><span class="bar-tick" style="left:100%"><span class="bar-tick-lbl" style="transform:translateX(-90%)">Lote 1.0% W_0</span></span></div><div class="sub">Sweeps ejecutados: ${p.sweeps_count ?? 0}</div></div>
     <div class="card"><div class="lbl">Vault Locked + Compound &amp; Poda</div><div class="val pos">${fmtUsd(p.vault_locked_usd)} <span class="badge b-info">${esc(p.treasury_phase || "Payback")}</span></div><div class="sub">Compound: ${fmtUsd(p.compound_usd)} | HWM Deficit: <span class="${Number(p.deficit_usd || 0) > 0 ? "neg" : "pos"}">${fmtUsd(p.deficit_usd)}</span></div><div class="sub">W_op: ${fmtUsd(p.w_op_usd)} | Effective Clip (21/64*W_op): ${fmtUsd(p.effective_clip_usd)}</div><div class="sub">Podas: AntiStub=${p.prunes_anti_stub ?? 0} | BE Decay=${p.prunes_breakeven_decay ?? 0} | Emergency=${p.prunes_emergency ?? 0}</div></div></div>`;
 }
@@ -287,9 +307,11 @@ function renderEventsTable(rows) {
     const t = String(ev.event_type || ev.type || "-");
     let det = String(ev.reason || ev.status || ev.detail || "-"), dlt = "-", post = ev.cancelled_orders != null ? `Cancel:${ev.cancelled_orders}` : (ev.completed != null ? "Markout" : "-");
     if (t === "cycle_flush") {
-      det = `${ev.variant || "-"} Ciclo #${ev.cycle_num ?? "-"} (${ev.reds_closed ?? 0} rojas | ${fmtNum(ev.ratio_pct, 2)}% <= ${fmtNum(ev.theta_pct, 2)}%)`;
+      const gCyc = usd(ev.cycle_op_gain_usd, ev.cycle_op_gain_e8 ?? ev.g_cycle_e8);
+      const dPaid = usd(ev.debt_paid_usd, ev.debt_paid_e8);
+      det = `${ev.variant || "-"} Ciclo #${ev.cycle_num ?? "-"} (Rojas:${ev.reds_closed ?? 0} Spared:${ev.babies_spared ?? 0} | ${fmtNum(ev.ratio_pct, 2)}% <= ${fmtNum(ev.theta_pct, 2)}%)`;
       dlt = fmtUsd(usd(ev.vault_transfer_usd, ev.vault_transfer_e8), true);
-      post = `Net:${fmtUsd(usd(ev.net_post_usd, ev.net_post_e8), true, 2)} VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
+      post = `G_c:${fmtUsd(gCyc, true, 2)} Paid:${fmtUsd(dPaid, false, 2)} Net:${fmtUsd(usd(ev.net_post_usd, ev.net_post_e8), true, 2)} VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
     } else if (t === "vault_sweep") {
       det = `Fase: ${ev.phase_after || "-"}`; dlt = fmtUsd(usd(ev.amount_usd, ev.amount_e8), true);
       post = `VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
@@ -299,6 +321,8 @@ function renderEventsTable(rows) {
     } else if (t === "liquidation") {
       det = `${ev.side || "-"} #${ev.trade_id ?? "-"}`; dlt = fmtUsd(usd(ev.net_usd, ev.net_e8), true);
       post = `Margen:${fmtUsd(usd(ev.margin_lost_usd, ev.margin_lost_e8), false, 2)}`;
+    } else if (t === "feeder_status") {
+      det = `${ev.status || "-"}: ${ev.detail || "-"}`; dlt = "-"; post = "-";
     } else if (ev.funding_cost_usd != null || ev.funding_cost_e8 != null) {
       dlt = fmtUsd(usd(ev.funding_cost_usd, ev.funding_cost_e8), true);
     }
@@ -306,22 +330,30 @@ function renderEventsTable(rows) {
   }).join("") : '<tr><td colspan="6" class="l mut">Sin eventos en el baul para este filtro.</td></tr>';
 }
 function renderTab5(d) {
-  const g = d.goal_64_to_95 || { start_usd: 64, target_usd: 95, target_pct: 48.44, arms: [] };
+  const g = d.goal_100_to_150 || { start_usd: 100, target_usd: 150, target_pct: 50.0, arms: [] };
   byId("goalCards").innerHTML = (g.arms || []).map((a) => {
     const pct = Math.max(0, Math.min(100, Number(a.progress_pct || 0)));
-    return `<div class="card"><div class="lbl">${esc(a.short || a.arm)} (${esc(a.arm)})</div><div class="val ${a.hit_95 ? "pos" : "info"}">${fmtUsd(a.current_e_mtm_usd)} <span class="badge ${a.hit_95 ? "b-ok" : "b-info"}">${a.hit_95 ? "HIT $95" : fmtNum(pct, 1) + "%"}</span></div><div class="bar-track" style="margin:10px 0 6px"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div><div class="sub">Peak: ${fmtUsd(a.peak_e_mtm_usd)} | Falta: ${fmtUsd(a.remaining_usd)} | ETA: ${a.eta_hours != null ? fmtNum(a.eta_hours, 1) + "h" : "-"}</div><div class="sub">1er Hit $95: ${esc(a.first_hit_95_utc || "-")}</div></div>`;
+    return `<div class="card"><div class="lbl">${esc(a.short || a.arm)} (${esc(a.arm)})</div><div class="val ${a.hit_150 ? "pos" : "info"}">${fmtUsd(a.current_e_mtm_usd)} <span class="badge ${a.hit_150 ? "b-ok" : "b-info"}">${a.hit_150 ? "HIT $150" : fmtNum(pct, 1) + "%"}</span></div><div class="bar-track" style="margin:10px 0 6px"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div><div class="sub">Peak: ${fmtUsd(a.peak_e_mtm_usd)} | Falta: ${fmtUsd(a.remaining_usd)} | ETA: ${a.eta_hours != null ? fmtNum(a.eta_hours, 1) + "h" : "-"}</div><div class="sub">1er Hit $150: ${esc(a.first_hit_150_utc || "-")}</div></div>`;
   }).join("");
   drawGoalSeriesChart(byId("goalCanvas"), g);
   const au = ST.audit || {}, cls = au.classification || d.classification || "DIAGNOSTIC_ABLATION_ONLY";
-  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 321)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1649)}</span>`;
+  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 327)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1691)}</span>`;
+  const fh = au.feeder_health || d.feeder_health || {};
+  const pc = au.post_close_summary || d.post_close_summary || {};
+  const mc = au.mid_e8_coverage || d.mid_e8_coverage || {};
+  if (byId("epistemicSummary")) {
+    byId("epistemicSummary").innerHTML = `<div class="card"><div class="lbl">Feeder Health (WS Bybit + Binance)</div><div class="val ${Number(fh.reconnects_count || 0) > 0 ? "warn" : "pos"}">${esc(fh.last_status || "OK")} <span class="sub">(${esc(fh.events_count ?? 0)} ev)</span></div><div class="sub">last_ts_ns: ${esc(fh.last_ts_ns || 0)} (${esc(fh.last_utc || "-")})</div><div class="sub">reconnects_count: ${esc(fh.reconnects_count ?? 0)} | ${esc(fh.last_detail || "-")}</div></div>`
+      + `<div class="card"><div class="lbl">Post-Close 300s Excursion</div><div class="val info">${esc(pc.completed ?? 0)} / ${esc(pc.total ?? 0)}</div><div class="sub">Hit p8 Up/Dn: ${esc(pc.hit_p8_up ?? 0)} / ${esc(pc.hit_p8_down ?? 0)} (${fmtNum(pc.hit_p8_up_pct ?? 0, 1)}%)</div><div class="sub">Avg MFE/MAE: ${fmtNum(pc.avg_post_mfe_bps ?? 0, 2, true)} / ${fmtNum(pc.avg_post_mae_bps ?? 0, 2, true)} bps</div></div>`
+      + `<div class="card"><div class="lbl">Cobertura mid_e8 (regime_1m)</div><div class="val ${Number(mc.coverage_pct || 0) >= 95 ? "pos" : "warn"}">${fmtNum(mc.coverage_pct ?? 0, 2)}%</div><div class="sub">Slots con mid_e8: ${esc(mc.present ?? 0)} / ${esc(mc.total ?? 0)}</div><div class="sub">Simbolos con historial RAM: ${esc(mc.symbols_with_history ?? 0)}</div></div>`;
+  }
   byId("vaultsGrid").innerHTML = (au.vaults_health || d.vaults_health || []).map((v) => {
     const pres = v.present ?? v.dir_exists, fm = v.files_mb || {}, hasSum = v.has_summary ?? (Number(fm.summary_json || 0) > 0);
     const trS = v.trades_bytes != null ? fmtBytes(v.trades_bytes) : `${fm.trades_jsonl ?? 0}MB (${v.trades_count ?? 0})`;
     const evS = v.events_bytes != null ? fmtBytes(v.events_bytes) : `${fm.events_jsonl ?? 0}MB (${v.events_count ?? 0})`;
     const rgS = v.regime_bytes != null ? fmtBytes(v.regime_bytes) : `${fm.regime_1m_jsonl ?? 0}MB (${v.regime_pulses ?? 0})`;
-    return `<div class="card"><div class="lbl">${esc(v.short || v.arm)} &bull; ${esc(v.vault_dir || "-")}</div><div style="margin-bottom:4px"><span class="badge ${pres ? "b-ok" : "b-bad"}">${pres ? "PRESENT" : "MISSING"}</span> <span class="badge ${hasSum ? "b-ok" : "b-warn"}">${hasSum ? "SUMMARY OK" : "LIVE"}</span> <span class="badge ${(v.max_abs_drift_e8 || 0) === 0 ? "b-ok" : "b-bad"}">Drift:${v.max_abs_drift_e8 ?? 0}</span></div><div class="sub">trades:${trS} | events:${evS} | regime:${rgS}</div></div>`;
+    return `<div class="card"><div class="lbl">${esc(v.short || v.arm)} &bull; ${esc(v.vault_dir || "-")}</div><div style="margin-bottom:4px"><span class="badge ${pres ? "b-ok" : "b-bad"}">${pres ? "PRESENT" : "MISSING"}</span> <span class="badge ${hasSum ? "b-ok" : "b-warn"}">${hasSum ? "SUMMARY OK" : "LIVE"}</span> <span class="badge ${(v.max_abs_drift_e8 || 0) === 0 ? "b-ok" : "b-bad"}">Drift:${v.max_abs_drift_e8 ?? 0}</span></div><div class="sub">trades:${trS} | events:${evS} | regime:${rgS}</div><div class="sub">pc:${v.post_close_count ?? 0} | qa:${v.queue_abort_count ?? 0} | mid:${v.mid_e8_present ?? 0}/${v.mid_e8_total ?? 0}</div></div>`;
   }).join("");
-  byId("srvHealthBox").innerHTML = renderServerHealthHtml(au.server_health || d.server_health || d.health || au.health);
+  byId("srvHealthBox").innerHTML = renderServerHealthHtml(au.server_health || d.server_health || d.health || au.health, fh);
 }
 async function loadKlines() {
   if (!ST.kSym) return;
@@ -411,7 +443,7 @@ function initApp() {
   window.addEventListener("resize", () => {
     if (ST.tab === "tab2" && ST.status) renderTab2(ST.status);
     else if (ST.tab === "tab4" && ST.fifo) drawFifoCapacityChart(byId("fifoCanvas"), ST.fifo);
-    else if (ST.tab === "tab5" && ST.status) drawGoalSeriesChart(byId("goalCanvas"), ST.status.goal_64_to_95);
+    else if (ST.tab === "tab5" && ST.status) drawGoalSeriesChart(byId("goalCanvas"), ST.status.goal_100_to_150);
   });
   refreshStatus(); setInterval(() => { if (ST.auto) refreshStatus(); }, 5000);
 }
@@ -419,7 +451,7 @@ initApp();
 """
 
 LEGACY_JS: str = r"""
-const LEG = { arm: "M1CycleV3", tier: "Micro64", sym: "", reason: "", size: 100, off: 0, total: 0, status: null };
+const LEG = { arm: "M1CycleV1", tier: "Tier100", sym: "", reason: "", size: 100, off: 0, total: 0, status: null };
 function renderLegacyStatus(d) {
   LEG.status = d; LEG.tier = syncTierSelect("fTier", d, LEG.tier); renderTopbarCommon(d);
   const rawP = (d.portfolios || []).find((x) => x.arm === LEG.arm && x.tier === LEG.tier), p = rawP ? normPort(rawP) : null;

@@ -1,6 +1,6 @@
 <#
-VORTEX-ALFA-4 Paper-Live Cycle-Flush Ablation 15m Pilot Launcher (PowerShell 5.1)
-Arms: M3Ref | M1Ref | M1CycleV1..V3 | M4Ref | M4CycleV1..V3
+VORTEX-ALFA-4.1 Paper-Live Cycle-Flush Ablation 15m Pilot Launcher (PowerShell 5.1)
+Arms: M3Ref | M3CycleV1..V2 | M1Ref | M1CycleV1..V2 | M4Ref | M4CycleV1..V2
 Outputs:
   - data_local/vault_v4_pilot/ (9 isolated vaults + latest_state.json + summary_all.json)
   - data_local/v4_pilot_events.jsonl
@@ -14,7 +14,7 @@ param(
     [double]$RttMs = 4.0,
     [int]$PulseSecs = 30,
     [int]$Port = 8794,
-    [string]$Tiers = "64,500,2000",
+    [string]$Tiers = "100,200,1000,2000",
     [string]$VaultDir = "data_local/vault_v4_pilot"
 )
 

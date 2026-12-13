@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: install_v4_tokio.sh [OPTIONS]
 
-Idempotent VORTEX-ALFA-4 168h Cycle-Flush deployment installer for sniper-tokio-v4.
+Idempotent VORTEX-ALFA-4.1 168h Cycle-Flush deployment installer for sniper-tokio-4 (36 portfolios).
 
 Options:
   --dry-run             Run read-only checks and print commands without mutating or calling sudo
@@ -280,12 +280,13 @@ fi
 cat <<EOF
 
 ========================================================================
-VORTEX-ALFA-4 (168h Cycle-Flush Ablation) — Operator Runbook
+VORTEX-ALFA-4.1 (168h Cycle-Flush Ablation, 36 Portfolios) — Operator Runbook
 ========================================================================
 
 1. MANUAL LAUNCH (SINGLE-SHOT 168h RULE — DO NOT RUN 'systemctl enable'!):
    Keeping vortex-alfa4-168h.service disabled prevents auto-restart
    after the 168h single-shot completes or across host reboots.
+   vortex-alfa4-tg.service runs Tier100 Telegram sin resumen (--tiers Tier100 --heartbeat-secs 0).
 
    sudo systemctl start vortex-alfa4-168h.service
    sudo systemctl start vortex-alfa4-web.service vortex-alfa4-tg.service
@@ -299,7 +300,7 @@ VORTEX-ALFA-4 (168h Cycle-Flush Ablation) — Operator Runbook
    curl -s http://127.0.0.1:8794/health
 
 3. SAFE SSH TUNNEL FOR LOOPBACK WEB OBSERVATORY (127.0.0.1:8794):
-   ssh -N -L 8794:127.0.0.1:8794 ubuntu@sniper-tokio-v4
+   ssh -N -L 8794:127.0.0.1:8794 ubuntu@sniper-tokio-4
    # Then open http://127.0.0.1:8794/ (and /legacy) locally
 
 4. CLEAN EARLY STOP (PRESERVES EOF close_all_eof_mtm() & FLUSH):

@@ -1,18 +1,18 @@
-"""Pure offline HTML5 <canvas> chart engine for V4 OHLC, FIFO capacity, and $64->$95 curves."""
+"""Pure offline HTML5 <canvas> chart engine for V4.1 OHLC, FIFO capacity, and $100->$150 curves."""
 
 from __future__ import annotations
 
 CHARTS_JS: str = r"""
 const ARM_COLORS = {
   M3Ref: "#94a3b8",
+  M3CycleV1: "#60a5fa",
+  M3CycleV2: "#22d3ee",
   M1Ref: "#38bdf8",
   M1CycleV1: "#f59e0b",
-  M1CycleV2: "#fb923c",
-  M1CycleV3: "#10b981",
+  M1CycleV2: "#10b981",
   M4Ref: "#a78bfa",
   M4CycleV1: "#f472b6",
-  M4CycleV2: "#e879f9",
-  M4CycleV3: "#2dd4bf",
+  M4CycleV2: "#2dd4bf",
 };
 function prepCanvas(canvas) {
   if (!canvas) return null;
@@ -179,12 +179,12 @@ function drawOhlcChart(canvas, payload, pos) {
   }
   if (pos) {
     const lines = [
-      ["ENTRY", Number(pos.entry_px), "#38bdf8", "#071426"],
-      ["TP", Number(pos.tp_px), "#10b981", "#052e16"],
-      ["SL", Number(pos.sl_px), "#f59e0b", "#2a1803"],
-      ["LIQ 5x", Number(pos.liq_px), "#ef4444", "#2f0909"],
+      ["ENTRY", Number(pos.entry_px), "#38bdf8"],
+      ["TP", Number(pos.tp_px), "#10b981"],
+      ["SL", Number(pos.sl_px), "#f59e0b"],
+      ["LIQ 5x", Number(pos.liq_px), "#ef4444"],
     ];
-    for (const [lbl, val, col, txtFg] of lines) {
+    for (const [lbl, val, col] of lines) {
       if (!val || !isFinite(val)) continue;
       let yy = yOf(val), suffix = "";
       if (yy < pad.t) { yy = pad.t + 9; suffix = " (arriba)"; }
@@ -244,7 +244,7 @@ function drawFifoCapacityChart(canvas, fifoData) {
   if (!prep) return;
   const { ctx, w, h } = prep;
   const raw = Array.isArray(fifoData) ? fifoData : (fifoData && (fifoData.tiers || fifoData.tiers_capacity || fifoData.rows || fifoData.items)) || [];
-  const order = ["Micro64", "Tier200", "Tier500", "Tier1000", "Control2000"];
+  const order = ["Tier100", "Tier200", "Tier1000", "Tier2000"];
   const rows = [...raw].sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier));
   if (!rows.length) {
     drawEmptyMsg(ctx, w, h, "Sin metricas de capacidad FIFO para este brazo.");
@@ -305,20 +305,20 @@ function drawGoalSeriesChart(canvas, goalData) {
   const { ctx, w, h } = prep;
   const arms = (goalData && goalData.arms) || [];
   if (!arms.length) {
-    drawEmptyMsg(ctx, w, h, "Sin serie temporal $64 -> $95 disponible aun.");
+    drawEmptyMsg(ctx, w, h, "Sin serie temporal $100 -> $150 disponible aun.");
     return;
   }
-  const startUsd = Number(goalData.start_usd || 64.0), targetUsd = Number(goalData.target_usd || 95.0);
+  const startUsd = Number(goalData.start_usd || 100.0), targetUsd = Number(goalData.target_usd || 150.0);
   let yMin = startUsd * 0.96, yMax = targetUsd * 1.04, maxPts = 1;
   const seriesList = arms.map((a) => {
     const pts = (a.mtm_series && a.mtm_series.length)
-      ? a.mtm_series.map((p) => ({ ts: Number(p.ts_ns || 0), utc: p.utc || "", v: Number(p.e_mtm_usd ?? a.current_e_mtm_usd ?? startUsd) }))
+      ? a.mtm_series.map((p) => ({ ts: Number(p.ts_ns ?? (p.ts_s != null ? p.ts_s * 1e9 : 0)), utc: p.utc || "", v: Number(p.e_mtm_usd ?? a.current_e_mtm_usd ?? startUsd) }))
       : [{ ts: 0, utc: "actual", v: Number(a.current_e_mtm_usd ?? startUsd) }];
     for (const p of pts) { yMin = Math.min(yMin, p.v); yMax = Math.max(yMax, p.v); }
     maxPts = Math.max(maxPts, pts.length);
     return { arm: a.arm, short: a.short || a.arm.slice(0, 2), pts, cur: Number(a.current_e_mtm_usd ?? startUsd) };
   });
-  const pad = { l: 58, r: 78, t: seriesList.length > 5 ? 50 : 32, b: 26 };
+  const pad = { l: 58, r: 84, t: seriesList.length > 5 ? 50 : 32, b: 26 };
   const pw = Math.max(100, w - pad.l - pad.r), ph = Math.max(80, h - pad.t - pad.b);
   const yOf = (v) => pad.t + (1 - (v - yMin) / Math.max(yMax - yMin, 1)) * ph;
 
@@ -336,12 +336,12 @@ function drawGoalSeriesChart(canvas, goalData) {
     ctx.restore();
     drawTag(ctx, w - pad.r + 4, yy, lbl, col, "#f8fafc");
   };
-  drawRef(startUsd, "#475569", "$64.00");
-  drawRef(targetUsd, "#10b981", "$95 (+48.4%)");
+  drawRef(startUsd, "#475569", "$100.00");
+  drawRef(targetUsd, "#10b981", "$150 (+50.0%)");
 
   let lx = pad.l, ly = 12;
   const colsPerRow = Math.min(5, Math.max(2, Math.ceil(seriesList.length / 2)));
-  const tagStep = Math.max(94, Math.min(130, Math.floor((w - pad.l - 12) / colsPerRow)));
+  const tagStep = Math.max(94, Math.min(132, Math.floor((w - pad.l - 12) / colsPerRow)));
   seriesList.forEach((s, si) => {
     const col = ARM_COLORS[s.arm] || "#38bdf8";
     ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
