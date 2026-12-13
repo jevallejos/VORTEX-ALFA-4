@@ -31,6 +31,41 @@ def _head(title: str) -> str:
     )
 
 
+def _time_progress_bar() -> str:
+    ticks = (
+        ("14.29%", "", "24h", "24h: Desbloqueo ciclos V1 (15%) y V2 (10%)"),
+        ("21.43%", "", "36h", "36h: Inicio rampa +1%/h en V1"),
+        ("29.17%", " time-tick-49", "49h", "49h: Techo 35% alcanzado en V2"),
+        ("33.33%", " time-tick-56", "56h", "56h: Techo 35% alcanzado en V1"),
+        ("42.86%", "", "72h", "72h: Corte OOS intermedio 72 h"),
+        ("100%", " time-tick-end", "168h", "168h: Cierre automatico EOF"),
+    )
+    tick_html = "".join(
+        f'<span class="time-tick{cls}" style="left:{left}" title="{tip}">'
+        f'<span class="time-tick-lbl">{lbl}</span></span>'
+        for left, cls, lbl, tip in ticks
+    )
+    return (
+        '<section class="time-panel" aria-label="Avance temporal piloto 168 horas">\n'
+        '  <div class="time-head">\n'
+        '    <div class="time-title-row">\n'
+        '      <span class="time-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.1</span>\n'
+        '      <span id="timeMilestone" class="badge b-warn" role="status" aria-live="polite">'
+        'LOCKED_24H (esperando datos)</span>\n'
+        '    </div>\n'
+        '    <span id="timeBarTxt" class="time-txt">'
+        '0.00h / 168.0h (0.00%) | 0d 0h 0m | Restan 168.00h (7d 0h 0m) | Pulsos: 0</span>\n'
+        '  </div>\n'
+        '  <div id="timeBarTrack" class="time-track" role="progressbar" '
+        'aria-label="Avance temporal piloto 168 horas" aria-valuemin="0" '
+        'aria-valuemax="168" aria-valuenow="0" aria-valuetext="0.00h de 168.0h (0.00%)">\n'
+        '    <div id="timeBarFill" class="time-fill" style="width:0%"></div>\n'
+        f'    {tick_html}\n'
+        '  </div>\n'
+        '</section>\n'
+    )
+
+
 def _audit_box() -> str:
     return (
         '<section id="auditBox" class="card-sec" hidden>\n'
@@ -45,7 +80,10 @@ def render_dashboard_html() -> str:
     """Return full standalone offline HTML for the 5-tab V4.1 Cycle-Flush observatory (/)."""
     tier_opts = _options(_DEFAULT_TIERS, "Tier100")
     arm_opts = _options(_ARMS, "M1CycleV1")
-    hm_cols = "".join(f'<th scope="col">{t} ({_TIER_LBL_MAP[t].split(" ")[0]})</th>' for t in V4_DEFAULT_TIERS)
+    hm_cols = "".join(
+        f'<th scope="col" class="hm-th">{t} <span class="hm-th-cap">({_TIER_LBL_MAP[t].split(" ")[0]})</span></th>'
+        for t in V4_DEFAULT_TIERS
+    )
     body = f"""{_head("VORTEX-ALFA-4.1 // Observatorio Forense de Ciclos (:8794)")}
 <header class="topbar">
   <div class="brand">
@@ -70,7 +108,7 @@ def render_dashboard_html() -> str:
     <a class="btn btn-alt" href="/legacy">Vista Clasica /legacy</a>
   </div>
 </header>
-{_audit_box()}
+{_time_progress_bar()}{_audit_box()}
 <main id="mainContent">
   <div role="tablist" aria-label="Vistas del Observatorio Forense" class="tablist">
     <button type="button" role="tab" id="t-tab1" aria-selected="true" tabindex="0" data-tab="tab1">1. Centro de Mando (9 Brazos)</button>
@@ -83,6 +121,27 @@ def render_dashboard_html() -> str:
   <section role="tabpanel" id="p-tab1" aria-labelledby="t-tab1">
     <div class="card-sec">
       <div class="sec-head">
+        <div>
+          <h2>Matriz de Mando 9&times;4 (9 Brazos &times; Tiers Activos)</h2>
+          <div class="hm-legend">
+            <span class="lg-item"><span class="lg-dot" style="background:rgba(16,185,129,0.55)"></span>MTM% +</span>
+            <span class="lg-item"><span class="lg-dot" style="background:rgba(239,68,68,0.55)"></span>MTM% -</span>
+            <span>uPnL/Neto: <span class="pos">&le;15%</span> / <span class="warn">15-35%</span> / <span class="neg">&gt;35%</span></span>
+            <span class="lg-item"><span class="lg-dot" style="border:1.5px solid #38bdf8"></span>Activa</span>
+            <span class="lg-item"><span class="lg-dot" style="background:#f87171"></span>Liq &gt; 0</span>
+          </div>
+        </div>
+        <span class="sub">Clic en cualquier celda selecciona (Brazo, Capital)</span>
+      </div>
+      <div tabindex="0" role="region" aria-label="Matriz de mando 9x4 de rentabilidad MTM y riesgo" class="table-wrap hm-wrap">
+        <table class="hm-table">
+          <thead><tr id="hmHead"><th scope="col" class="l">Brazo / Univ</th>{hm_cols}</tr></thead>
+          <tbody id="hmBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card-sec">
+      <div class="sec-head">
         <h2>Comparativa 9 Brazos Independientes &mdash; <span id="t1CapLbl">Tier100 ($100)</span></h2>
         <span class="sub">Clic en una fila para seleccionar ese brazo</span>
       </div>
@@ -91,6 +150,7 @@ def render_dashboard_html() -> str:
           <thead><tr>
             <th scope="col" class="l">Brazo</th><th scope="col" class="l">Variante</th><th scope="col">OpWallet ($)</th><th scope="col">VaultLocked ($)</th>
             <th scope="col">uPnL ($ / % Cap)</th><th scope="col">E_total_MTM ($ / %)</th><th scope="col">Neto Realizado ($)</th>
+            <th scope="col" title="|uPnL| / Neto Realizado cuando uPnL &lt; 0">uPnL / Neto</th>
             <th scope="col">Trades</th><th scope="col">WinRate</th><th scope="col">Liq</th>
             <th scope="col">Slots (L/S)</th><th scope="col" title="Vetos VolCap sigma&gt;120">VolCap</th><th scope="col">Drift</th>
           </tr></thead>
@@ -112,18 +172,6 @@ def render_dashboard_html() -> str:
             <th scope="col">VaultLocked ($)</th><th scope="col">Drift E8</th>
           </tr></thead>
           <tbody id="cycleBody"></tbody>
-        </table>
-      </div>
-    </div>
-    <div class="card-sec">
-      <div class="sec-head">
-        <h2>Matriz Heatmap 9&times;N (9 Brazos &times; Tiers Activos)</h2>
-        <span class="sub">Clic en cualquier celda para saltar a (Brazo, Capital)</span>
-      </div>
-      <div tabindex="0" role="region" aria-label="Matriz 9xN de rentabilidad MTM" class="table-wrap">
-        <table>
-          <thead><tr id="hmHead"><th scope="col" class="l">Brazo</th>{hm_cols}</tr></thead>
-          <tbody id="hmBody"></tbody>
         </table>
       </div>
     </div>
@@ -280,7 +328,7 @@ def render_legacy_html() -> str:
     <button type="button" id="btnToggleAudit">Ver Reporte</button>
   </div>
 </header>
-{_audit_box()}
+{_time_progress_bar()}{_audit_box()}
 <main id="mainContent">
   <div class="card-sec">
     <div class="filters">

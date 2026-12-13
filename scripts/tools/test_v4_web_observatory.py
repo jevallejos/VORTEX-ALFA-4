@@ -69,6 +69,7 @@ _LEGACY_V40_REGEXES = tuple(
         "EXECUTING_" + "MAKER",
         "entry_" + "freeze",
         "r_min_" + "pct",
+        "V" + "3",
     )
 )
 
@@ -637,6 +638,35 @@ class TestV4WebObservatory(unittest.TestCase):
                     for rx in _LEGACY_V40_REGEXES:
                         self.assertIsNone(rx.search(html), msg=f"purged V4.0 token {rx.pattern} found in {route}")
 
+                    for req_tok in (
+                        'id="timeMilestone"',
+                        'id="timeBarTxt"',
+                        'id="timeBarTrack"',
+                        'id="timeBarFill"',
+                        'role="progressbar"',
+                        "AVANCE PILOTO 168H",
+                        "upnlVsNetInfo",
+                        "uPnL / Neto",
+                        "14.29%",
+                        "21.43%",
+                        "29.17%",
+                        "33.33%",
+                        "42.86%",
+                        "100%",
+                        ">24h<",
+                        ">36h<",
+                        ">49h<",
+                        ">56h<",
+                        ">72h<",
+                        ">168h<",
+                    ):
+                        self.assertIn(req_tok, html, msg=f"missing {req_tok} in {route}")
+                    self.assertGreater(
+                        html.index('id="timeBarTrack"'),
+                        html.index("</header>"),
+                        msg=f"168h bar must appear below </header> in {route}",
+                    )
+
                 code_dash, _ct, dash_bytes = _http_get(base_url, "/")
                 self.assertEqual(code_dash, 200)
                 dash_html = dash_bytes.decode("utf-8")
@@ -644,6 +674,11 @@ class TestV4WebObservatory(unittest.TestCase):
                     self.assertIn(f'id="{canvas_id}"', dash_html)
                 self.assertIn("1.75%", dash_html)
                 self.assertIn("3.50%", dash_html)
+                self.assertLess(dash_html.index('id="hmHead"'), dash_html.index('id="armsBody"'))
+                self.assertLess(dash_html.index('id="hmBody"'), dash_html.index('id="armsBody"'))
+                self.assertLess(dash_html.index('id="hmBody"'), dash_html.index('id="cycleBody"'))
+                for tok in ("Matriz de Mando 9&times;4", "uPnL / Neto", "hm-table", "hm-fam-sep", "hm-kv", "hm-foot", "hm-top"):
+                    self.assertIn(tok, dash_html, msg=f"missing {tok} in /")
             finally:
                 srv.shutdown()
                 srv.server_close()
