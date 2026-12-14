@@ -638,7 +638,11 @@ def _build_portfolio_row(
         ss_raw = pick("storm_shield_vetoes")
     storm_shield_vetoes = _i(ss_raw)
     vetoes_dict["storm_shield"] = storm_shield_vetoes
-    vol_cap_vetoes = vetoes_dict["vol_cap"]
+    vc_raw = vb.get("vol_cap")
+    if vc_raw is None:
+        vc_raw = pick("vol_cap_vetoes")
+    vol_cap_vetoes = _i(vc_raw)
+    vetoes_dict["vol_cap"] = vol_cap_vetoes
     act_l, act_s = slots if (slots[0] or slots[1]) else (_i(r.get("active_longs")), _i(r.get("active_shorts")))
     is_fortress = is_fortress_arm(arm)
     arm_badge = arm_badge_label(arm)

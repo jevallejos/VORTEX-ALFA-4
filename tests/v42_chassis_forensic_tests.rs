@@ -280,7 +280,7 @@ fn test_market_1m_slot_size_le_96_ohlc_min_l1_depth_and_carryover() -> TestResul
         &format!("ADAUSDT causal carry-over mismatch: {c1:?}"),
     )?;
 
-    // E2E verification: market_1m.jsonl carry-over + zero "symbols" in all 9 regime_1m.jsonl
+    // E2E verification: market_1m.jsonl carry-over + zero "symbols" in all 11 regime_1m.jsonl
     let dir = TempDirGuard::new("v42_mkt1m_e2e")?;
     let mut run = AblationRunner::new(0.0, 60);
     run.enable_vaults(&dir.0)?;
@@ -1340,7 +1340,7 @@ fn test_disk_weight_reduction_market_1m_vs_duplicated_regime() -> TestResult {
 }
 
 #[test]
-fn test_full_e2e_v42_chassis_9_arms_36_portfolios_zero_drift() -> TestResult {
+fn test_full_e2e_v42_chassis_11_arms_44_portfolios_zero_drift() -> TestResult {
     let dir = TempDirGuard::new("v42_full_e2e")?;
     let tape_p = dir.0.join("full_tape.ndjson");
     let pulses_p = dir.0.join("pulses.jsonl");
@@ -1430,7 +1430,7 @@ fn test_full_e2e_v42_chassis_9_arms_36_portfolios_zero_drift() -> TestResult {
         ]);
         t += 125 * SEC;
     }
-    // Emit >= 16 pulses so pulse 15 triggers open_snap_15m across all 9 vaults
+    // Emit >= 16 pulses so pulse 15 triggers open_snap_15m across all 11 vaults
     for m in 6..=22_i64 {
         evs.push(ev_book(
             m * MIN,

@@ -115,7 +115,7 @@ def _norm_portfolio(row: dict[str, Any], slot_counts: dict[tuple[str, str], tupl
 
 
 class PilotStateStore:
-    """Retrocompatible single-stream pilot state store (M3Ref / M1Ref / M4Ref focus)."""
+    """Retrocompatible single-stream pilot state store (M1Ref / M3Ref / M4Ref focus)."""
 
     def __init__(self, summary_path: Path, events_path: Path, trades_path: Path | None) -> None:
         self.summary_path, self.events_path, self.trades_path = summary_path, events_path, trades_path

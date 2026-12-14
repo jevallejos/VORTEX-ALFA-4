@@ -854,7 +854,7 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     btc_spec = {"type": "OracleBbo", "recv_ns": 1_000_000_000, "exch_ns": 1_000_000_000, "symbol": "BTCUSDT", "bid_e8": 50_000 * E8, "ask_e8": 50_001 * E8, "bid_qty_e8": E8, "ask_qty_e8": E8}
     fs_ev = {"type": "feeder_status", "recv_ns": 1_100_000_000, "exch_ns": 1_100_000_000, "status": "HEALTH", "detail": "chaos3_ok"}
 
-    # Chaos 3: Concurrent engine writes + 4 HTTP workers (V4.1 routes) + sequential Telegram dry-run (Tier100, hb=0)
+    # Chaos 3: Concurrent engine writes + 4 HTTP workers (V4.2 routes) + sequential Telegram dry-run (Tier100, hb=0)
     with tempfile.TemporaryDirectory(prefix="va4_chaos3_") as tmp:
         tdir = Path(tmp)
         vault_d = tdir / "vault"

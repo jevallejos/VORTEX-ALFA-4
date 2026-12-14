@@ -216,6 +216,7 @@ def _seed_rich_11_vault_fixture(vault_dir: Path) -> None:
                 "sinking_fund_e8": 25_000_000 if tr_on else 0,
                 "vault_pending_e8": 5_000_000 if tr_on else 0,
                 "treasury_phase": snap_row["treasury_phase"],
+                "vol_cap_vetoes": 7,
                 "storm_shield_vetoes": ss_cnt,
                 "sweeps_count": 2 if tr_on else 0,
             }
@@ -618,11 +619,22 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertEqual(code, 200)
                 aud_txt = body.decode("utf-8")
                 self.assertIn("=== VORTEX-ALFA-4.2 FORENSIC AUDIT (DIAGNOSTIC_ABLATION_ONLY) ===", aud_txt)
+                self.assertIn("M_cum=329 | t_crit=4.1705", aud_txt)
                 self.assertIn("vortex-alfa4-tg.service", aud_txt)
                 self.assertIn("MATRIZ 44 PORTAFOLIOS (11 BRAZOS x 4 TIERS)", aud_txt)
+                self.assertIn("VolCap=", aud_txt)
                 self.assertIn("StormShield=", aud_txt)
                 for arm, *_ in V4_ARMS:
                     self.assertIn(arm, aud_txt)
+                sec1 = aud_txt.split("=== [1/4]")[1].split("=== [2/4]")[0]
+                sec2 = aud_txt.split("=== [2/4]")[1].split("=== [3/4]")[0]
+                sec3 = aud_txt.split("=== [3/4]")[1].split("=== [4/4]")[0]
+                pos1 = [sec1.index(a) for a in expected_order]
+                self.assertEqual(pos1, sorted(pos1))
+                pos2 = [sec2.index(f"{sh:5s} Tier100") for _, _, sh, *_ in V4_ARMS]
+                self.assertEqual(pos2, sorted(pos2))
+                pos3 = [sec3.index(f"Tier100    | {lbl:24s}") for lbl, _, _ in CAUSAL_DIFF_PAIRS]
+                self.assertEqual(pos3, sorted(pos3))
 
                 # 4. /api/vault/<arm>/{trades,events,fifo} & native OHLC /api/klines & /api/trades
                 code, _ct, body = _http_get(base_url, "/api/vault/M1FortressV3/trades?tier=Tier100")
@@ -732,6 +744,8 @@ class TestV4WebObservatory(unittest.TestCase):
                         'id="timeBarFill"',
                         'role="progressbar"',
                         "AVANCE PILOTO 168H",
+                        "VORTEX-ALFA-4.2 | M_cum=329 | t_crit=4.1705",
+                        "V1/V3 Fortress",
                         "upnlVsNetInfo",
                         "14.29%",
                         "21.43%",
@@ -774,6 +788,8 @@ class TestV4WebObservatory(unittest.TestCase):
                         self.assertNotIn(bad_opt, html, msg=f"forbidden aggregate option {bad_opt} in {route}")
                     self.assertIn("Matriz de Mando ↗", html, msg=f"missing matrix button in {route}")
                     self.assertIn("openMatrixWindow()", html)
+                    self.assertIn('Posiciones Abiertas (<span id="openCnt">0/10</span>)', html, msg=f"missing 0/10 slot cap in {route}")
+                    self.assertIn("MAX_TOTAL_SLOTS = 10", html, msg=f"missing MAX_TOTAL_SLOTS in {route}")
                     self.assertIn(">% Cap</th>", html, msg=f"missing % Cap column in {route}")
                     # Verify M1 -> M3 -> M4 order in <select> options
                     self.assertLess(html.index('<option value="M1FortressV3"'), html.index('<option value="M3Ref"'))
@@ -867,7 +883,7 @@ class TestV4WebObservatory(unittest.TestCase):
         self.assertEqual(len(syms_24), 24)
         base_ns = 1_770_000_000_000_000_000
 
-        with tempfile.TemporaryDirectory(prefix="va41_ram_bounds_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="va42_ram_bounds_") as tmp:
             vdir = Path(tmp) / "vault_ram"
             for _, vd, *_ in V4_ARMS:
                 (vdir / vd).mkdir(parents=True, exist_ok=True)

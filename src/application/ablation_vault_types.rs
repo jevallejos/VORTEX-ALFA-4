@@ -173,6 +173,8 @@ pub struct VaultRegimeTier {
     #[serde(default)]
     pub treasury_phase: String,
     #[serde(default)]
+    pub vol_cap_vetoes: u64,
+    #[serde(default)]
     pub storm_shield_vetoes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle_flush: Option<CycleFlushTelemetry>,
@@ -199,6 +201,7 @@ impl VaultRegimeTier {
             compound_e8: comp,
             effective_clip_e8: clip,
             treasury_phase: phase,
+            vol_cap_vetoes: s.veto_breakdown.vol_cap,
             storm_shield_vetoes: s.veto_breakdown.storm_shield,
             cycle_flush: s.cycle_flush.clone(),
         }

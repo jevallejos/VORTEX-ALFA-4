@@ -33,10 +33,10 @@ def _head(title: str) -> str:
 
 def _time_progress_bar() -> str:
     ticks = (
-        ("14.29%", "", "24h", "24h: Desbloqueo ciclos V1 (15%) y V2 (10%)"),
-        ("21.43%", "", "36h", "36h: Inicio rampa +1%/h en V1"),
+        ("14.29%", "", "24h", "24h: Desbloqueo ciclos V1 / V3 Fortress (15%) y V2 (10%)"),
+        ("21.43%", "", "36h", "36h: Inicio rampa +1%/h en V1 / V3 Fortress"),
         ("29.17%", " time-tick-49", "49h", "49h: Techo 35% alcanzado en V2"),
-        ("33.33%", " time-tick-56", "56h", "56h: Techo 35% alcanzado en V1"),
+        ("33.33%", " time-tick-56", "56h", "56h: Techo 35% alcanzado en V1 / V3 Fortress"),
         ("42.86%", "", "72h", "72h: Corte OOS intermedio 72 h"),
         ("100%", " time-tick-end", "168h", "168h: Cierre automatico EOF"),
     )
@@ -89,6 +89,7 @@ def render_dashboard_html() -> str:
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2 | M_cum=329 | t_crit=4.1705</span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>
@@ -190,7 +191,7 @@ def render_dashboard_html() -> str:
     </div>
     <div class="card-sec">
       <div class="sec-head">
-        <h2>Posiciones Abiertas (<span id="openCnt">0</span>)</h2>
+        <h2>Posiciones Abiertas (<span id="openCnt">0/10</span>)</h2>
         <span class="sub">Clic en fila para enfocar el grafico | % Cap = uPnL/W_op, % Precio = nocional, % ROI 5x = margen</span>
       </div>
       <div tabindex="0" role="region" aria-label="Posiciones abiertas del brazo y capital" class="table-wrap">
@@ -212,7 +213,7 @@ def render_dashboard_html() -> str:
 
   <section role="tabpanel" id="p-tab3" aria-labelledby="t-tab3" hidden>
     <div class="card-sec">
-      <div class="sec-head"><h2>Ciclos Cycle-Flush, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V1/V2 o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
+      <div class="sec-head"><h2>Ciclos Cycle-Flush, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V1/V2/V3 Fortress o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
       <div id="treasuryBox"></div>
     </div>
     <div class="card-sec">
@@ -308,6 +309,7 @@ def render_legacy_html() -> str:
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2 | M_cum=329 | t_crit=4.1705</span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>
@@ -334,7 +336,7 @@ def render_legacy_html() -> str:
     <div class="grid-kpis" id="legKpis"></div>
   </div>
   <div class="card-sec">
-    <div class="sec-head"><h2>Posiciones Abiertas (<span id="openCnt">0</span>)</h2><span class="sub">uPnL ($) + % Cap + % Precio + % ROI 5x</span></div>
+    <div class="sec-head"><h2>Posiciones Abiertas (<span id="openCnt">0/10</span>)</h2><span class="sub">uPnL ($) + % Cap + % Precio + % ROI 5x</span></div>
     <div tabindex="0" role="region" aria-label="Posiciones abiertas en vista clasica" class="table-wrap short">
       <table>
         <thead><tr>

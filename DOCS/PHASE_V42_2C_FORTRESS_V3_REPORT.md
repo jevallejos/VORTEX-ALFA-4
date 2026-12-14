@@ -17,8 +17,8 @@
 | 3 | `M1CycleV2` | `M1_CYCLE_V2` | `M1_CycleV2` | `Some(V2)` | `Some(HYPER1200_CAP_WOP_SCALED)` | `Some(120.0)` | `false` |
 | 4 | `M1FortressV3` | `M1_FORTRESS_V3` | `M1_FortressV3` | `Some(V1)` | `Some(HYPER1200_CAP_WOP_SCALED)` | `Some(120.0)` | `true` |
 | 5 | `M3Ref` | `M3_REF` | `M3_Ref` | `None` (frozen) | `None` | `None` | `false` |
-| 6 | `M3CycleV1` | `M3_CYCLE_V1` | `M3_CycleV1` | `Some(V1)` | `Some(HYPER1200_CAP_WOP_SCALED)` | `None` | `false` |
-| 7 | `M3CycleV2` | `M3_CYCLE_V2` | `M3_CycleV2` | `Some(V2)` | `Some(HYPER1200_CAP_WOP_SCALED)` | `None` | `false` |
+| 6 | `M3CycleV1` | `M3_CYCLE_V1` | `M3_CycleV1` | `Some(V1)` | `Some(HYPER1200_CAP_WOP_SCALED)` | `Some(120.0)` | `false` |
+| 7 | `M3CycleV2` | `M3_CYCLE_V2` | `M3_CycleV2` | `Some(V2)` | `Some(HYPER1200_CAP_WOP_SCALED)` | `Some(120.0)` | `false` |
 | 8 | `M4Ref` | `M4_REF` | `M4_Ref` | `None` (frozen) | `None` | `None` | `false` |
 | 9 | `M4CycleV1` | `M4_CYCLE_V1` | `M4_CycleV1` | `Some(V1)` | `Some(HYPER1200_CAP_WOP_SCALED)` | `Some(120.0)` | `false` |
 | 10 | `M4CycleV2` | `M4_CYCLE_V2` | `M4_CycleV2` | `Some(V2)` | `Some(HYPER1200_CAP_WOP_SCALED)` | `Some(120.0)` | `false` |

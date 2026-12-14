@@ -95,7 +95,7 @@ def compact_arm_key(raw: Any) -> str:
 
 
 def norm_arm_any(raw: Any) -> str:
-    """Normalize V4.2/V4.1 arm names; returns '' if unrecognized."""
+    """Normalize V4.2 arm names; returns '' if unrecognized."""
     k = compact_arm_key(raw)
     return ARM_ALIASES.get(k) or ARM_ALIASES.get(str(raw or "").strip()) or ""
 

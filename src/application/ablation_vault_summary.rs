@@ -98,6 +98,8 @@ pub struct VaultArmSummary {
     pub fees_e8: i128,
     pub funding_e8: i128,
     #[serde(default)]
+    pub vol_cap_vetoes: u64,
+    #[serde(default)]
     pub storm_shield_vetoes: u64,
     pub tiers: Vec<ArmMetricsSnapshot>,
     #[serde(default)]
@@ -167,6 +169,7 @@ pub(crate) fn build_arm_summary(
         realized_net_e8: ts.iter().map(|t| t.realized_net_e8).sum(),
         fees_e8: ts.iter().map(|t| t.fees_e8).sum(),
         funding_e8: ts.iter().map(|t| t.funding_e8).sum(),
+        vol_cap_vetoes: ts.iter().map(|t| t.veto_breakdown.vol_cap).sum(),
         storm_shield_vetoes: ts.iter().map(|t| t.veto_breakdown.storm_shield).sum(),
         tiers: ts,
         treasury_tiers,

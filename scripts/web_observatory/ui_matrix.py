@@ -285,16 +285,16 @@ initMatrix();
 def render_matrix_html() -> str:
     """Return standalone fullscreen 100vw x 100vh command matrix HTML for GET /matrix."""
     ticks = (
-        ("14.29%", "", "24h"),
-        ("21.43%", "", "36h"),
-        ("29.17%", "", "49h"),
-        ("33.33%", "", "56h"),
-        ("42.86%", "", "72h"),
-        ("100%", " time-tick-end", "168h"),
+        ("14.29%", "", "24h", "24h: Desbloqueo ciclos V1 / V3 Fortress (15%) y V2 (10%)"),
+        ("21.43%", "", "36h", "36h: Inicio rampa +1%/h en V1 / V3 Fortress"),
+        ("29.17%", "", "49h", "49h: Techo 35% alcanzado en V2"),
+        ("33.33%", "", "56h", "56h: Techo 35% alcanzado en V1 / V3 Fortress"),
+        ("42.86%", "", "72h", "72h: Corte OOS intermedio 72 h"),
+        ("100%", " time-tick-end", "168h", "168h: Cierre automatico EOF"),
     )
     tick_html = "".join(
-        f'<span class="time-tick{cls}" style="left:{left}"><span class="time-tick-lbl">{lbl}</span></span>'
-        for left, cls, lbl in ticks
+        f'<span class="time-tick{cls}" style="left:{left}" title="{tip}"><span class="time-tick-lbl">{lbl}</span></span>'
+        for left, cls, lbl, tip in ticks
     )
     return (
         '<!doctype html>\n<html lang="es">\n<head>\n'
@@ -310,6 +310,7 @@ def render_matrix_html() -> str:
         '      <span id="mxClock" class="mx-clock">0.00h / 168h</span>\n'
         '      <span id="stBadge" class="badge b-warn">WAITING</span>\n'
         '      <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>\n'
+        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2 | M_cum=329 | t_crit=4.1705</span>\n'
         '      <span id="metaLine" class="mx-meta">Conectando a /api/status...</span>\n'
         '    </div>\n'
         '    <div class="mx-ctrls">\n'
@@ -322,7 +323,7 @@ def render_matrix_html() -> str:
         '  </header>\n'
         '  <section class="mx-prog" aria-label="Avance piloto 168h">\n'
         '    <div class="mx-prog-hd">\n'
-        '      <span class="mx-prog-title">AVANCE PILOTO 168H &bull; M1 &rarr; M3 &rarr; M4</span>\n'
+        '      <span class="mx-prog-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.2 &bull; M1 &rarr; M3 &rarr; M4</span>\n'
         '      <span id="timeMilestone" class="badge b-warn">LOCKED_24H</span>\n'
         '      <span id="timeBarTxt" class="mx-prog-txt">0.00h / 168.0h (0.00%) | Pulsos: 0</span>\n'
         '    </div>\n'

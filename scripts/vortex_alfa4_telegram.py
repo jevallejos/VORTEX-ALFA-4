@@ -100,6 +100,13 @@ CYCLE_DIFF_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
             ("M4FortressV3-M4CycleV1", "M4FortressV3", "M4CycleV1"),
         ),
     ),
+    (
+        "dRef",
+        (
+            ("M1Ref-M3Ref", "M1Ref", "M3Ref"),
+            ("M4Ref-M3Ref", "M4Ref", "M3Ref"),
+        ),
+    ),
 )
 
 _RUST_ARM_TOKENS: dict[str, str] = {
@@ -177,7 +184,7 @@ def _f(val: Any, default: float = 0.0) -> float:
 
 
 def norm_arm(raw: Any) -> str:
-    """Normalize a V4.1 arm identifier into canonical PascalCase (or '' if unknown)."""
+    """Normalize a V4.2 arm identifier into canonical PascalCase (or '' if unknown)."""
     s = str(raw or "").strip()
     if not s:
         return ""
@@ -197,7 +204,7 @@ def format_arm_label(raw: Any) -> str:
 
 
 def norm_tier(raw: Any) -> str:
-    """Normalize a V4.1 capital tier name ('Tier100', 'Tier200', 'Tier1000', 'Tier2000', etc.)."""
+    """Normalize a V4.2 capital tier name ('Tier100', 'Tier200', 'Tier1000', 'Tier2000', etc.)."""
     s = str(raw or "").strip()
     if not s:
         return ""
@@ -244,7 +251,7 @@ def parse_tier_filter(raw: str) -> set[str]:
 
 
 def parse_arm_set(raw: str) -> set[str]:
-    """Parse CSV arm list, 'ALL'/'*', or 'NONE'/'OFF'/'' into canonical V4.1 arm names."""
+    """Parse CSV arm list, 'ALL'/'*', or 'NONE'/'OFF'/'' into canonical V4.2 arm names."""
     s_raw = str(raw or "").strip()
     if not s_raw or s_raw.upper() in ("NONE", "OFF", "0", "FALSE"):
         return set()
@@ -1608,23 +1615,6 @@ def run_self_test() -> int:
             "hold_ns": 8_500_000_000, "fee_in_e8": 0, "fee_out_e8": 400_000,
             "net_e8": 12_000_000, "net_bps": 12.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 10_012_000_000,
         })
-        _app("M1_FortressV3", "events.jsonl", {
-            "event_type": "cycle_flush", "ts_ns": base_ns + 175, "arm": "M1FortressV3", "tier": "Tier100",
-            "variant": "V1", "cycle_num": 1, "cycle_elapsed_secs": 90000.0,
-            "g_cycle_e8": 1_000_000_000, "cycle_op_gain_e8": 1_000_000_000,
-            "actual_red_cost_e8": 50_000_000, "net_post_e8": 950_000_000,
-            "debt_paid_e8": 0, "liq_debt_e8": 0,
-            "vault_transfer_e8": 475_000_000, "capital_retained_e8": 475_000_000,
-            "op_wallet_after_e8": 10_475_000_000, "vault_locked_after_e8": 475_000_000,
-            "reds_closed": 1, "babies_spared": 2, "taker_fills": 1,
-            "theta_pct": 15.0, "ratio_pct": 5.0, "drift_e8": 0,
-        })
-        _app("M4_FortressV3", "trades.jsonl", {
-            "trade_id": 19, "arm": "M4FortressV3", "tier": "Tier100", "symbol": "SOLUSDT", "side": "Long",
-            "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 101 * SCALE_E8, "close_ts_ns": base_ns + 225,
-            "hold_ns": 9_000_000_000, "fee_in_e8": 0, "fee_out_e8": 400_000,
-            "net_e8": 14_000_000, "net_bps": 14.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 10_014_000_000,
-        })
         _app("M3_Ref", "trades.jsonl", {
             "trade_id": 11, "arm": "M3Ref", "tier": "Tier100", "symbol": "DOGEUSDT", "side": "Short",
             "entry_px_e8": 10 * SCALE_E8, "exit_px_e8": 10 * SCALE_E8, "close_ts_ns": base_ns + 300,
@@ -1768,23 +1758,6 @@ def run_self_test() -> int:
         assert n2 == 0, f"expected 0 duplicates after reload, got {n2}: {sent_dup}"
 
         # Pass 3: Verify --include-tp-arm NONE silences TakeProfitSv in Tier100
-        _app("M1_FortressV3", "events.jsonl", {
-            "event_type": "cycle_flush", "ts_ns": base_ns + 175, "arm": "M1FortressV3", "tier": "Tier100",
-            "variant": "V1", "cycle_num": 1, "cycle_elapsed_secs": 90000.0,
-            "g_cycle_e8": 1_000_000_000, "cycle_op_gain_e8": 1_000_000_000,
-            "actual_red_cost_e8": 50_000_000, "net_post_e8": 950_000_000,
-            "debt_paid_e8": 0, "liq_debt_e8": 0,
-            "vault_transfer_e8": 475_000_000, "capital_retained_e8": 475_000_000,
-            "op_wallet_after_e8": 10_475_000_000, "vault_locked_after_e8": 475_000_000,
-            "reds_closed": 1, "babies_spared": 2, "taker_fills": 1,
-            "theta_pct": 15.0, "ratio_pct": 5.0, "drift_e8": 0,
-        })
-        _app("M4_FortressV3", "trades.jsonl", {
-            "trade_id": 19, "arm": "M4FortressV3", "tier": "Tier100", "symbol": "SOLUSDT", "side": "Long",
-            "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 101 * SCALE_E8, "close_ts_ns": base_ns + 225,
-            "hold_ns": 9_000_000_000, "fee_in_e8": 0, "fee_out_e8": 400_000,
-            "net_e8": 14_000_000, "net_bps": 14.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 10_014_000_000,
-        })
         _app("M3_Ref", "trades.jsonl", {
             "trade_id": 55, "arm": "M3Ref", "tier": "Tier100", "symbol": "SOLUSDT", "side": "Long",
             "entry_px_e8": 100 * SCALE_E8, "exit_px_e8": 101 * SCALE_E8, "close_ts_ns": base_ns + 2000,
@@ -1803,7 +1776,7 @@ def run_self_test() -> int:
         )
         assert n3 == 0, f"expected 0 alerts with --include-tp-arm NONE, got {n3}: {sent_none}"
 
-        # Pass 4: Explicit emit_eof_summary=True still respects tier_filter={"Tier100"} and prints dM3/dM1/dM4
+        # Pass 4: Explicit emit_eof_summary=True still respects tier_filter={"Tier100"} and prints dM1/dM3/dM4/dRef
         sent_eof: list[str] = []
         n4 = poll_once(
             vdir,
@@ -1819,8 +1792,8 @@ def run_self_test() -> int:
         assert n4 == 1, f"expected 1 EOF summary when emit_eof_summary=True, got {n4}: {sent_eof}"
         assert "RESUMEN FINAL EOF" in sent_eof[0]
         assert "M_cum=329" in sent_eof[0]
-        assert "dM1:" in sent_eof[0] and "dM3:" in sent_eof[0] and "dM4:" in sent_eof[0]
-        assert sent_eof[0].index("dM1:") < sent_eof[0].index("dM3:") < sent_eof[0].index("dM4:")
+        assert "dM1:" in sent_eof[0] and "dM3:" in sent_eof[0] and "dM4:" in sent_eof[0] and "dRef:" in sent_eof[0]
+        assert sent_eof[0].index("dM1:") < sent_eof[0].index("dM3:") < sent_eof[0].index("dM4:") < sent_eof[0].index("dRef:")
         assert "Tier200" not in sent_eof[0] and "Tier1000" not in sent_eof[0] and "Tier2000" not in sent_eof[0]
 
         sample_msg = next(m for m in sent if "🟢 WIN" in m)

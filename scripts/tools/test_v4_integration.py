@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import live_feeder_bybit as feeder  # noqa: E402
+import vortex_alfa4_telegram as tg  # noqa: E402
 from web_observatory import CAUSAL_DIFF_PAIRS, M_CUM_V4, V4_ARMS  # noqa: E402
 
 E8 = 100_000_000
@@ -617,6 +619,7 @@ class TestV4Integration(unittest.TestCase):
             "--vault-dir data_local/vault_v4_168h",
             "--tiers Tier100",
             "--heartbeat-secs 0",
+            "--include-tp-arm M1CycleV1,M1CycleV2,M1FortressV3,M3CycleV1,M3CycleV2,M4CycleV1,M4CycleV2,M4FortressV3",
             "--state-file data_local/v4_tg_state.json",
             "SyslogIdentifier=vortex-alfa4-tg",
         ):
@@ -624,6 +627,20 @@ class TestV4Integration(unittest.TestCase):
         self.assertNotIn("--tiers ALL", svc_tg)
         self.assertNotIn("--heartbeat-secs 14400", svc_tg)
         self.assertNotIn("--eof-summary", svc_tg)
+        exec_line = next(ln for ln in svc_tg.splitlines() if ln.startswith("ExecStart="))
+        tg_tokens = shlex.split(exec_line[len("ExecStart="):])
+        tg_idx = next(i for i, tok in enumerate(tg_tokens) if tok.endswith("vortex_alfa4_telegram.py"))
+        tg_args = tg.parse_args(tg_tokens[tg_idx + 1:])
+        tg_tp_arms = tg.parse_arm_set(tg_args.include_tp_arm)
+        self.assertEqual(
+            tg_tp_arms,
+            {
+                "M1CycleV1", "M1CycleV2", "M1FortressV3",
+                "M3CycleV1", "M3CycleV2",
+                "M4CycleV1", "M4CycleV2", "M4FortressV3",
+            },
+        )
+        self.assertTrue(tg_tp_arms.isdisjoint(tg.REF_ARMS))
 
         inst_sh = contents["install_v4_tokio.sh"]
         for req in (
@@ -897,6 +914,8 @@ class TestV4Integration(unittest.TestCase):
                 self.assertEqual(arm_sum["arm"], arm)
                 self.assertEqual(arm_sum["max_abs_drift_e8"], 0)
                 self.assertEqual(len(arm_sum["tiers"]), 4)
+                self.assertIn("storm_shield_vetoes", arm_sum)
+                self.assertIn("vol_cap_vetoes", arm_sum)
 
                 reg_rows = [
                     json.loads(ln)
@@ -906,6 +925,9 @@ class TestV4Integration(unittest.TestCase):
                 self.assertGreater(len(reg_rows), 0, msg=f"empty regime_1m.jsonl in {vdir_name}")
                 for rr in reg_rows:
                     self.assertNotIn("symbols", rr, msg=f"unexpected symbols in V4.2 {vdir_name}/regime_1m.jsonl")
+                    for tr_row in rr.get("tiers") or ():
+                        self.assertIn("storm_shield_vetoes", tr_row)
+                        self.assertIn("vol_cap_vetoes", tr_row)
 
                 ev_rows = [
                     json.loads(ln)

@@ -1069,8 +1069,8 @@ fn post_ceiling_limbo_regime_monotonic_without_forced_close() -> TestResult {
 }
 
 #[test]
-fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
-    let dir = TempDirGuard::new("v4_36_portfolios_e2e")?;
+fn full_11_arms_11_vaults_44_portfolios_24_symbols_e2e() -> TestResult {
+    let dir = TempDirGuard::new("v4_44_portfolios_e2e")?;
     let tiers = CapitalTier::ALL; // [Tier100, Tier200, Tier1000, Tier2000]
     let mut run = AblationRunner::with_tiers(0.0, 600, &tiers);
     run.enable_vaults(&dir.0)?;

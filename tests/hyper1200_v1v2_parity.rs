@@ -46,7 +46,7 @@ impl Drop for TempDirGuard {
 }
 
 #[test]
-fn arm_policy_matrix_9_arms_hyper1200_parity() {
+fn arm_policy_matrix_11_arms_hyper1200_parity() {
     assert_eq!(HYPER1200_CAP_WOP_SCALED, 120_000);
     assert_eq!(ACTIVE_ARMS.len(), 11);
     assert_eq!(active_arm_registry().len(), 11);
@@ -606,7 +606,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         }
     }
 
-    // 4b: cost=$0.132 > $0.12 => 0/9 evict
+    // 4b: cost=$0.132 > $0.12 => 0/11 evict
     let evs_4b = build_events(
         4_000_000,
         None,
@@ -664,7 +664,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         );
     }
 
-    // 4c: FR==0.15 exact (qty=0.75 @ $6.5625 -> $4.921875 / $32.8125 = 0.15 exact), cost=$0.1125 <= $0.12 => 0/9 evict
+    // 4c: FR==0.15 exact (qty=0.75 @ $6.5625 -> $4.921875 / $32.8125 = 0.15 exact), cost=$0.1125 <= $0.12 => 0/11 evict
     let px_4c = 656_250_000i64;
     let drop_4c = 641_250_000i64; // -$0.15 * 0.75 = -$0.1125 <= $0.12
     let mut evs_4c = vec![
@@ -760,7 +760,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         );
     }
 
-    // 4d: closed_qty_e8 > 0 (0.02 closed via partial TP, 0.02 open, total FR=0.1219<0.15, cost=$0.11) => 0/9 evict
+    // 4d: closed_qty_e8 > 0 (0.02 closed via partial TP, 0.02 open, total FR=0.1219<0.15, cost=$0.11) => 0/11 evict
     let evs_4d = build_events(
         4_000_000,
         Some((t0 + 5_000_000_000, 2_000_000)),
@@ -829,7 +829,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         );
     }
 
-    // 4e: age == 30m exact (entry_ts + STUB_MIN_AGE_NS) => 0/9 evict
+    // 4e: age == 30m exact (entry_ts + STUB_MIN_AGE_NS) => 0/11 evict
     let t_30m_exact = entry_ts + STUB_MIN_AGE_NS;
     let evs_4e = build_events(4_000_000, None, t_30m_exact, 9_725_000_000, vec![]);
     let res_4e = run_e2e_tape("4e", &evs_4e);

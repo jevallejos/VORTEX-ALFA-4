@@ -18,6 +18,7 @@ const ARM_META_UI = {
   M4FortressV3: { code: "M4F3", fam: "M4", univ: "U18", variant: "V3 Fortress" },
 };
 const DEFAULT_TIERS = ["Tier100", "Tier200", "Tier1000", "Tier2000"];
+const MAX_TOTAL_SLOTS = 10;
 const TIER_W0 = { Tier100: 100, Tier200: 200, Tier1000: 1000, Tier2000: 2000 };
 const TIER_LBL = { Tier100: "$100", Tier200: "$200", Tier1000: "$1,000", Tier2000: "$2,000" };
 const STD_12 = ["ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT", "PENDLEUSDT", "SOLUSDT", "SUIUSDT", "UNIUSDT", "XLMUSDT", "XRPUSDT"];
@@ -251,6 +252,8 @@ function renderTopbarCommon(d) {
   if (sb) { sb.className = "badge " + (st === "RUNNING" || st === "PULSE" ? "b-ok" : (st === "EOF" || st === "FINAL_SUMMARY" ? "b-info" : (st === "WAITING" ? "b-warn" : "b-bad"))); sb.textContent = st; }
   const dr = Number(d.global_max_abs_drift_e8 || 0), db = byId("driftBadge");
   if (db) { db.className = "badge " + (dr === 0 ? "b-ok" : "b-bad"); db.textContent = "DRIFT_E8: " + dr; }
+  const vb = byId("verBanner");
+  if (vb) vb.textContent = `VORTEX-ALFA-4.2 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 329} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1705).toFixed(4)}`;
   const ml = byId("metaLine");
   if (ml) ml.textContent = `pulse #${d.pulse_seq ?? d.pulses ?? 0} | ${d.utc_now || "-"} | Eventos: ${Number(d.events_processed || 0).toLocaleString("en-US")} | Run: ${d.run_id || "-"} | ${d.classification || "DIAGNOSTIC_ABLATION_ONLY"}`;
   const el = Math.max(0, Number(d.elapsed_h || 0)), tgt = Math.max(1, Number(d.target_h || 168));
@@ -262,13 +265,13 @@ function renderTopbarCommon(d) {
   } else if (el < 24) {
     msTxt = `LOCKED_24H (faltan ${(24 - el).toFixed(2)}h para ciclos)`; msCls = "b-warn";
   } else if (el < 36) {
-    msTxt = "CICLOS ABIERTOS (V1 15% | V2 rampa)"; msCls = "b-ok";
+    msTxt = "CICLOS ABIERTOS (V1/V3 Fortress 15% | V2 rampa)"; msCls = "b-ok";
   } else if (el < 49) {
-    msTxt = "RAMPA ACTIVA V1 / V2"; msCls = "b-ok";
+    msTxt = "RAMPA ACTIVA V1 / V2 / V3 Fortress"; msCls = "b-ok";
   } else if (el < 56) {
-    msTxt = "TECHO 35% V2 (V1 en rampa)"; msCls = "b-cyc";
+    msTxt = "TECHO 35% V2 (V1/V3 Fortress en rampa)"; msCls = "b-cyc";
   } else {
-    msTxt = "TECHO 35% V1 / V2"; msCls = "b-cyc";
+    msTxt = "TECHO 35% V1 / V2 / V3 Fortress"; msCls = "b-cyc";
   }
   const mb = byId("timeMilestone");
   if (mb) { mb.className = `badge ${msCls}`; mb.textContent = msTxt; }
@@ -399,7 +402,7 @@ function renderTab2(d) {
   byId("ohlcReadout").textContent = pos
     ? `${pos.symbol} ${pos.side} | Entry ${fmtPx(pos.entry_px)} | TP ${fmtPx(pos.tp_px)} | Liq5x ${fmtPx(pos.liq_px)} | uPnL ${fmtUsd(pos.upnl_usd, true)} (${fmtNum(pos.upnl_pct_cap, 2, true)}% Cap / ${fmtNum(pos.upnl_pct_price, 2, true)}% Precio / ${fmtNum(pos.upnl_roi_5x_pct, 2, true)}% ROI 5x)`
     : `${ST.kSym || "-"} (${ST.kIv}) | Sin posicion abierta en ${ST.arm} (${ST.tier})`;
-  byId("openCnt").textContent = open.length;
+  byId("openCnt").textContent = `${open.length}/${MAX_TOTAL_SLOTS}`;
   byId("openBody").innerHTML = renderOpenRows(open, ST.kSym, "pickSymbol", true);
 }
 function renderTab3(d) {
@@ -590,14 +593,14 @@ function renderLegacyStatus(d) {
       ["OpWallet", fmtUsd(p.op_wallet_usd), "", `W_op: ${fmtUsd(p.w_op_usd)}`],
       ["VaultLocked", fmtUsd(p.vault_locked_usd), "info", vlSub],
       ["E_total_MTM", fmtUsd(p.e_total_mtm_usd), clsNum(p.e_mtm_pct_w0), `${fmtNum(p.e_mtm_pct_w0, 2, true)}% vs W_0`],
-      ["uPnL ($ / % Cap)", fmtUsd(p.upnl_usd, true), clsNum(p.upnl_usd), `${fmtNum(p.upnl_pct_cap, 2, true)}% Cap | Slots: ${p.active_slots || open.length}`],
+      ["uPnL ($ / % Cap)", fmtUsd(p.upnl_usd, true), clsNum(p.upnl_usd), `${fmtNum(p.upnl_pct_cap, 2, true)}% Cap | Slots: ${p.active_slots || open.length}/${MAX_TOTAL_SLOTS}`],
       ["Neto Realizado", fmtUsd(p.realized_net_usd, true), clsNum(p.realized_net_usd), `Fees: ${fmtUsd(p.fees_usd)} | Fund: ${fmtUsd(p.funding_usd, true)}`],
       ["uPnL / Neto", esc(uvn.txt), uvn.cls, esc(uvn.sub)],
       ["Trades / WR / Liq", `${p.trades_closed ?? 0} (${fmtNum(p.win_rate_pct, 1)}%)`, p.liquidations > 0 ? "neg" : "pos", `Liq: ${p.liquidations} | Drift: ${p.max_abs_drift_e8 ?? 0}`],
     ];
     byId("legKpis").innerHTML = cards.map(([l, v, c, s]) => `<div class="card"><div class="lbl">${l}</div><div class="val ${c}">${v}</div><div class="sub">${s}</div></div>`).join("");
   } else byId("legKpis").innerHTML = '<div class="card"><div class="lbl">Estado</div><div class="val mut">Esperando datos</div></div>';
-  byId("openCnt").textContent = open.length;
+  byId("openCnt").textContent = `${open.length}/${MAX_TOTAL_SLOTS}`;
   byId("openBody").innerHTML = renderOpenRows(open, "", "", false);
 }
 async function refreshLegacyStatus() {

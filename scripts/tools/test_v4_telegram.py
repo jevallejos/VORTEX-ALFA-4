@@ -40,7 +40,7 @@ import vortex_alfa4_telegram as tg  # noqa: E402
 
 SCALE_E8 = tg.SCALE_E8
 BASE_NS = 1_770_000_000_000_000_000
-V41_TIERS = (("Tier100", 100), ("Tier200", 200), ("Tier1000", 1000), ("Tier2000", 2000))
+V42_TIERS = (("Tier100", 100), ("Tier200", 200), ("Tier1000", 1000), ("Tier2000", 2000))
 
 
 def _append_jsonl(path: Path, obj: dict) -> None:
@@ -58,7 +58,7 @@ def _make_snapshots(overrides: dict[tuple[str, str], dict] | None = None) -> lis
     ov = overrides or {}
     snaps: list[dict] = []
     for arm, _, _, is_ref, cv in tg.V4_ARMS:
-        for tier, w0_usd in V41_TIERS:
+        for tier, w0_usd in V42_TIERS:
             base: dict = {
                 "arm": arm,
                 "tier": tier,
@@ -118,7 +118,7 @@ class TestV4Telegram(unittest.TestCase):
         self.assertEqual(args_def.tp_tier, "Tier100")
         self.assertFalse(args_def.eof_summary)
 
-        with tempfile.TemporaryDirectory(prefix="v41_tg_def_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v42_tg_def_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
 
@@ -407,7 +407,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_def",
+                        "run_id": "v42_def",
                         "pulse_seq": 10,
                         "ts_ns": BASE_NS + 700,
                         "events_processed": 1234,
@@ -420,7 +420,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "summary_all.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_def",
+                        "run_id": "v42_def",
                         "global_max_abs_drift_e8": 0,
                         "arm_vaults": [],
                         "summary": {
@@ -477,7 +477,7 @@ class TestV4Telegram(unittest.TestCase):
                 self.assertNotIn(forbidden, joined)
 
     def test_cycle_flush_v1_v2_alerts_all_tiers_with_explicit_all(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v41_tg_cf_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v42_tg_cf_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
             cases = [
@@ -552,7 +552,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertIn("24.00h", msg_2k)
 
     def test_isolated_liquidation_any_arm_and_cross_file_dedup(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v41_tg_liq_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v42_tg_liq_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
 
@@ -628,7 +628,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertIn("LiqDebt acum: $4.0000", m4_msg)
 
     def test_prune_emergency_level_2a_2b_ref_arms_and_dedup(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v41_tg_prune_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v42_tg_prune_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
 
@@ -746,7 +746,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertIn("PRUNE EMERGENCY (Nivel 2A/2B)", m3_msg)
 
     def test_vault_sweep_and_goal_100_to_150_anti_double_count(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v41_tg_150_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v42_tg_150_") as tmp:
             vdir = Path(tmp) / "vault"
             state_path = Path(tmp) / "state.json"
             _init_vault_dirs(vdir)
@@ -781,7 +781,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_150",
+                        "run_id": "v42_150",
                         "pulse_seq": 1,
                         "ts_ns": BASE_NS + 200,
                         "events_processed": 10,
@@ -814,7 +814,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_150",
+                        "run_id": "v42_150",
                         "pulse_seq": 2,
                         "ts_ns": BASE_NS + 300,
                         "events_processed": 20,
@@ -846,7 +846,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_150",
+                        "run_id": "v42_150",
                         "pulse_seq": 3,
                         "ts_ns": BASE_NS + 400,
                         "events_processed": 30,
@@ -883,7 +883,7 @@ class TestV4Telegram(unittest.TestCase):
             "M4FortressV3": "M4F3",
         }
 
-        with tempfile.TemporaryDirectory(prefix="v41_tg_all100_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v42_tg_all100_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
             snaps = _make_snapshots(
@@ -900,7 +900,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_live100",
+                        "run_id": "v42_live100",
                         "pulse_seq": 5,
                         "ts_ns": BASE_NS,
                         "events_processed": 500,
@@ -1120,7 +1120,7 @@ class TestV4Telegram(unittest.TestCase):
             )
 
     def test_trade_alert_anti_double_count_compound_and_offset_resume(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v41_tg_dc_off_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v42_tg_dc_off_") as tmp:
             vdir = Path(tmp) / "vault"
             state_path = Path(tmp) / "v4_tg_state.json"
             _init_vault_dirs(vdir)
@@ -1141,7 +1141,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_dc",
+                        "run_id": "v42_dc",
                         "pulse_seq": 12,
                         "ts_ns": BASE_NS,
                         "events_processed": 1200,
@@ -1406,7 +1406,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_hb",
+                        "run_id": "v42_hb",
                         "pulse_seq": 40,
                         "ts_ns": BASE_NS,
                         "events_processed": 9999,
@@ -1448,10 +1448,11 @@ class TestV4Telegram(unittest.TestCase):
                 self.assertIn(short, hb)
             for tier_hdr in ("[$100 Tier100]", "[$200 Tier200]", "[$1,000 Tier1000]", "[$2,000 Tier2000]"):
                 self.assertIn(tier_hdr, hb)
-            for grp in ("dM1:", "dM3:", "dM4:"):
+            for grp in ("dM1:", "dM3:", "dM4:", "dRef:"):
                 self.assertIn(grp, hb)
             self.assertLess(hb.index("dM1:"), hb.index("dM3:"))
             self.assertLess(hb.index("dM3:"), hb.index("dM4:"))
+            self.assertLess(hb.index("dM4:"), hb.index("dRef:"))
             for lbl in (
                 "M1CycleV1-M1Ref=+$5.00",
                 "M1CycleV2-M1Ref=+$2.00",
@@ -1463,6 +1464,8 @@ class TestV4Telegram(unittest.TestCase):
                 "M4CycleV2-M4Ref=+$5.00",
                 "M4FortressV3-M4Ref=+$7.00",
                 "M4FortressV3-M4CycleV1=+$4.00",
+                "M1Ref-M3Ref=+$2.00",
+                "M4Ref-M3Ref=$0.00",
             ):
                 self.assertIn(lbl, hb)
 
@@ -1480,7 +1483,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "summary_all.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_hb",
+                        "run_id": "v42_hb",
                         "global_max_abs_drift_e8": 0,
                         "arm_vaults": [],
                         "summary": {
@@ -1591,7 +1594,7 @@ class TestV4Telegram(unittest.TestCase):
         self.assertEqual(res_st.returncode, 0, msg=res_st.stderr)
         self.assertIn("SELF-TEST PASS", res_st.stdout)
 
-        with tempfile.TemporaryDirectory(prefix="v41_tg_cli_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v42_tg_cli_") as tmp:
             vdir = Path(tmp) / "vault"
             st_file = Path(tmp) / "state.json"
             _init_vault_dirs(vdir)
@@ -1653,7 +1656,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "summary_all.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v41_cli",
+                        "run_id": "v42_cli",
                         "global_max_abs_drift_e8": 0,
                         "arm_vaults": [],
                         "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 329, "events_total": 50, "global_max_abs_drift_e8": 0, "portfolios": snaps},
@@ -1721,8 +1724,29 @@ class TestV4Telegram(unittest.TestCase):
             self.assertIn("dM1:", res_eof.stdout)
             self.assertIn("dM3:", res_eof.stdout)
             self.assertIn("dM4:", res_eof.stdout)
-            self.assertIn("dM1:", res_eof.stdout)
-            self.assertIn("dM4:", res_eof.stdout)
+            self.assertIn("dRef:", res_eof.stdout)
+
+    def test_systemd_tg_unit_execstart_silences_ref_and_includes_8_cycle_fortress_arms(self) -> None:
+        import shlex
+
+        unit_txt = (REPO_ROOT / "deploy" / "v4" / "vortex-alfa4-tg.service").read_text(encoding="utf-8")
+        exec_line = next(ln for ln in unit_txt.splitlines() if ln.startswith("ExecStart="))
+        tokens = shlex.split(exec_line[len("ExecStart="):])
+        script_idx = next(i for i, tok in enumerate(tokens) if tok.endswith("vortex_alfa4_telegram.py"))
+        args = tg.parse_args(tokens[script_idx + 1:])
+        self.assertEqual(args.vault_dir, "data_local/vault_v4_168h")
+        self.assertEqual(args.tiers, "Tier100")
+        self.assertEqual(args.heartbeat_secs, 0.0)
+        self.assertEqual(args.state_file, "data_local/v4_tg_state.json")
+        self.assertFalse(args.eof_summary)
+        tp_arms = tg.parse_arm_set(args.include_tp_arm)
+        expected_8 = {
+            "M1CycleV1", "M1CycleV2", "M1FortressV3",
+            "M3CycleV1", "M3CycleV2",
+            "M4CycleV1", "M4CycleV2", "M4FortressV3",
+        }
+        self.assertEqual(tp_arms, expected_8)
+        self.assertTrue(tp_arms.isdisjoint(tg.REF_ARMS))
 
 
 if __name__ == "__main__":
