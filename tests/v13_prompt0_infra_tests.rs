@@ -799,10 +799,10 @@ fn tiers_5_scales_zero_drift() -> TestResult {
     let _out = run_cli(args)?;
 
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
-    check(summary.m_cum_ref == 327, "summary.m_cum_ref must be 327")?;
+    check(summary.m_cum_ref == 329, "summary.m_cum_ref must be 329")?;
     check(
-        summary.portfolios.len() == 45,
-        "expected 9 arms x 5 tiers = 45 portfolios",
+        summary.portfolios.len() == 55,
+        "expected 11 arms x 5 tiers = 55 portfolios",
     )?;
     check(
         summary.global_max_abs_drift_e8 == 0,
@@ -871,15 +871,19 @@ fn tiers_5_scales_zero_drift() -> TestResult {
         check(arm_tiers == expected_labels, "arm tier list mismatch")?;
     }
     check(
-        summary.m3_v1_minus_m3_ref.len() == 5
-            && summary.m3_v2_minus_m3_ref.len() == 5
-            && summary.m1_v1_minus_m1_ref.len() == 5
+        summary.m1_v1_minus_m1_ref.len() == 5
             && summary.m1_v2_minus_m1_ref.len() == 5
+            && summary.m1_fortress_v3_minus_m1_ref.len() == 5
+            && summary.m1_fortress_v3_minus_m1_v1.len() == 5
+            && summary.m3_v1_minus_m3_ref.len() == 5
+            && summary.m3_v2_minus_m3_ref.len() == 5
             && summary.m4_v1_minus_m4_ref.len() == 5
             && summary.m4_v2_minus_m4_ref.len() == 5
+            && summary.m4_fortress_v3_minus_m4_ref.len() == 5
+            && summary.m4_fortress_v3_minus_m4_v1.len() == 5
             && summary.m1_ref_minus_m3_ref.len() == 5
             && summary.m4_ref_minus_m3_ref.len() == 5,
-        "all 8 V4.1 differential pairs must include all 5 tiers",
+        "all 12 V4.2 differential pairs must include all 5 tiers",
     )?;
 
     for bad in [
@@ -928,15 +932,17 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     let _out = run_cli(args)?;
 
     let mut expected_root = vec![
-        "M3_Ref".to_string(),
-        "M3_CycleV1".to_string(),
-        "M3_CycleV2".to_string(),
         "M1_Ref".to_string(),
         "M1_CycleV1".to_string(),
         "M1_CycleV2".to_string(),
+        "M1_FortressV3".to_string(),
+        "M3_Ref".to_string(),
+        "M3_CycleV1".to_string(),
+        "M3_CycleV2".to_string(),
         "M4_Ref".to_string(),
         "M4_CycleV1".to_string(),
         "M4_CycleV2".to_string(),
+        "M4_FortressV3".to_string(),
         "latest_state.json".to_string(),
         "market_1m.jsonl".to_string(),
         "summary_all.json".to_string(),
@@ -955,15 +961,17 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         "trades.jsonl".to_string(),
     ];
     let mut expected_arm_files: BTreeMap<ArmId, (&str, &str)> = BTreeMap::new();
-    expected_arm_files.insert(ArmId::M3Ref, ("M3_Ref", "M3Ref"));
-    expected_arm_files.insert(ArmId::M3CycleV1, ("M3_CycleV1", "M3CycleV1"));
-    expected_arm_files.insert(ArmId::M3CycleV2, ("M3_CycleV2", "M3CycleV2"));
     expected_arm_files.insert(ArmId::M1Ref, ("M1_Ref", "M1Ref"));
     expected_arm_files.insert(ArmId::M1CycleV1, ("M1_CycleV1", "M1CycleV1"));
     expected_arm_files.insert(ArmId::M1CycleV2, ("M1_CycleV2", "M1CycleV2"));
+    expected_arm_files.insert(ArmId::M1FortressV3, ("M1_FortressV3", "M1FortressV3"));
+    expected_arm_files.insert(ArmId::M3Ref, ("M3_Ref", "M3Ref"));
+    expected_arm_files.insert(ArmId::M3CycleV1, ("M3_CycleV1", "M3CycleV1"));
+    expected_arm_files.insert(ArmId::M3CycleV2, ("M3_CycleV2", "M3CycleV2"));
     expected_arm_files.insert(ArmId::M4Ref, ("M4_Ref", "M4Ref"));
     expected_arm_files.insert(ArmId::M4CycleV1, ("M4_CycleV1", "M4CycleV1"));
     expected_arm_files.insert(ArmId::M4CycleV2, ("M4_CycleV2", "M4CycleV2"));
+    expected_arm_files.insert(ArmId::M4FortressV3, ("M4_FortressV3", "M4FortressV3"));
 
     for (&arm_id, &(sub, arm_json)) in &expected_arm_files {
         let adir = vault_root.join(sub);
@@ -1072,6 +1080,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 | ArmId::M4Ref
                 | ArmId::M4CycleV1
                 | ArmId::M4CycleV2
+                | ArmId::M4FortressV3
         ) {
             check(
                 !trades.is_empty(),
@@ -1148,7 +1157,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(vault_root.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 45 && latest.global_max_abs_drift_e8 == 0,
+        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
         "latest_state",
     )?;
     let sum_all: VaultSummaryAll =
@@ -1167,9 +1176,9 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     }
     check(mkt_cnt > 0, "market_1m.jsonl must be non-empty")?;
     check(
-        sum_all.arm_vaults.len() == 9
+        sum_all.arm_vaults.len() == 11
             && sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 45
+            && sum_all.summary.portfolios.len() == 55
             && sum_all.summary.global_max_abs_drift_e8 == 0,
         "summary_all",
     )?;
@@ -1944,15 +1953,17 @@ fn run_hook3_min_entry_clip() -> TestResult {
 #[test]
 fn dormant_v13_hooks_unit_and_integration() -> TestResult {
     let expected_dirs = [
-        "M3_Ref",
-        "M3_CycleV1",
-        "M3_CycleV2",
         "M1_Ref",
         "M1_CycleV1",
         "M1_CycleV2",
+        "M1_FortressV3",
+        "M3_Ref",
+        "M3_CycleV1",
+        "M3_CycleV2",
         "M4_Ref",
         "M4_CycleV1",
         "M4_CycleV2",
+        "M4_FortressV3",
     ];
     for (pol, exp_dir) in active_arm_registry().iter().zip(expected_dirs) {
         let is_ref = matches!(pol.spec().id, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref);

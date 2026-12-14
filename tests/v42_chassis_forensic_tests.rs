@@ -653,6 +653,7 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
         VetoLayer::Friction,
         VetoLayer::BtcGuard,
         VetoLayer::VolCap,
+        VetoLayer::StormShield,
     ] {
         let v = EntryVeto {
             layer,
@@ -1468,7 +1469,7 @@ fn test_full_e2e_v42_chassis_9_arms_36_portfolios_zero_drift() -> TestResult {
 
     let sum: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
     check(
-        sum.m_cum_ref == 327 && sum.portfolios.len() == 36 && sum.global_max_abs_drift_e8 == 0,
+        sum.m_cum_ref == 329 && sum.portfolios.len() == 44 && sum.global_max_abs_drift_e8 == 0,
         &format!(
             "summary invariant failed: m_cum_ref={} port={} drift={}",
             sum.m_cum_ref,

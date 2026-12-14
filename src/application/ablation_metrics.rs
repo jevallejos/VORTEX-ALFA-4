@@ -2,9 +2,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use crate::application::ablation_telemetry::OpenPositionView;
-
 use crate::application::ablation_ledger::PortfolioLedger;
+use crate::application::ablation_telemetry::OpenPositionView;
 pub use crate::application::ablation_vault_accums::{FillRatioAccum, SymbolTradeAccum};
 use crate::domain::cycle_flush::CycleFlushTelemetry;
 use crate::domain::error::DomainError;
@@ -103,11 +102,7 @@ impl MarkoutTracker {
 
     #[must_use]
     pub fn mean_bps(&self, idx: usize) -> f64 {
-        if idx < 3 && self.stats[idx].0 > 0 {
-            self.stats[idx].1
-        } else {
-            0.0
-        }
+        [0.0, self.stats[idx.min(2)].1][usize::from(idx < 3 && self.stats[idx].0 > 0)]
     }
 }
 
@@ -146,17 +141,25 @@ pub struct AblationSummary {
     pub global_max_abs_drift_e8: i128,
     pub portfolios: Vec<ArmMetricsSnapshot>,
     #[serde(default)]
-    pub m3_v1_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
-    #[serde(default)]
-    pub m3_v2_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
-    #[serde(default)]
     pub m1_v1_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
     pub m1_v2_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
+    pub m1_fortress_v3_minus_m1_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m1_fortress_v3_minus_m1_v1: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m3_v1_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m3_v2_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
     pub m4_v1_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
     pub m4_v2_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m4_fortress_v3_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m4_fortress_v3_minus_m4_v1: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
     pub m1_ref_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
@@ -178,19 +181,11 @@ pub fn build_arm_snapshot(
     let eq = tw.checked_add(upnl).ok_or_else(ov)?;
     let net = tw.checked_sub(l.initial_wallet_e8).ok_or_else(ov)?;
     let (tot, nl, ns) = l.slot_counts();
-    let e8 = SCALE_E8 as f64;
-    let usd = |s: i128, n: u64| {
-        if n == 0 {
-            0.0
-        } else {
-            (s as f64) / (n as f64 * e8)
-        }
-    };
-    let wr = if l.trades_closed == 0 {
-        0.0
-    } else {
-        (l.wins as f64) / (l.trades_closed as f64)
-    };
+    let (e8, usd) = (SCALE_E8 as f64, |s: i128, n: u64, e8: f64| {
+        [0.0, (s as f64) / (n.max(1) as f64 * e8)][usize::from(n > 0)]
+    });
+    let wr =
+        [0.0, (l.wins as f64) / (l.trades_closed.max(1) as f64)][usize::from(l.trades_closed > 0)];
     Ok(ArmMetricsSnapshot {
         arm: l.arm,
         tier: l.tier,
@@ -205,8 +200,8 @@ pub fn build_arm_snapshot(
         wins: l.wins,
         losses: l.losses,
         win_rate: wr,
-        avg_win_usd: usd(l.sum_wins_e8, l.wins),
-        avg_loss_usd: usd(l.sum_losses_e8, l.losses),
+        avg_win_usd: usd(l.sum_wins_e8, l.wins, e8),
+        avg_loss_usd: usd(l.sum_losses_e8, l.losses, e8),
         active_slots: tot,
         active_longs: nl,
         active_shorts: ns,
@@ -324,12 +319,16 @@ pub fn build_ablation_summary(
         binance_trade_events: counts[4],
         malformed_lines,
         global_max_abs_drift_e8,
-        m3_v1_minus_m3_ref: df(ArmId::M3CycleV1, ArmId::M3Ref),
-        m3_v2_minus_m3_ref: df(ArmId::M3CycleV2, ArmId::M3Ref),
         m1_v1_minus_m1_ref: df(ArmId::M1CycleV1, ArmId::M1Ref),
         m1_v2_minus_m1_ref: df(ArmId::M1CycleV2, ArmId::M1Ref),
+        m1_fortress_v3_minus_m1_ref: df(ArmId::M1FortressV3, ArmId::M1Ref),
+        m1_fortress_v3_minus_m1_v1: df(ArmId::M1FortressV3, ArmId::M1CycleV1),
+        m3_v1_minus_m3_ref: df(ArmId::M3CycleV1, ArmId::M3Ref),
+        m3_v2_minus_m3_ref: df(ArmId::M3CycleV2, ArmId::M3Ref),
         m4_v1_minus_m4_ref: df(ArmId::M4CycleV1, ArmId::M4Ref),
         m4_v2_minus_m4_ref: df(ArmId::M4CycleV2, ArmId::M4Ref),
+        m4_fortress_v3_minus_m4_ref: df(ArmId::M4FortressV3, ArmId::M4Ref),
+        m4_fortress_v3_minus_m4_v1: df(ArmId::M4FortressV3, ArmId::M4CycleV1),
         m1_ref_minus_m3_ref: df(ArmId::M1Ref, ArmId::M3Ref),
         m4_ref_minus_m3_ref: df(ArmId::M4Ref, ArmId::M3Ref),
         portfolios,

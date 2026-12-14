@@ -13,6 +13,7 @@ pub mod ablation_pruning;
 pub mod ablation_pruning_state;
 pub mod ablation_runner;
 pub mod ablation_runner_step;
+pub mod ablation_storm_shield;
 pub mod ablation_telemetry;
 pub mod ablation_trade_traj;
 pub mod ablation_vault;

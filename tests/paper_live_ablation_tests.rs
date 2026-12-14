@@ -1135,23 +1135,27 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "classification",
     )?;
     check(
-        summary.m_cum_ref == 327 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
+        summary.m_cum_ref == 329 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
         "counts",
     )?;
     check(
-        summary.portfolios.len() == 36 && summary.global_max_abs_drift_e8 == 0,
-        "36 portfolios & zero drift",
+        summary.portfolios.len() == 44 && summary.global_max_abs_drift_e8 == 0,
+        "44 portfolios & zero drift",
     )?;
     check(
-        summary.m3_v1_minus_m3_ref.len() == 4
-            && summary.m3_v2_minus_m3_ref.len() == 4
-            && summary.m1_v1_minus_m1_ref.len() == 4
+        summary.m1_v1_minus_m1_ref.len() == 4
             && summary.m1_v2_minus_m1_ref.len() == 4
+            && summary.m1_fortress_v3_minus_m1_ref.len() == 4
+            && summary.m1_fortress_v3_minus_m1_v1.len() == 4
+            && summary.m3_v1_minus_m3_ref.len() == 4
+            && summary.m3_v2_minus_m3_ref.len() == 4
             && summary.m4_v1_minus_m4_ref.len() == 4
             && summary.m4_v2_minus_m4_ref.len() == 4
+            && summary.m4_fortress_v3_minus_m4_ref.len() == 4
+            && summary.m4_fortress_v3_minus_m4_v1.len() == 4
             && summary.m1_ref_minus_m3_ref.len() == 4
             && summary.m4_ref_minus_m3_ref.len() == 4,
-        "8 diff pairs x 4 tiers",
+        "12 diff pairs x 4 tiers",
     )?;
 
     let m1_2k = summary
@@ -1204,8 +1208,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         .map(serde_json::from_str)
         .collect::<Result<Vec<_>, _>>()?;
     check(
-        !pulses.is_empty() && pulses[0].snapshots.len() == 36,
-        "pulses.jsonl non-empty with 36 snapshots",
+        !pulses.is_empty() && pulses[0].snapshots.len() == 44,
+        "pulses.jsonl non-empty with 44 snapshots",
     )?;
     Ok(())
 }

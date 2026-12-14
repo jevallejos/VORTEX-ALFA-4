@@ -7,14 +7,15 @@ pub use crate::application::ablation_metrics::{
 pub use crate::application::ablation_telemetry::{ClosedTradeRecord, OpenPositionView};
 use crate::application::{
     ablation_forensics::SpecRegistry, ablation_hooks::*, ablation_metrics::*, ablation_policy::*,
-    ablation_vault::AblationVaultHub, ablation_vault_summary::*,
+    ablation_storm_shield::StormShieldTracker, ablation_vault::AblationVaultHub,
+    ablation_vault_summary::*,
 };
 use crate::domain::arms::{active_arm_registry, universes::ORACLE_SYMBOL, ArmPolicy};
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals::SignalEngine;
 use crate::domain::signals::ablation_types::{CapitalTier, LiveEvent};
 
-const M_CUM_REF: usize = 327;
+pub const M_CUM_REF: usize = 329;
 
 pub struct AblationRunner {
     rtt_ms: f64,
@@ -29,6 +30,7 @@ pub struct AblationRunner {
     pub(super) books: BboMap,
     bin_spread_bps: BTreeMap<String, f64>,
     pub(super) sig_eng: SignalEngine,
+    pub(super) storm_shield: StormShieldTracker,
     pub(super) policies: Vec<&'static dyn ArmPolicy>,
     pub(super) tiers: Vec<CapitalTier>,
     pub(super) arms: Vec<ArmRuntime>,
@@ -85,6 +87,7 @@ impl AblationRunner {
             books,
             bin_spread_bps,
             sig_eng: SignalEngine::new(),
+            storm_shield: StormShieldTracker::new(),
             next_open_tid: vec![0; policies.len()],
             policies,
             tiers: tier_list,
@@ -118,6 +121,11 @@ impl AblationRunner {
         self.vaults
             .as_ref()
             .is_some_and(AblationVaultHub::has_post_close_telemetry)
+    }
+
+    #[must_use]
+    pub fn storm_shield(&self) -> &StormShieldTracker {
+        &self.storm_shield
     }
 
     pub fn record_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Result<(), DomainError> {
@@ -186,8 +194,10 @@ impl AblationRunner {
             .then(|| self.spec_reg.index_of(ev.symbol()))
             .flatten();
         if let Some(si) = si_opt {
+            self.observe_storm_shield(ev, si, r);
             self.step_arms(ev, si, (r, ex), on_trade)?;
         }
+        let storm_on = si_opt.is_some_and(|si| self.storm_shield.is_active(si));
         let (a, s, bs) = (&mut self.arms, &self.specs, &self.bin_spread_bps);
         dispatch_entry_signal(
             a,
@@ -195,7 +205,7 @@ impl AblationRunner {
             (s, bs),
             (r, ex),
             self.vaults.as_mut(),
-            self.tiers.len().max(1),
+            (self.tiers.len().max(1), storm_on),
         )?;
         if self.pulse_ns > 0 && r > 0 {
             let tgt = *self
@@ -209,6 +219,7 @@ impl AblationRunner {
     }
 
     fn emit_pulse(&mut self, r: i64) -> Result<AblationPulse, DomainError> {
+        self.storm_shield.flush_closed_before(r);
         self.next_pulse_ns = Some(r.saturating_add(self.pulse_ns));
         let n_tiers = self.tiers.len().max(1);
         for (idx, a) in self.arms.iter_mut().enumerate() {

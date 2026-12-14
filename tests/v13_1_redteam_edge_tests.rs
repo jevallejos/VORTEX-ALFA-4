@@ -1240,12 +1240,16 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     let s = &sum_all.summary;
     let diff_count: usize = [
-        &s.m3_v1_minus_m3_ref,
-        &s.m3_v2_minus_m3_ref,
         &s.m1_v1_minus_m1_ref,
         &s.m1_v2_minus_m1_ref,
+        &s.m1_fortress_v3_minus_m1_ref,
+        &s.m1_fortress_v3_minus_m1_v1,
+        &s.m3_v1_minus_m3_ref,
+        &s.m3_v2_minus_m3_ref,
         &s.m4_v1_minus_m4_ref,
         &s.m4_v2_minus_m4_ref,
+        &s.m4_fortress_v3_minus_m4_ref,
+        &s.m4_fortress_v3_minus_m4_v1,
         &s.m1_ref_minus_m3_ref,
         &s.m4_ref_minus_m3_ref,
     ]
@@ -1253,13 +1257,13 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
     .map(|v| v.len())
     .sum();
     check(
-        s.m_cum_ref == 327
-            && sum_all.arm_vaults.len() == 9
-            && s.portfolios.len() == 45
-            && latest.snapshots.len() == 45
+        s.m_cum_ref == 329
+            && sum_all.arm_vaults.len() == 11
+            && s.portfolios.len() == 55
+            && latest.snapshots.len() == 55
             && sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && diff_count == 40,
+            && diff_count == 60,
         &format!(
             "RT5 vault summary check failed: m_cum_ref={} vaults={} portfolios={} latest={} diffs={}",
             s.m_cum_ref,
@@ -1277,15 +1281,17 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
     }
 
     let expected_dirs = [
-        "M3_Ref",
-        "M3_CycleV1",
-        "M3_CycleV2",
         "M1_Ref",
         "M1_CycleV1",
         "M1_CycleV2",
+        "M1_FortressV3",
+        "M3_Ref",
+        "M3_CycleV1",
+        "M3_CycleV2",
         "M4_Ref",
         "M4_CycleV1",
         "M4_CycleV2",
+        "M4_FortressV3",
     ];
     for leg in ["M1_CycleV3", "M4_CycleV3"] {
         check(
@@ -1395,7 +1401,7 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
     check(
         sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 45
+            && sum_all.summary.portfolios.len() == 55
             && sum_all.summary.malformed_lines == 0
             && sum_all.summary.portfolios.iter().all(|p| p.wallet_e8 > 0),
         "RT5: summary_all / latest_state failed drift, count, or positive-wallet check",

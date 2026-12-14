@@ -474,17 +474,17 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
         serde_json::from_str(&fs::read_to_string(v_dir.join("summary_all.json"))?)?;
     check(
         sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.m_cum_ref == 327
+            && sum_all.summary.m_cum_ref == 329
             && sum_all.summary.specs_loaded == all_syms.len()
-            && sum_all.summary.portfolios.len() == 45
-            && sum_all.arm_vaults.len() == 9,
-        "5-tier multi-universe run must yield 45 portfolios, 9 vaults, m_cum_ref=327, 0 drift",
+            && sum_all.summary.portfolios.len() == 55
+            && sum_all.arm_vaults.len() == 11,
+        "5-tier multi-universe run must yield 55 portfolios, 11 vaults, m_cum_ref=329, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 45 && latest.global_max_abs_drift_e8 == 0,
-        "latest_state must hold 45 snapshots with 0 drift",
+        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
+        "latest_state must hold 55 snapshots with 0 drift",
     )?;
 
     let mut opt_a_plus_verified = 0usize;
@@ -522,15 +522,17 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
     )?;
 
     let vaults_spec = [
-        ("M3_Ref", "M3Ref", &std_set, 12usize),
-        ("M3_CycleV1", "M3CycleV1", &std_set, 12usize),
-        ("M3_CycleV2", "M3CycleV2", &std_set, 12usize),
         ("M1_Ref", "M1Ref", &hi_set, 12usize),
         ("M1_CycleV1", "M1CycleV1", &hi_set, 12usize),
         ("M1_CycleV2", "M1CycleV2", &hi_set, 12usize),
+        ("M1_FortressV3", "M1FortressV3", &hi_set, 12usize),
+        ("M3_Ref", "M3Ref", &std_set, 12usize),
+        ("M3_CycleV1", "M3CycleV1", &std_set, 12usize),
+        ("M3_CycleV2", "M3CycleV2", &std_set, 12usize),
         ("M4_Ref", "M4Ref", &u18_set, 18usize),
         ("M4_CycleV1", "M4CycleV1", &u18_set, 18usize),
         ("M4_CycleV2", "M4CycleV2", &u18_set, 18usize),
+        ("M4_FortressV3", "M4FortressV3", &u18_set, 18usize),
     ];
     for (dir_name, arm_json, allowed_set, _exp_regime_syms) in vaults_spec {
         let adir = v_dir.join(dir_name);
@@ -554,13 +556,13 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
             tr_syms.insert(tr.symbol);
         }
         match dir_name {
-            "M4_Ref" | "M4_CycleV1" | "M4_CycleV2" => check(
+            "M4_Ref" | "M4_CycleV1" | "M4_CycleV2" | "M4_FortressV3" => check(
                 tr_syms.contains("SOLUSDT")
                     && tr_syms.contains(extra_excl)
                     && !tr_syms.contains(hivol_only),
                 "M4 family must trade SOLUSDT & extra_excl and exclude hivol_only",
             )?,
-            "M1_Ref" | "M1_CycleV1" | "M1_CycleV2" => check(
+            "M1_Ref" | "M1_CycleV1" | "M1_CycleV2" | "M1_FortressV3" => check(
                 tr_syms.contains(hivol_only) && !tr_syms.contains("SOLUSDT"),
                 "M1 family must trade hivol_only and exclude SOLUSDT",
             )?,
@@ -594,7 +596,10 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
                 }
             }
         }
-        if matches!(dir_name, "M4_Ref" | "M4_CycleV1" | "M4_CycleV2") {
+        if matches!(
+            dir_name,
+            "M4_Ref" | "M4_CycleV1" | "M4_CycleV2" | "M4_FortressV3"
+        ) {
             check(
                 has_fund_extra,
                 "M4 family must log FundingSettlement for extra_excl",
@@ -756,15 +761,19 @@ fn m4_slot_cap_parity_with_m3_and_causal_diffs_present() -> TestResult {
 
     for s_obj in [&summary, &sum_all.summary] {
         check(
-            s_obj.m3_v1_minus_m3_ref.len() == 1
-                && s_obj.m3_v2_minus_m3_ref.len() == 1
-                && s_obj.m1_v1_minus_m1_ref.len() == 1
+            s_obj.m1_v1_minus_m1_ref.len() == 1
                 && s_obj.m1_v2_minus_m1_ref.len() == 1
+                && s_obj.m1_fortress_v3_minus_m1_ref.len() == 1
+                && s_obj.m1_fortress_v3_minus_m1_v1.len() == 1
+                && s_obj.m3_v1_minus_m3_ref.len() == 1
+                && s_obj.m3_v2_minus_m3_ref.len() == 1
                 && s_obj.m4_v1_minus_m4_ref.len() == 1
                 && s_obj.m4_v2_minus_m4_ref.len() == 1
+                && s_obj.m4_fortress_v3_minus_m4_ref.len() == 1
+                && s_obj.m4_fortress_v3_minus_m4_v1.len() == 1
                 && s_obj.m1_ref_minus_m3_ref.len() == 1
                 && s_obj.m4_ref_minus_m3_ref.len() == 1,
-            "summary & summary_all must populate all 8 V4.1 differentials",
+            "summary & summary_all must populate all 12 V4.2 differentials",
         )?;
         let exp_net = ((m4.realized_net_e8 - m3.realized_net_e8) as f64) / (SCALE_E8 as f64);
         let exp_eq = ((m4.equity_mtm_e8 - m3.equity_mtm_e8) as f64) / (SCALE_E8 as f64);
@@ -1514,9 +1523,9 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_p)?)?;
     check(
         summary.global_max_abs_drift_e8 == 0
-            && summary.portfolios.len() == 36
-            && summary.m_cum_ref == 327,
-        "default mode must yield 36 portfolios (9 arms x 4 tiers), m_cum_ref=327, and 0 drift",
+            && summary.portfolios.len() == 44
+            && summary.m_cum_ref == 329,
+        "default mode must yield 44 portfolios (11 arms x 4 tiers), m_cum_ref=329, and 0 drift",
     )?;
     for arm in ArmId::ALL {
         for tier in CapitalTier::ALL {
@@ -1634,9 +1643,9 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
     let summary_64: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_64)?)?;
     check(
         summary_64.global_max_abs_drift_e8 == 0
-            && summary_64.portfolios.len() == 18
-            && summary_64.m_cum_ref == 327,
-        "2-tier mode must yield 18 portfolios, m_cum_ref=327, and 0 drift",
+            && summary_64.portfolios.len() == 22
+            && summary_64.m_cum_ref == 329,
+        "2-tier mode must yield 22 portfolios, m_cum_ref=329, and 0 drift",
     )?;
     let expected = [
         (

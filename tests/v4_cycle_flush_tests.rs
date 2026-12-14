@@ -1156,12 +1156,12 @@ fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
 
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 327
+        summary.m_cum_ref == 329
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 36
+            && summary.portfolios.len() == 44
             && summary.global_max_abs_drift_e8 == 0,
         &format!(
-            "24-sym 9x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
+            "24-sym 11x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
             summary.m_cum_ref,
             summary.specs_loaded,
             summary.portfolios.len(),
@@ -1169,20 +1169,8 @@ fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
         ),
     )?;
 
-    // All 8 V4.1 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
+    // All 12 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
     let diffs = [
-        (
-            "m3_v1_minus_m3_ref",
-            ArmId::M3CycleV1,
-            ArmId::M3Ref,
-            &summary.m3_v1_minus_m3_ref,
-        ),
-        (
-            "m3_v2_minus_m3_ref",
-            ArmId::M3CycleV2,
-            ArmId::M3Ref,
-            &summary.m3_v2_minus_m3_ref,
-        ),
         (
             "m1_v1_minus_m1_ref",
             ArmId::M1CycleV1,
@@ -1196,6 +1184,30 @@ fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
             &summary.m1_v2_minus_m1_ref,
         ),
         (
+            "m1_fortress_v3_minus_m1_ref",
+            ArmId::M1FortressV3,
+            ArmId::M1Ref,
+            &summary.m1_fortress_v3_minus_m1_ref,
+        ),
+        (
+            "m1_fortress_v3_minus_m1_v1",
+            ArmId::M1FortressV3,
+            ArmId::M1CycleV1,
+            &summary.m1_fortress_v3_minus_m1_v1,
+        ),
+        (
+            "m3_v1_minus_m3_ref",
+            ArmId::M3CycleV1,
+            ArmId::M3Ref,
+            &summary.m3_v1_minus_m3_ref,
+        ),
+        (
+            "m3_v2_minus_m3_ref",
+            ArmId::M3CycleV2,
+            ArmId::M3Ref,
+            &summary.m3_v2_minus_m3_ref,
+        ),
+        (
             "m4_v1_minus_m4_ref",
             ArmId::M4CycleV1,
             ArmId::M4Ref,
@@ -1206,6 +1218,18 @@ fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
             ArmId::M4CycleV2,
             ArmId::M4Ref,
             &summary.m4_v2_minus_m4_ref,
+        ),
+        (
+            "m4_fortress_v3_minus_m4_ref",
+            ArmId::M4FortressV3,
+            ArmId::M4Ref,
+            &summary.m4_fortress_v3_minus_m4_ref,
+        ),
+        (
+            "m4_fortress_v3_minus_m4_v1",
+            ArmId::M4FortressV3,
+            ArmId::M4CycleV1,
+            &summary.m4_fortress_v3_minus_m4_v1,
         ),
         (
             "m1_ref_minus_m3_ref",
@@ -1258,11 +1282,11 @@ fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_raw)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     check(
-        sum_all.arm_vaults.len() == 9
+        sum_all.arm_vaults.len() == 11
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 36
+            && latest.snapshots.len() == 44
             && latest.global_max_abs_drift_e8 == 0,
-        "9-vault summary_all / latest_state checks failed",
+        "11-vault summary_all / latest_state checks failed",
     )?;
 
     for arm in ArmId::ALL {

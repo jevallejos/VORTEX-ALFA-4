@@ -1549,9 +1549,9 @@ fn golden_parity_frozen_m0_m1_m2_and_m3_5tiers_vaults() -> TestResult {
     let sum_def: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_def)?)?;
     check(
         sum_def.global_max_abs_drift_e8 == 0
-            && sum_def.portfolios.len() == 36
-            && sum_def.m_cum_ref == 327,
-        "default 36 portfolios (9 arms x 4 tiers), m_cum_ref=327, zero drift",
+            && sum_def.portfolios.len() == 44
+            && sum_def.m_cum_ref == 329,
+        "default 44 portfolios (11 arms x 4 tiers), m_cum_ref=329, zero drift",
     )?;
     for arm in ArmId::ALL {
         for tier in CapitalTier::ALL {
@@ -1642,9 +1642,9 @@ fn golden_parity_frozen_m0_m1_m2_and_m3_5tiers_vaults() -> TestResult {
     let sum_64: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_64)?)?;
     check(
         sum_64.global_max_abs_drift_e8 == 0
-            && sum_64.portfolios.len() == 18
-            && sum_64.m_cum_ref == 327,
-        "explicit 2-tier 18 portfolios, m_cum_ref=327, zero drift",
+            && sum_64.portfolios.len() == 22
+            && sum_64.m_cum_ref == 329,
+        "explicit 2-tier 22 portfolios, m_cum_ref=329, zero drift",
     )?;
     let m3_trade_lines_64 = fs::read_to_string(&t_64)?
         .lines()
@@ -1750,16 +1750,16 @@ fn golden_parity_frozen_m0_m1_m2_and_m3_5tiers_vaults() -> TestResult {
         serde_json::from_str(&fs::read_to_string(v_dir.join("summary_all.json"))?)?;
     check(
         sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.m_cum_ref == 327
-            && sum_all.summary.portfolios.len() == 45
-            && sum_all.arm_vaults.len() == 9,
-        "5-tier summary_all must hold 45 portfolios, 9 vaults, m_cum_ref=327, 0 drift",
+            && sum_all.summary.m_cum_ref == 329
+            && sum_all.summary.portfolios.len() == 55
+            && sum_all.arm_vaults.len() == 11,
+        "5-tier summary_all must hold 55 portfolios, 11 vaults, m_cum_ref=329, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 45 && latest.global_max_abs_drift_e8 == 0,
-        "latest_state 45 snaps",
+        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
+        "latest_state 55 snaps",
     )?;
 
     let m3_dir = v_dir.join("M3_Ref");

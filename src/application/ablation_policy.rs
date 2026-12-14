@@ -76,13 +76,11 @@ impl ArmRuntime {
         let rule = self
             .pruning
             .resolve_close_rule(&rec.record.symbol, rec.reason);
-        let mut b = self
-            .forensics
-            .finalize_close(rec, self.ledger.treasury_snapshot(), rule);
+        let tr = self.ledger.treasury_snapshot();
+        let mut b = self.forensics.finalize_close(rec, tr, rule);
         let l = &self.ledger;
-        b.vault_locked_e8 = l.vault_locked_e8();
+        (b.vault_locked_e8, b.effective_clip_e8) = (l.vault_locked_e8(), l.effective_clip_e8());
         b.compound_e8 = l.w_op_e8().saturating_sub(l.initial_wallet_e8).max(0);
-        b.effective_clip_e8 = l.effective_clip_e8();
         b
     }
 
@@ -148,11 +146,13 @@ impl ArmRuntime {
                     if let Some(f_si) = sreg.index_of(s) {
                         self.markouts.push(f_si, t, sd, px);
                     }
-                    if !self.is_flushing(s) {
-                        if let (Some(sp), Some(p)) = (spm.get(s), self.ledger.positions.get(s)) {
-                            let rt = (&mut self.fifo, &mut self.green_tp, &mut self.forensics);
-                            place_entry_tp(self.policy, p, q, rt, (f_sg, f_bbo, Some(sp), ts));
-                        }
+                    if let (false, Some(sp), Some(p)) = (
+                        self.is_flushing(s),
+                        spm.get(s),
+                        self.ledger.positions.get(s),
+                    ) {
+                        let rt = (&mut self.fifo, &mut self.green_tp, &mut self.forensics);
+                        place_entry_tp(self.policy, p, q, rt, (f_sg, f_bbo, Some(sp), ts));
                     }
                 }
                 Exit { reason: r, .. } => {
@@ -192,10 +192,8 @@ impl ArmRuntime {
         };
         self.forensics.on_funding_cut(sym);
         let (fc, pf) = (p.funding_cost_e8, prev_fc.unwrap_or(0));
-        if self.policy.funding_indexed_tp()
-            && !self.pruning.is_evicting(sym)
-            && !self.is_flushing(sym)
-        {
+        let fl = !self.pruning.is_evicting(sym) && !self.is_flushing(sym);
+        if self.policy.funding_indexed_tp() && fl {
             let rt = (&mut self.fifo, &mut self.green_tp, &mut self.forensics);
             requote_tp_for_funding(self.policy, p, rt, (sg, mkt.0, mkt.1, ts));
         }
@@ -220,10 +218,8 @@ impl ArmRuntime {
             manage_escape_step(self.policy, rt, sym, (psd, px, q, et), rsn, (mkt, ts));
             return;
         }
-        let age = ts.0.saturating_sub(ets);
-        let trig = self
-            .policy
-            .evaluate_active_exit(&mut p.sprt, ret, sg, age, ts.0);
+        let (age, pol) = (ts.0.saturating_sub(ets), self.policy);
+        let trig = pol.evaluate_active_exit(&mut p.sprt, ret, sg, age, ts.0);
         if trig.is_none() && !evc && !fl && !self.fifo.has_exit_activity(sym) {
             if let (Some(sp), Some(pos)) = (sp, self.ledger.positions.get(sym)) {
                 let uni = self.policy.tp_placement_mode() == Some(TpPlacementMode::UnifiedReplace);
@@ -306,10 +302,10 @@ impl ArmRuntime {
         s: &EntrySignal,
         sp: &InstrumentSpecE8,
         ts: Ts,
-        sb: f64,
+        (sb, storm_on): (f64, bool),
     ) -> Option<SlotVetoInfo> {
-        let prune = self.policy.uses_surgical_pruning_v13();
-        let sym = &s.symbol;
+        let (pol, sym) = (self.policy, &s.symbol);
+        let prune = pol.uses_surgical_pruning_v13();
         if !self.active_mask.contains(si)
             || self.ledger.positions.contains_key(sym)
             || self.fifo.has_entry_activity(sym)
@@ -320,21 +316,24 @@ impl ArmRuntime {
         let ((open, ol, os), (pl, ps, pm)) = (self.ledger.slot_counts(), entry_exp(&self.fifo));
         let (nl, ns, l) = (ol + pl, os + ps, &mut self.ledger);
         let cool = prune && self.pruning.is_in_emergency_cooldown(si, ts.0);
-        if let Err(veto) = self.policy.check_entry(s, nl, ns, cool) {
-            l.veto_breakdown.increment(veto.layer);
-            l.veto_breakdown.imbalance_penalty += u64::from(veto.is_imbalance_penalty);
-            return classify_slot_veto(self.policy, s, (nl, ns), cool, veto);
-        }
-        if self
-            .policy
-            .max_entry_sigma_60s_bps()
-            .is_some_and(|m| !s.sigma_60s_bps.is_finite() || s.sigma_60s_bps > m)
-        {
-            l.veto_breakdown.increment(VetoLayer::VolCap);
+        let storm = storm_on && pol.uses_storm_shield_a24();
+        let sig_bad = |m: f64| !s.sigma_60s_bps.is_finite() || s.sigma_60s_bps > m;
+        let veto_vl = match pol.check_entry(s, nl, ns, cool) {
+            Err(v) if !(storm && v.layer == VetoLayer::SlotCap && !cool) => {
+                l.veto_breakdown.increment(v.layer);
+                l.veto_breakdown.imbalance_penalty += u64::from(v.is_imbalance_penalty);
+                return classify_slot_veto(pol, s, (nl, ns), cool, v);
+            }
+            _ if pol.max_entry_sigma_60s_bps().is_some_and(sig_bad) => Some(VetoLayer::VolCap),
+            _ if storm => Some(VetoLayer::StormShield),
+            _ => None,
+        };
+        if let Some(vl) = veto_vl {
+            l.veto_breakdown.increment(vl);
             return None;
         }
         let (free, target_clip) = (l.free_wallet_e8(pm), l.effective_clip_e8());
-        let clip_ok = passes_min_entry_clip(free, target_clip, self.policy.min_entry_clip_ratio());
+        let clip_ok = passes_min_entry_clip(free, target_clip, pol.min_entry_clip_ratio());
         match compute_entry_order(s, sp, free, target_clip, clip_ok) {
             None => {}
             Some(Err(())) => l.skipped_min_notional_count += 1,

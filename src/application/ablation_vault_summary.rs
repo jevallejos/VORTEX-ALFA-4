@@ -97,6 +97,8 @@ pub struct VaultArmSummary {
     pub realized_net_e8: i128,
     pub fees_e8: i128,
     pub funding_e8: i128,
+    #[serde(default)]
+    pub storm_shield_vetoes: u64,
     pub tiers: Vec<ArmMetricsSnapshot>,
     #[serde(default)]
     pub treasury_tiers: Vec<VaultTreasuryTierSummary>,
@@ -165,6 +167,7 @@ pub(crate) fn build_arm_summary(
         realized_net_e8: ts.iter().map(|t| t.realized_net_e8).sum(),
         fees_e8: ts.iter().map(|t| t.fees_e8).sum(),
         funding_e8: ts.iter().map(|t| t.funding_e8).sum(),
+        storm_shield_vetoes: ts.iter().map(|t| t.veto_breakdown.storm_shield).sum(),
         tiers: ts,
         treasury_tiers,
         fill_ratio_curve,
@@ -270,14 +273,14 @@ pub(crate) fn dispatch_entry_signal(
     (specs, bin_sp): (&SpecMap, &BTreeMap<String, f64>),
     ts: Ts,
     mut vaults: Option<&mut AblationVaultHub>,
-    n_tiers: usize,
+    (n_tiers, shield_active): (usize, bool),
 ) -> Result<(), DomainError> {
     if let (Some(sig), Some(si)) = (sig, sym_idx) {
         if let Some(sp) = specs.get(&sig.symbol) {
             let bsp = bin_sp.get(&sig.symbol).copied().unwrap_or(0.0);
             let nt = n_tiers.max(1);
             for (idx, a) in arms.iter_mut().enumerate() {
-                if let Some(info) = a.try_entry_signal(si, &sig, sp, ts, bsp) {
+                if let Some(info) = a.try_entry_signal(si, &sig, sp, ts, (bsp, shield_active)) {
                     if let Some(v) = vaults.as_deref_mut() {
                         v.on_slot_veto_signal(
                             (idx / nt, idx % nt, si),

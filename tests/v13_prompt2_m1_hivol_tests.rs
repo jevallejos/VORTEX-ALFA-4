@@ -416,17 +416,17 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
         serde_json::from_str(&fs::read_to_string(v_dir.join("summary_all.json"))?)?;
     check(
         sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.m_cum_ref == 327
+            && sum_all.summary.m_cum_ref == 329
             && sum_all.summary.specs_loaded == 25
-            && sum_all.summary.portfolios.len() == 45
-            && sum_all.arm_vaults.len() == 9,
-        "25-spec 5-tier run must yield 45 portfolios, 9 vaults, m_cum_ref=327, 0 drift",
+            && sum_all.summary.portfolios.len() == 55
+            && sum_all.arm_vaults.len() == 11,
+        "25-spec 5-tier run must yield 55 portfolios, 11 vaults, m_cum_ref=329, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 45 && latest.global_max_abs_drift_e8 == 0,
-        "latest_state 45 snaps",
+        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
+        "latest_state 55 snaps",
     )?;
 
     let m1_dir = v_dir.join("M1_Ref");
@@ -457,6 +457,7 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
         ("M1_Ref", "M1Ref", true, &hi_set, &std_only),
         ("M1_CycleV1", "M1CycleV1", true, &hi_set, &std_only),
         ("M1_CycleV2", "M1CycleV2", true, &hi_set, &std_only),
+        ("M1_FortressV3", "M1FortressV3", true, &hi_set, &std_only),
     ];
     for (dir_name, arm_json, is_m1, allowed_set, forbidden_set) in vaults_spec {
         let adir = v_dir.join(dir_name);
@@ -1497,9 +1498,9 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_p)?)?;
     check(
         summary.global_max_abs_drift_e8 == 0
-            && summary.portfolios.len() == 36
-            && summary.m_cum_ref == 327,
-        "default 36 portfolios (9 arms x 4 tiers), m_cum_ref=327, 0 drift",
+            && summary.portfolios.len() == 44
+            && summary.m_cum_ref == 329,
+        "default 44 portfolios (11 arms x 4 tiers), m_cum_ref=329, 0 drift",
     )?;
     for arm in ArmId::ALL {
         for tier in CapitalTier::ALL {
@@ -1518,6 +1519,7 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
         hawkes: 0,
         friction: 2,
         vol_cap: 0,
+        storm_shield: 0,
         btc_guard: 1,
         slot_cap: 0,
         imbalance_penalty: 0,
@@ -1567,7 +1569,10 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
                     p.arm, p.trades_closed
                 ),
             )?;
-        } else if matches!(p.arm, ArmId::M1CycleV1 | ArmId::M1CycleV2) {
+        } else if matches!(
+            p.arm,
+            ArmId::M1CycleV1 | ArmId::M1CycleV2 | ArmId::M1FortressV3
+        ) {
             check(
                 p.trades_closed == 0 && p.veto_breakdown.vol_cap >= 1,
                 &format!(
@@ -1605,9 +1610,9 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     let summary_64: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_64)?)?;
     check(
         summary_64.global_max_abs_drift_e8 == 0
-            && summary_64.portfolios.len() == 18
-            && summary_64.m_cum_ref == 327,
-        "2-tier 18 portfolios, m_cum_ref=327, 0 drift",
+            && summary_64.portfolios.len() == 22
+            && summary_64.m_cum_ref == 329,
+        "2-tier 22 portfolios, m_cum_ref=329, 0 drift",
     )?;
     let expected = [
         (

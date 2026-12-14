@@ -176,24 +176,26 @@ fn symbol_mask_bounds_and_shift_overflow_safety() -> TestResult {
 fn registry_order_and_disjoint_arm_isolation() -> TestResult {
     let registry = active_arm_registry();
     let expected_order = [
-        ArmId::M3Ref,
-        ArmId::M3CycleV1,
-        ArmId::M3CycleV2,
         ArmId::M1Ref,
         ArmId::M1CycleV1,
         ArmId::M1CycleV2,
+        ArmId::M1FortressV3,
+        ArmId::M3Ref,
+        ArmId::M3CycleV1,
+        ArmId::M3CycleV2,
         ArmId::M4Ref,
         ArmId::M4CycleV1,
         ArmId::M4CycleV2,
+        ArmId::M4FortressV3,
     ];
     check(
         registry.len() == expected_order.len(),
-        "active_arm_registry must contain exactly 9 V4.1 arms",
+        "active_arm_registry must contain exactly 11 V4.2 arms",
     )?;
     let observed_order: Vec<ArmId> = registry.iter().map(|p| p.spec().id).collect();
     check(
         observed_order == expected_order,
-        "active_arm_registry order must match V4.1 9-arm order",
+        "active_arm_registry order must match V4.2 11-arm M1 -> M3 -> M4 order",
     )?;
     for (idx, &arm_id) in expected_order.iter().enumerate() {
         check(
@@ -357,18 +359,6 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
     )?;
     for (arm, dir, expected_var, syms) in [
         (
-            ArmId::M3CycleV1,
-            "M3_CycleV1",
-            CycleFlushVariant::V1,
-            &STANDARD_12[..],
-        ),
-        (
-            ArmId::M3CycleV2,
-            "M3_CycleV2",
-            CycleFlushVariant::V2,
-            &STANDARD_12[..],
-        ),
-        (
             ArmId::M1CycleV1,
             "M1_CycleV1",
             CycleFlushVariant::V1,
@@ -379,6 +369,24 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             "M1_CycleV2",
             CycleFlushVariant::V2,
             &HIVOL_12[..],
+        ),
+        (
+            ArmId::M1FortressV3,
+            "M1_FortressV3",
+            CycleFlushVariant::V1,
+            &HIVOL_12[..],
+        ),
+        (
+            ArmId::M3CycleV1,
+            "M3_CycleV1",
+            CycleFlushVariant::V1,
+            &STANDARD_12[..],
+        ),
+        (
+            ArmId::M3CycleV2,
+            "M3_CycleV2",
+            CycleFlushVariant::V2,
+            &STANDARD_12[..],
         ),
         (
             ArmId::M4CycleV1,
@@ -392,12 +400,20 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             CycleFlushVariant::V2,
             &UNIVERSE_18[..],
         ),
+        (
+            ArmId::M4FortressV3,
+            "M4_FortressV3",
+            CycleFlushVariant::V1,
+            &UNIVERSE_18[..],
+        ),
     ] {
         let p = policy_for(arm);
+        let exp_shield = matches!(arm, ArmId::M1FortressV3 | ArmId::M4FortressV3);
         check(
             p.vault_dir_name() == dir
                 && p.allowed_symbols() == syms
                 && p.cycle_flush_variant() == Some(expected_var)
+                && p.uses_storm_shield_a24() == exp_shield
                 && !p.uses_treasury_option_a_plus()
                 && p.uses_surgical_pruning_v13()
                 && !p.uses_emergency_pruning_2a_2b()
@@ -524,16 +540,17 @@ fn future_m4_18_pairs_plugin_readiness() -> TestResult {
             "all registered arms must allow indices 0..12",
         )?;
         match policy.spec().id {
-            ArmId::M4Ref | ArmId::M4CycleV1 | ArmId::M4CycleV2 => check(
+            ArmId::M4Ref | ArmId::M4CycleV1 | ArmId::M4CycleV2 | ArmId::M4FortressV3 => check(
                 (0..18).all(|idx| arm_mask.contains(idx)) && !arm_mask.contains(18),
                 "M4 family must allow indices 0..18 and reject 18 in O(1)",
             )?,
-            ArmId::M3Ref
-            | ArmId::M3CycleV1
-            | ArmId::M3CycleV2
-            | ArmId::M1Ref
+            ArmId::M1Ref
             | ArmId::M1CycleV1
-            | ArmId::M1CycleV2 => {
+            | ArmId::M1CycleV2
+            | ArmId::M1FortressV3
+            | ArmId::M3Ref
+            | ArmId::M3CycleV1
+            | ArmId::M3CycleV2 => {
                 check(
                     (12..18).all(|idx| !arm_mask.contains(idx)),
                     "M1/M3 families must reject indices 12..18 in O(1)",

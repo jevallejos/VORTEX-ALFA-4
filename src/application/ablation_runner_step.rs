@@ -8,6 +8,17 @@ use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_types::LiveEvent;
 
 impl AblationRunner {
+    pub(super) fn observe_storm_shield(&mut self, ev: &LiveEvent, si: usize, ts_ns: i64) {
+        if matches!(ev, LiveEvent::BookL2 { .. } | LiveEvent::Trade { .. }) {
+            if let Some(st) = self.sig_eng.symbol_state(ev.symbol()) {
+                self.storm_shield
+                    .observe_tick(si, ts_ns, st.sigma_60s_bps());
+            }
+        } else {
+            self.storm_shield.flush_symbol_before(si, ts_ns);
+        }
+    }
+
     pub(super) fn log_closed<F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>>(
         v_opt: &mut Option<AblationVaultHub>,
         sr: &SpecRegistry,

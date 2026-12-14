@@ -1162,18 +1162,23 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
 #[test]
 fn test_m3_cycle_v1_v2_isolated_on_standard_12_and_zero_v3_symbols() -> TestResult {
     let reg = active_arm_registry();
-    check(ArmId::ALL.len() == 9 && reg.len() == 9, "must have 9 arms")?;
+    check(
+        ArmId::ALL.len() == 11 && reg.len() == 11,
+        "must have 11 arms",
+    )?;
 
     let expected = [
-        (ArmId::M3Ref, "M3_REF", "M3_Ref"),
-        (ArmId::M3CycleV1, "M3_CYCLE_V1", "M3_CycleV1"),
-        (ArmId::M3CycleV2, "M3_CYCLE_V2", "M3_CycleV2"),
         (ArmId::M1Ref, "M1_REF", "M1_Ref"),
         (ArmId::M1CycleV1, "M1_CYCLE_V1", "M1_CycleV1"),
         (ArmId::M1CycleV2, "M1_CYCLE_V2", "M1_CycleV2"),
+        (ArmId::M1FortressV3, "M1_FORTRESS_V3", "M1_FortressV3"),
+        (ArmId::M3Ref, "M3_REF", "M3_Ref"),
+        (ArmId::M3CycleV1, "M3_CYCLE_V1", "M3_CycleV1"),
+        (ArmId::M3CycleV2, "M3_CYCLE_V2", "M3_CycleV2"),
         (ArmId::M4Ref, "M4_REF", "M4_Ref"),
         (ArmId::M4CycleV1, "M4_CYCLE_V1", "M4_CycleV1"),
         (ArmId::M4CycleV2, "M4_CYCLE_V2", "M4_CycleV2"),
+        (ArmId::M4FortressV3, "M4_FORTRESS_V3", "M4_FortressV3"),
     ];
     for (idx, (id, name, vdir)) in expected.iter().enumerate() {
         let pol = reg[idx];
@@ -1184,10 +1189,12 @@ fn test_m3_cycle_v1_v2_isolated_on_standard_12_and_zero_v3_symbols() -> TestResu
                 && id.as_str() == *name
                 && spec.name == *name
                 && pol.vault_dir_name() == *vdir
-                && !name.contains("V3")
-                && !vdir.contains("V3")
+                && !name.contains("CYCLE_V3")
+                && !vdir.contains("CycleV3")
                 && *name != "M1_CYCLE_V3"
-                && *name != "M4_CYCLE_V3",
+                && *name != "M4_CYCLE_V3"
+                && (!name.starts_with("M3")
+                    || (!name.contains("FORTRESS") && !name.contains("V3"))),
             &format!("arm registry mismatch at {idx}: {spec:?}"),
         )?;
     }
@@ -1316,8 +1323,8 @@ fn test_uniform_tier_naming_36_portfolios_e2e_zero_drift() -> TestResult {
         "CapitalTier Display naming mismatch",
     )?;
     check(
-        (t_crit_holm(327)? - 4.1691).abs() < 0.0002,
-        "t_crit_holm(327) mismatch",
+        (t_crit_holm(329)? - 4.1705).abs() < 0.0002,
+        "t_crit_holm(329) mismatch",
     )?;
 
     let dir = TempDirGuard::new("v41b_cli_36_portfolios")?;
@@ -1415,16 +1422,16 @@ fn test_uniform_tier_naming_36_portfolios_e2e_zero_drift() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_txt)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_txt)?;
     check(
-        cli_sum.m_cum_ref == 327
+        cli_sum.m_cum_ref == 329
             && cli_sum.specs_loaded == 24
-            && cli_sum.portfolios.len() == 36
+            && cli_sum.portfolios.len() == 44
             && cli_sum.global_max_abs_drift_e8 == 0
-            && sum_all.arm_vaults.len() == 9
-            && sum_all.summary.portfolios.len() == 36
+            && sum_all.arm_vaults.len() == 11
+            && sum_all.summary.portfolios.len() == 44
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 36
+            && latest.snapshots.len() == 44
             && latest.global_max_abs_drift_e8 == 0,
-        "36-portfolio CLI / summary_all / latest_state check failed",
+        "44-portfolio CLI / summary_all / latest_state check failed",
     )?;
 
     for arm in ArmId::ALL {
