@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Pre-deployment E2E, anti-cross-contamination, 4 Leyes D, and Chaos certifier for VORTEX-ALFA-4.1.
+"""Pre-deployment E2E, anti-cross-contamination, 4 Leyes D, and Chaos certifier for VORTEX-ALFA-4.2.
 
 Pure Python 3 stdlib (`--full` and `--offline-only`).
-Cleans 100% of temporary directories under %TEMP%/TMPDIR on exit and preserves data_local/audit_v4_*.
+Cleans 100% of temporary directories under %TEMP%/TMPDIR on exit and preserves data_local/audit_v4*.
 """
 
 from __future__ import annotations
@@ -45,15 +45,17 @@ EXPECTED_ARM_VAULTS = {vdir for _, vdir, *_ in V4_ARMS}
 EXPECTED_REF_ARMS = {arm for arm, _, _, _, tr_on, *_ in V4_ARMS if tr_on}
 EXPECTED_CYCLE_ARMS = {arm for arm, _, _, _, tr_on, *_ in V4_ARMS if not tr_on}
 EXPECTED_UNIVERSE_COUNTS = {
-    "M3_Ref": 12,
-    "M3_CycleV1": 12,
-    "M3_CycleV2": 12,
     "M1_Ref": 12,
     "M1_CycleV1": 12,
     "M1_CycleV2": 12,
+    "M1_FortressV3": 12,
+    "M3_Ref": 12,
+    "M3_CycleV1": 12,
+    "M3_CycleV2": 12,
     "M4_Ref": 18,
     "M4_CycleV1": 18,
     "M4_CycleV2": 18,
+    "M4_FortressV3": 18,
 }
 
 
@@ -91,7 +93,7 @@ def _v3_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
 
 
 def _v40_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
-    """Construct purged V4.0 patterns via concatenation to avoid self-matching."""
+    """Construct purged V4.0 / legacy patterns via concatenation to avoid self-matching."""
     specs = (
         ("Micro" + "64", r"\b" + "Micro" + r"64\b"),
         ("Tier" + "500", r"\b" + "Tier" + r"500\b"),
@@ -99,13 +101,30 @@ def _v40_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
         ("M1Cycle" + "V3", r"\b" + "M1Cycle" + r"V3\b"),
         ("M4Cycle" + "V3", r"\b" + "M4Cycle" + r"V3\b"),
         ("CycleFlush" + "V3", r"\b" + "CycleFlush" + r"V3\b"),
-        ("ARM" + "ED", r"\b" + "ARM" + r"ED\b"),
-        ("DIS" + "ARMED", r"\b" + "DIS" + r"ARMED\b"),
+        ("ARM" + "ED", r"\b" + "AR" + r"MED\b"),
+        ("DIS" + "AR" + "MED", r"\b" + "DIS" + "AR" + r"MED\b"),
+        ("Execu" + "tingMaker", r"\b" + "Execu" + r"tingMaker\b"),
         ("EXECUTING_" + "MAKER", r"\b" + "EXECUTING_" + r"MAKER\b"),
+        ("THETA_V3_" + "UNIT_PER_BPS", r"\b" + "THETA_V3_" + r"UNIT_PER_BPS\b"),
         ("entry_" + "freeze", r"\b" + "entry_" + r"freeze\b"),
         ("r_min_" + "pct", r"\b" + "r_min_" + r"pct\b"),
+        ("M2" + "GreenOptSv", r"\b" + "M2" + r"GreenOptSv\b"),
+        ("M0" + "Gen2Sv", r"\b" + "M0" + r"Gen2Sv\b"),
     )
     return tuple((lbl, re.compile(pat)) for lbl, pat in specs)
+
+
+def _hardcode_9x4_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """Construct forbidden 9x4 / 36-portfolio hardcode patterns via concatenation."""
+    specs = (
+        ("9" + "x4", re.compile(r"9\s*[x×]\s*4", re.I)),
+        ("9" + "&times;4", re.compile(r"9&times;4", re.I)),
+        ("9 " + "arms/brazos", re.compile(r"\b9\s+(?:arms|brazos)\b", re.I)),
+        ("9-" + "vault/arm", re.compile(r"\b9-(?:vaults?|arms?)\b", re.I)),
+        ("9 " + "vaults/baules", re.compile(r"\b9\s+(?:vaults?|baules|baúles)\b", re.I)),
+        ("36 " + "portfolios", re.compile(r"\b36\s+(?:portfolios|portafolios)\b", re.I)),
+    )
+    return specs
 
 
 def _find_free_port() -> int:
@@ -263,7 +282,8 @@ def _start_web_proc(vault_dir: Path, port: int) -> tuple[subprocess.Popen[str], 
 
 def _assert_anti_double_count(status_payload: dict[str, Any]) -> None:
     ports = status_payload.get("portfolios") or []
-    assert len(ports) == 36, f"expected 36 portfolios, got {len(ports)}"
+    expected_n = len(V4_ARMS) * len(EXPECTED_TIERS)
+    assert len(ports) == expected_n, f"expected {expected_n} portfolios, got {len(ports)}"
     assert set(status_payload.get("active_tiers") or ()) == set(EXPECTED_TIERS)
     for p in ports:
         op_e8 = int(p["op_wallet_e8"])
@@ -284,27 +304,49 @@ def _validate_vaults(
     expected_syms_present: bool = True,
     require_feeder_status: bool = False,
     check_mid_e8: bool = True,
+    require_market_pulses: bool = False,
+    expect_no_post_close: bool = False,
 ) -> dict[str, Any]:
     sum_all_path = vault_dir / "summary_all.json"
     latest_path = vault_dir / "latest_state.json"
+    market_path = vault_dir / "market_1m.jsonl"
     assert sum_all_path.is_file(), f"missing {sum_all_path}"
     assert latest_path.is_file(), f"missing {latest_path}"
+    assert market_path.is_file(), f"missing {market_path}"
     sum_all = json.loads(sum_all_path.read_text(encoding="utf-8"))
     assert int(sum_all["global_max_abs_drift_e8"]) == 0
     arm_vaults = sum_all.get("arm_vaults") or []
-    assert len(arm_vaults) == 9, f"expected 9 arm_vaults, got {len(arm_vaults)}"
+    assert len(arm_vaults) == len(V4_ARMS) == 11, f"expected 11 arm_vaults, got {len(arm_vaults)}"
 
     actual_dirs = {p.name for p in vault_dir.iterdir() if p.is_dir()}
     assert actual_dirs == EXPECTED_ARM_VAULTS, f"vault dirs mismatch: {actual_dirs}"
 
-    regime_sym_counts: dict[str, int] = {}
+    mkt_lines = [json.loads(ln) for ln in market_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if require_market_pulses:
+        assert len(mkt_lines) > 0, "expected non-empty market_1m.jsonl"
+    mkt_sym_count = 0
+    for mr in mkt_lines:
+        syms = [str(s.get("symbol") or "") for s in (mr.get("symbols") or ())]
+        assert "DECOYUSDT" not in syms, "DECOYUSDT found in market_1m.jsonl"
+        if expected_syms_present and syms:
+            assert len(syms) == 24 and "BTCUSDT" in syms, (
+                f"expected 24 specs (incl. BTCUSDT) in market_1m.jsonl, got {len(syms)}"
+            )
+        if check_mid_e8:
+            for sr in mr.get("symbols") or ():
+                assert sr.get("mid_e8") is not None and int(sr["mid_e8"]) > 0, f"bad mid_e8 in market_1m.jsonl: {sr}"
+                for oh_k in ("open_mid_e8", "high_mid_e8", "low_mid_e8", "close_mid_e8"):
+                    assert sr.get(oh_k) is not None and int(sr[oh_k]) > 0, f"missing {oh_k} in market_1m.jsonl: {sr}"
+        mkt_sym_count = max(mkt_sym_count, len(syms))
+
+    regime_pulses_counts: dict[str, int] = {}
     feeder_counts: dict[str, int] = {}
     post_close_counts: dict[str, int] = {}
     echo_zero_total = 0
 
     for _, vdir, *_ in V4_ARMS:
         vp = vault_dir / vdir
-        for fn in ("trades.jsonl", "events.jsonl", "regime_1m.jsonl", "summary.json"):
+        for fn in ("trades.jsonl", "events.jsonl", "regime_1m.jsonl", "open_snap_15m.jsonl", "summary.json"):
             assert (vp / fn).is_file(), f"missing {vp / fn}"
         arm_sum = json.loads((vp / "summary.json").read_text(encoding="utf-8"))
         assert int(arm_sum["max_abs_drift_e8"]) == 0
@@ -334,27 +376,21 @@ def _validate_vaults(
         assert echo_zero_total == 0, f"echo_zero queue_abort detected in {vdir}"
         if require_feeder_status:
             assert fs_cnt > 0, f"expected feeder_status > 0 in {vdir}"
+        if expect_no_post_close:
+            assert pc_cnt == 0, f"expected 0 post_close_update with --no-post-close-telemetry in {vdir}, got {pc_cnt}"
         feeder_counts[vdir] = fs_cnt
         post_close_counts[vdir] = pc_cnt
 
         reg_lines = [json.loads(ln) for ln in (vp / "regime_1m.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
-        if check_mid_e8:
-            for rr in reg_lines:
-                for sr in rr.get("symbols") or ():
-                    assert sr.get("mid_e8") is not None and int(sr["mid_e8"]) > 0, (
-                        f"missing/non-positive mid_e8 in {vdir}: {sr}"
-                    )
-        if reg_lines:
-            syms = [s["symbol"] for s in (reg_lines[-1].get("symbols") or [])]
-            assert "BTCUSDT" not in syms, f"BTCUSDT found in {vdir} regime_1m"
-            assert "DECOYUSDT" not in syms, f"DECOYUSDT found in {vdir} regime_1m"
-            if expected_syms_present:
-                assert len(syms) == EXPECTED_UNIVERSE_COUNTS[vdir], f"{vdir}: expected {EXPECTED_UNIVERSE_COUNTS[vdir]} symbols, got {len(syms)}"
-            regime_sym_counts[vdir] = len(syms)
+        for rr in reg_lines:
+            assert "symbols" not in rr, f"legacy symbols key found in V4.2 {vdir}/regime_1m.jsonl"
+        regime_pulses_counts[vdir] = len(reg_lines)
 
     return {
         "sum_all": sum_all,
-        "regime_sym_counts": regime_sym_counts,
+        "market_1m_pulses": len(mkt_lines),
+        "market_1m_syms": mkt_sym_count,
+        "regime_pulses_counts": regime_pulses_counts,
         "feeder_status_counts": feeder_counts,
         "post_close_counts": post_close_counts,
         "echo_zero_count": echo_zero_total,
@@ -362,9 +398,9 @@ def _validate_vaults(
 
 
 def run_cert_a() -> dict[str, Any]:
-    """Cert A: Static V3 & V4.0 anti-cross-contamination audit + 4 Leyes D verification."""
-    assert M_CUM_V4 == 327, f"expected M_CUM_V4=327, got {M_CUM_V4}"
-    assert abs(T_CRIT_V4 - 4.1691) < 1e-6, f"expected T_CRIT_V4=4.1691, got {T_CRIT_V4}"
+    """Cert A: Static V3 & V4.0/legacy anti-cross-contamination audit, 0 9x4 hardcodes, & 4 Leyes D."""
+    assert M_CUM_V4 == 329, f"expected M_CUM_V4=329, got {M_CUM_V4}"
+    assert abs(T_CRIT_V4 - 4.1705) < 1e-6, f"expected T_CRIT_V4=4.1705, got {T_CRIT_V4}"
 
     patterns = _v3_patterns()
     v3_hits: list[str] = []
@@ -388,14 +424,14 @@ def run_cert_a() -> dict[str, Any]:
     assert not v3_hits, f"V3 contamination detected: {v3_hits[:10]}"
 
     v40_pats = _v40_patterns()
-    v40_targets = [
-        REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py",
-        REPO_ROOT / "scripts" / "vortex_paper_ablation_web.py",
-        REPO_ROOT / "scripts" / "run_pilot_15m.ps1",
-    ]
-    for sub in ("scripts/web_observatory", "deploy/v4"):
+    v40_targets: list[Path] = []
+    for sub in ("src", "scripts", "deploy/v4"):
+        base = REPO_ROOT / sub
         v40_targets.extend(
-            sorted(p for p in (REPO_ROOT / sub).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+            sorted(
+                p for p in base.rglob("*")
+                if p.is_file() and "__pycache__" not in p.parts and research_dir not in p.parents
+            )
         )
     v40_hits: list[str] = []
     for path in v40_targets:
@@ -405,7 +441,26 @@ def run_cert_a() -> dict[str, Any]:
             for lbl, rx in v40_pats:
                 if rx.search(line):
                     v40_hits.append(f"{rel}:{idx}: {lbl}")
-    assert not v40_hits, f"V4.0 legacy contamination detected: {v40_hits[:10]}"
+    assert not v40_hits, f"V4.0/legacy contamination detected: {v40_hits[:10]}"
+
+    hc_pats = _hardcode_9x4_patterns()
+    hc_targets: list[Path] = [
+        REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py",
+        REPO_ROOT / "scripts" / "vortex_paper_ablation_web.py",
+    ]
+    for sub in ("scripts/web_observatory", "deploy/v4"):
+        hc_targets.extend(
+            sorted(p for p in (REPO_ROOT / sub).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+        )
+    hc_hits: list[str] = []
+    for path in hc_targets:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        for idx, line in enumerate(txt.splitlines(), 1):
+            for lbl, rx in hc_pats:
+                if rx.search(line):
+                    hc_hits.append(f"{rel}:{idx}: {lbl}")
+    assert not hc_hits, f"Hardcoded 9x4/36 references detected: {hc_hits[:10]}"
 
     rs_files = sorted((REPO_ROOT / "src").rglob("*.rs"))
     rs_counts = [(len(p.read_text(encoding="utf-8").splitlines()), p.relative_to(REPO_ROOT).as_posix()) for p in rs_files]
@@ -459,9 +514,10 @@ def run_cert_a() -> dict[str, Any]:
     assert not pycache_dirs, f"__pycache__ directories found: {pycache_dirs}"
 
     dl = REPO_ROOT / "data_local"
+    allowed_dl_prefixes = ("audit_v3_", "audit_v4_", "audit_v41_", "audit_v42_", "vault_v4")
     if dl.exists():
-        audit_dirs = sorted(p.name for p in dl.iterdir() if p.is_dir() and p.name.startswith("audit_v4_"))
-        unexpected = [p.name for p in dl.iterdir() if not p.name.startswith("audit_v4_")]
+        audit_dirs = sorted(p.name for p in dl.iterdir() if p.is_dir() and p.name.startswith(allowed_dl_prefixes))
+        unexpected = [p.name for p in dl.iterdir() if not (p.is_dir() and p.name.startswith(allowed_dl_prefixes))]
     else:
         audit_dirs, unexpected = [], []
     assert not unexpected, f"unexpected items in data_local/: {unexpected}"
@@ -471,6 +527,7 @@ def run_cert_a() -> dict[str, Any]:
         "v3_hits": 0,
         "v40_targets_checked": len(v40_targets),
         "v40_hits": 0,
+        "hardcode_9x4_hits": 0,
         "src_rs_files": len(rs_files),
         "max_rs_lines": max_lines,
         "max_rs_file": max_file,
@@ -485,7 +542,7 @@ def run_cert_a() -> dict[str, Any]:
 
 
 def run_cert_b(smoke_secs: float) -> dict[str, Any]:
-    """Cert B: Live 24-symbol Bybit+Binance smoke capture -> release engine (36p) -> Web :8794 (RSS) -> Telegram Tier100."""
+    """Cert B: Live 24-symbol Bybit+Binance smoke capture -> release engine (44p) -> Web :8794 (RSS) -> Telegram Tier100."""
     bin_path = _release_binary()
     expected_24 = set(feeder.resolve_symbols("v4"))
     assert len(expected_24) == 24
@@ -554,7 +611,7 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
                     str(bin_path), "paper-live-ablation", "--input", "-", "--rtt-ms", "4.0",
                     "--pulse-secs", "60", "--tiers", "100,200,1000,2000",
                     "--vault-dir", str(vault_dir), "--out-jsonl", str(out_jsonl),
-                    "--summary-json", str(sum_json),
+                    "--summary-json", str(sum_json), "--no-post-close-telemetry",
                 ],
                 cwd=str(REPO_ROOT), stdin=stdin_fh, capture_output=True, text=True, timeout=120, check=False,
             )
@@ -562,22 +619,23 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
         summary = json.loads(sum_json.read_text(encoding="utf-8"))
         assert int(summary["specs_loaded"]) == 24
         assert int(summary["malformed_lines"]) == 0
-        assert int(summary["m_cum_ref"]) == M_CUM_V4 == 327
+        assert int(summary["m_cum_ref"]) == M_CUM_V4 == 329
         assert int(summary["global_max_abs_drift_e8"]) == 0
-        assert len(summary["portfolios"]) == 36
-        v_check = _validate_vaults(vault_dir, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True)
+        assert len(summary["portfolios"]) == 44
+        v_check = _validate_vaults(vault_dir, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True, require_market_pulses=True, expect_no_post_close=True)
 
         port = _find_free_port()
         web_proc, base_url = _start_web_proc(vault_dir, port)
         try:
-            for route in ("/", "/legacy", "/health", "/api/status", "/api/audit", "/api/audit?format=text"):
+            for route in ("/", "/matrix", "/legacy", "/health", "/api/status", "/api/audit", "/api/audit?format=text"):
                 code, _, _ = _http_get(base_url, route)
                 assert code == 200, f"GET {route} returned {code}"
             status = json.loads(_http_get(base_url, "/api/status")[2])
             assert status["status"] == "FINAL_SUMMARY"
-            assert int(status["m_cum"]) == 327 and abs(float(status["t_crit"]) - 4.1691) < 1e-6
-            assert "goal_100_to_150" in status and len(status["goal_100_to_150"]["arms"]) == 9
+            assert int(status["m_cum"]) == 329 and abs(float(status["t_crit"]) - 4.1705) < 1e-6
+            assert "goal_100_to_150" in status and len(status["goal_100_to_150"]["arms"]) == 11
             assert status["feeder_health"]["events_count"] > 0
+            assert status["mid_e8_coverage"]["source"] == "market_1m.jsonl"
             assert status["mid_e8_coverage"]["coverage_pct"] == 100.0
             _assert_anti_double_count(status)
             for arm, *_ in V4_ARMS:
@@ -634,7 +692,8 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
             "engine_events": summary["events_total"],
             "portfolios": len(summary["portfolios"]),
             "m_cum_ref": summary["m_cum_ref"],
-            "regime_sym_counts": v_check["regime_sym_counts"],
+            "market_1m_pulses": v_check["market_1m_pulses"],
+            "regime_pulses_counts": v_check["regime_pulses_counts"],
             "feeder_status_vault_min": min(v_check["feeder_status_counts"].values()),
             "post_close_events_total": sum(v_check["post_close_counts"].values()),
             "echo_zero_count": v_check["echo_zero_count"],
@@ -722,26 +781,28 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         p1 = subprocess.run(
             [str(bin_path), "paper-live-ablation", "--input", str(tape_p), "--rtt-ms", "4.0", "--pulse-secs", "30",
              "--tiers", "100,200,1000,2000", "--vault-dir", str(vault_d), "--out-jsonl", str(ev_p),
-             "--summary-json", str(sum_p)],
+             "--summary-json", str(sum_p), "--no-post-close-telemetry"],
             cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=60, check=False,
         )
         assert p1.returncode == 0, f"Chaos 1 failed rc={p1.returncode}: {p1.stderr}"
         s1 = json.loads(sum_p.read_text(encoding="utf-8"))
         assert int(s1["malformed_lines"]) == len(bad_lines)
-        assert int(s1["m_cum_ref"]) == 327
-        assert len(s1["portfolios"]) == 36
+        assert int(s1["m_cum_ref"]) == 329
+        assert len(s1["portfolios"]) == 44
         assert int(s1["global_max_abs_drift_e8"]) == 0
-        v1 = _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True)
+        v1 = _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True, require_market_pulses=True, expect_no_post_close=True)
         c1_res = {
             "rc": p1.returncode,
             "malformed_lines": s1["malformed_lines"],
             "portfolios": len(s1["portfolios"]),
+            "market_1m_pulses": v1["market_1m_pulses"],
+            "post_close_total": sum(v1["post_close_counts"].values()),
             "drift_e8": s1["global_max_abs_drift_e8"],
             "echo_zero": v1["echo_zero_count"],
             "decoy_btc_trades": 0,
         }
 
-    # Chaos 2: Abrupt EOF with open positions simultaneously in 3 Ref AND 6 Cycle arms (reading vault/<arm>/trades.jsonl)
+    # Chaos 2: Abrupt EOF with open positions simultaneously in 3 Ref AND 8 Cycle/Fortress arms (reading vault/<arm>/trades.jsonl)
     with tempfile.TemporaryDirectory(prefix="va4_chaos2_") as tmp:
         tdir = Path(tmp)
         tape_p, vault_d = tdir / "chaos2.ndjson", tdir / "vault"
@@ -762,7 +823,7 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         assert p2.returncode == 0, f"Chaos 2 failed rc={p2.returncode}: {p2.stderr}"
         s2 = json.loads(sum_p.read_text(encoding="utf-8"))
         assert int(s2["global_max_abs_drift_e8"]) == 0
-        assert len(s2["portfolios"]) == 36
+        assert len(s2["portfolios"]) == 44
         assert all(int(p["active_slots"]) == 0 for p in s2["portfolios"]), "open positions left after EOF!"
         eof_arms: Counter[str] = Counter()
         for arm, vdir, *_ in V4_ARMS:
@@ -773,8 +834,8 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
                         eof_arms[arm] += 1
         assert EXPECTED_REF_ARMS.issubset(eof_arms.keys()), f"missing EOF closes on Ref arms: {eof_arms}"
         assert EXPECTED_CYCLE_ARMS.issubset(eof_arms.keys()), f"missing EOF closes on Cycle arms: {eof_arms}"
-        assert len(eof_arms) == 9, f"expected 9/9 arms with EndOfStreamMtm, got {eof_arms}"
-        _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True)
+        assert len(eof_arms) == 11, f"expected 11/11 arms with EndOfStreamMtm, got {eof_arms}"
+        _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True, require_market_pulses=False, expect_no_post_close=False)
         c2_res = {
             "rc": p2.returncode,
             "eof_closes_total": sum(eof_arms.values()),
@@ -811,10 +872,13 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 
         def http_worker(wid: int) -> None:
             routes = (
+                "/",
+                "/matrix",
+                "/legacy",
                 "/api/status",
                 "/api/audit",
-                "/api/vault/M1CycleV1/trades?tier=Tier100",
-                "/api/klines?symbol=SOLUSDT&interval=5m&arm=M1CycleV1&tier=Tier100",
+                "/api/vault/M1FortressV3/trades?tier=Tier100",
+                "/api/klines?symbol=SOLUSDT&interval=5m&arm=M1FortressV3&tier=Tier100",
             )
             idx = wid
             while not stop_ev.is_set():
@@ -825,7 +889,7 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
                     if code != 200:
                         with lock:
                             errors.append(f"HTTP {code} on {r}")
-                    else:
+                    elif r.startswith("/api/"):
                         json.loads(body)
                     with lock:
                         http_reqs[0] += 1
@@ -855,7 +919,7 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         eng_proc = subprocess.Popen(
             [str(bin_path), "paper-live-ablation", "--input", "-", "--rtt-ms", "4.0", "--pulse-secs", "1",
              "--tiers", "100,200,1000,2000", "--vault-dir", str(vault_d), "--out-jsonl", str(ev_p),
-             "--summary-json", str(sum_p)],
+             "--summary-json", str(sum_p), "--no-post-close-telemetry"],
             cwd=str(REPO_ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         try:
@@ -886,17 +950,25 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
                     for f in futs:
                         f.result(timeout=25)
             assert not errors, f"Chaos 3 concurrent errors: {errors[:5]}"
+            for route in ("/", "/matrix", "/legacy", "/api/status"):
+                r_code, _, _ = _http_get(base_url, route)
+                assert r_code == 200, f"Chaos 3 final GET {route} returned {r_code}"
             fin = json.loads(_http_get(base_url, "/api/status")[2])
-            assert fin["status"] == "FINAL_SUMMARY" and int(fin["global_max_abs_drift_e8"]) == 0
+            assert fin["status"] == "FINAL_SUMMARY" and int(fin["m_cum"]) == 329 and int(fin["global_max_abs_drift_e8"]) == 0
+            assert int(fin["post_close_summary"]["total"]) == 0
+            assert fin["mid_e8_coverage"]["source"] == "market_1m.jsonl"
             _assert_anti_double_count(fin)
-            _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True)
+            _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True, require_market_pulses=True, expect_no_post_close=True)
             c3_res = {
                 "rc": 0,
                 "http_requests": http_reqs[0],
                 "tg_polls": tg_runs[0],
                 "errors": 0,
                 "final_status": fin["status"],
+                "m_cum": fin["m_cum"],
                 "portfolios": len(fin["portfolios"]),
+                "post_close_total": fin["post_close_summary"]["total"],
+                "mid_source": fin["mid_e8_coverage"]["source"],
                 "drift_e8": 0,
             }
         finally:
@@ -933,7 +1005,7 @@ def run_cert_c() -> dict[str, Any]:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4.1 Pre-Deployment E2E + Chaos Certifier")
+    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4.2 Pre-Deployment E2E + Chaos Certifier")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--full", action="store_true", help="Run Cert A + live Cert B (180s) + Cert C (Chaos 1-4)")
     mode.add_argument("--offline-only", action="store_true", help="Run offline Cert A + Cert C (Chaos 1-4) only")

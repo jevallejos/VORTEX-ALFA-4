@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Offline E2E integration & contract verification suite for VORTEX-ALFA-4.1.
+"""Offline E2E integration & contract verification suite for VORTEX-ALFA-4.2.
 
 Verifies:
 - 24-symbol live_feeder_bybit.py parity (--universe v13 / --universe v4 == union + BTCUSDT)
 - 10-topic Bybit subscription chunking, 1000PEPEUSDT sub-cent E8 precision, reconnect rollover
-- deploy/v4/ scripts & systemd hardening (bash -n, --dry-run --skip-build, :8794, Tier100 tg, 100,200,1000,2000)
-- Zero hardcoded secrets, legacy -tg tokens, or purged V4.0 tokens across V4.1 runtime surface
+- deploy/v4/ scripts & systemd hardening (bash -n, --dry-run --skip-build, :8794, /matrix, Tier100 tg,
+  100,200,1000,2000, VORTEX_POST_CLOSE_TELEMETRY=0 -> --no-post-close-telemetry, 44 Portfolios / 11 Vaults)
+- Zero hardcoded secrets, legacy -tg tokens, 9x4 hardcodes, or purged V4.0/legacy tokens
 - Release binary E2E (target/release/vortex-alfa(.exe) --tiers 100,200,1000,2000 --vault-dir <tmp>)
 
 Pure Python 3 stdlib (`unittest`). Zero network calls.
@@ -114,17 +115,27 @@ def _make_24_symbol_tape() -> list[dict]:
             }
         )
 
-    events.append(
-        {
-            "type": "OracleBbo",
-            "recv_ns": 1_000_000_000,
-            "exch_ns": 1_000_000_000,
-            "symbol": "BTCUSDT",
-            "bid_e8": 50_000 * E8,
-            "ask_e8": 50_001 * E8,
-            "bid_qty_e8": E8,
-            "ask_qty_e8": E8,
-        }
+    events.extend(
+        [
+            {
+                "type": "OracleBbo",
+                "recv_ns": 1_000_000_000,
+                "exch_ns": 1_000_000_000,
+                "symbol": "BTCUSDT",
+                "bid_e8": 50_000 * E8,
+                "ask_e8": 50_001 * E8,
+                "bid_qty_e8": E8,
+                "ask_qty_e8": E8,
+            },
+            {
+                "type": "BookL2",
+                "recv_ns": 1_000_000_000,
+                "exch_ns": 1_000_000_000,
+                "symbol": "BTCUSDT",
+                "bids": [[50_000 * E8, E8]],
+                "asks": [[50_001 * E8, E8]],
+            },
+        ]
     )
 
     active_specs = [
@@ -564,7 +575,8 @@ class TestV4Integration(unittest.TestCase):
 
         svc_168 = contents["vortex-alfa4-168h.service"]
         for req in (
-            "36 Portfolios, 9 Vaults",
+            "44 Portfolios, 11 Vaults",
+            "market_1m.jsonl",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "MemoryHigh=640M",
             "MemoryMax=1024M",
@@ -578,6 +590,7 @@ class TestV4Integration(unittest.TestCase):
 
         svc_web = contents["vortex-alfa4-web.service"]
         for req in (
+            "/matrix",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "VORTEX_WEB_PORT=8794",
             "VORTEX_VAULT_DIR=data_local/vault_v4_168h",
@@ -590,6 +603,7 @@ class TestV4Integration(unittest.TestCase):
 
         svc_tg = contents["vortex-alfa4-tg.service"]
         for req in (
+            "11 Vaults",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env",
             "MemoryHigh=96M",
@@ -614,7 +628,10 @@ class TestV4Integration(unittest.TestCase):
         inst_sh = contents["install_v4_tokio.sh"]
         for req in (
             "sniper-tokio-4",
-            "36 Portfolios",
+            "44 Portfolios",
+            "11 Vaults",
+            "market_1m.jsonl",
+            "/matrix",
             "vortex-alfa4-168h.service",
             "vortex-alfa4-web.service",
             "vortex-alfa4-tg.service",
@@ -634,6 +651,8 @@ class TestV4Integration(unittest.TestCase):
 
         run_168 = contents["run_v4_168h.sh"]
         self.assertIn('TIERS="${VORTEX_TIERS:-100,200,1000,2000}"', run_168)
+        self.assertIn('POST_CLOSE_TELEMETRY="${VORTEX_POST_CLOSE_TELEMETRY:-0}"', run_168)
+        self.assertIn("--no-post-close-telemetry", run_168)
         self.assertIn("data_local/vault_v4_168h", run_168)
         self.assertIn("--tiers", run_168)
         self.assertIn("--out-jsonl /dev/null", run_168)
@@ -645,6 +664,7 @@ class TestV4Integration(unittest.TestCase):
 
         run_web = contents["run_v4_web.sh"]
         self.assertIn("8794", run_web)
+        self.assertIn("44 Portfolios", run_web)
         self.assertIn("data_local/vault_v4_168h", run_web)
         self.assertIn("--vault-dir", run_web)
         self.assertIn('EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-}"', run_web)
@@ -720,17 +740,20 @@ class TestV4Integration(unittest.TestCase):
                 "M1Cycle" + "V3",
                 "M4Cycle" + "V3",
                 "CycleFlush" + "V3",
-                "ARM" + "ED",
-                "DIS" + "ARMED",
+                "AR" + "MED",
+                "DIS" + "AR" + "MED",
+                "Execu" + "tingMaker",
                 "EXECUTING_" + "MAKER",
+                "THETA_V3_" + "UNIT_PER_BPS",
                 "entry_" + "freeze",
                 "r_min_" + "pct",
+                "M2" + "GreenOptSv",
+                "M0" + "Gen2Sv",
             )
         )
         v40_targets = [
             REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py",
             REPO_ROOT / "scripts" / "vortex_paper_ablation_web.py",
-            REPO_ROOT / "scripts" / "run_pilot_15m.ps1",
         ]
         for sub in ("scripts/web_observatory", "deploy/v4"):
             v40_targets.extend(
@@ -745,6 +768,21 @@ class TestV4Integration(unittest.TestCase):
                     v40_hits.append(f"{rel}:{pat.pattern}")
         self.assertEqual(v40_hits, [], msg=f"purged V4.0 legacy tokens found: {v40_hits}")
 
+        hc_pats = (
+            re.compile(r"9\s*[x×]\s*4", re.I),
+            re.compile(r"9&times;4", re.I),
+            re.compile(r"\b9\s+(?:arms|brazos|vaults|baules|baúles)\b", re.I),
+            re.compile(r"\b36\s+(?:portfolios|portafolios)\b", re.I),
+        )
+        hc_hits: list[str] = []
+        for path in v40_targets:
+            txt = path.read_text(encoding="utf-8", errors="replace")
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            for pat in hc_pats:
+                if pat.search(txt):
+                    hc_hits.append(f"{rel}:{pat.pattern}")
+        self.assertEqual(hc_hits, [], msg=f"hardcoded 9x4/36 references found: {hc_hits}")
+
         tg_script = REPO_ROOT / "scripts" / "vortex_alfa4_telegram.py"
         self.assertTrue(tg_script.is_file())
         tg_txt = tg_script.read_text(encoding="utf-8")
@@ -755,7 +793,7 @@ class TestV4Integration(unittest.TestCase):
         vault_store_txt = (REPO_ROOT / "scripts" / "web_observatory" / "vault_store.py").read_text(encoding="utf-8")
         self.assertIn("vortex-alfa4-tg.service", vault_store_txt)
 
-    def test_release_binary_24_sym_9_arm_9_vault_36_portfolio_e2e(self) -> None:
+    def test_release_binary_24_sym_11_arm_11_vault_44_portfolio_e2e(self) -> None:
         bin_path = _release_binary()
         tape_events = _make_24_symbol_tape()
 
@@ -788,6 +826,7 @@ class TestV4Integration(unittest.TestCase):
                     str(out_p),
                     "--summary-json",
                     str(sum_p),
+                    "--no-post-close-telemetry",
                 ],
                 cwd=str(REPO_ROOT),
                 capture_output=True,
@@ -801,43 +840,58 @@ class TestV4Integration(unittest.TestCase):
             self.assertEqual(summary["malformed_lines"], 0)
             self.assertEqual(summary["specs_loaded"], 24)
             self.assertEqual(summary["m_cum_ref"], M_CUM_V4)
-            self.assertEqual(M_CUM_V4, 327)
+            self.assertEqual(M_CUM_V4, 329)
             self.assertEqual(summary["global_max_abs_drift_e8"], 0)
 
             ports = summary["portfolios"]
-            self.assertEqual(len(ports), 36)
+            self.assertEqual(len(ports), 44)
             expected_arms = {arm for arm, *_ in V4_ARMS}
             expected_tiers = {"Tier100", "Tier200", "Tier1000", "Tier2000"}
             self.assertEqual({p["arm"] for p in ports}, expected_arms)
             self.assertEqual({p["tier"] for p in ports}, expected_tiers)
             diff_keys = (
-                "m3_v1_minus_m3_ref",
-                "m3_v2_minus_m3_ref",
                 "m1_v1_minus_m1_ref",
                 "m1_v2_minus_m1_ref",
+                "m1_fortress_v3_minus_m1_ref",
+                "m1_fortress_v3_minus_m1_v1",
+                "m3_v1_minus_m3_ref",
+                "m3_v2_minus_m3_ref",
                 "m4_v1_minus_m4_ref",
                 "m4_v2_minus_m4_ref",
+                "m4_fortress_v3_minus_m4_ref",
+                "m4_fortress_v3_minus_m4_v1",
                 "m1_ref_minus_m3_ref",
                 "m4_ref_minus_m3_ref",
             )
-            self.assertEqual(len(CAUSAL_DIFF_PAIRS), 8)
+            self.assertEqual(len(CAUSAL_DIFF_PAIRS), 12)
             for dk in diff_keys:
                 self.assertIn(dk, summary)
                 self.assertEqual(len(summary[dk]), 4, msg=f"expected 4 tiers in {dk}")
 
             sum_all_p = vault_dir / "summary_all.json"
             latest_p = vault_dir / "latest_state.json"
+            market_p = vault_dir / "market_1m.jsonl"
             self.assertTrue(sum_all_p.is_file())
             self.assertTrue(latest_p.is_file())
+            self.assertTrue(market_p.is_file())
             sum_all = json.loads(sum_all_p.read_text(encoding="utf-8"))
             self.assertEqual(sum_all["global_max_abs_drift_e8"], 0)
-            self.assertEqual(len(sum_all["arm_vaults"]), 9)
+            self.assertEqual(len(sum_all["arm_vaults"]), 11)
+
+            mkt_rows = [json.loads(ln) for ln in market_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertGreater(len(mkt_rows), 0, msg="expected non-empty root market_1m.jsonl")
+            for mr in mkt_rows:
+                for sr in mr.get("symbols") or ():
+                    self.assertIsNotNone(sr.get("mid_e8"))
+                    self.assertGreater(int(sr["mid_e8"]), 0)
+                    for oh_k in ("open_mid_e8", "high_mid_e8", "low_mid_e8", "close_mid_e8"):
+                        self.assertGreater(int(sr[oh_k]), 0)
 
             total_post_close = 0
             for arm, vdir_name, *_ in V4_ARMS:
                 vpath = vault_dir / vdir_name
                 self.assertTrue(vpath.is_dir(), msg=f"missing vault dir for {arm}: {vpath}")
-                for fname in ("summary.json", "trades.jsonl", "events.jsonl", "regime_1m.jsonl"):
+                for fname in ("summary.json", "trades.jsonl", "events.jsonl", "regime_1m.jsonl", "open_snap_15m.jsonl"):
                     self.assertTrue((vpath / fname).is_file(), msg=f"missing {fname} in {vpath}")
                 arm_sum = json.loads((vpath / "summary.json").read_text(encoding="utf-8"))
                 self.assertEqual(arm_sum["arm"], arm)
@@ -851,9 +905,7 @@ class TestV4Integration(unittest.TestCase):
                 ]
                 self.assertGreater(len(reg_rows), 0, msg=f"empty regime_1m.jsonl in {vdir_name}")
                 for rr in reg_rows:
-                    for sr in rr.get("symbols") or ():
-                        self.assertIsNotNone(sr.get("mid_e8"), msg=f"null mid_e8 in {vdir_name}: {sr}")
-                        self.assertGreater(int(sr["mid_e8"]), 0)
+                    self.assertNotIn("symbols", rr, msg=f"unexpected symbols in V4.2 {vdir_name}/regime_1m.jsonl")
 
                 ev_rows = [
                     json.loads(ln)
@@ -869,7 +921,7 @@ class TestV4Integration(unittest.TestCase):
                 self.assertGreater(len(feeder_ev), 0, msg=f"expected feeder_status in {vdir_name}")
                 self.assertEqual(echo_zero, [], msg=f"echo_zero queue_abort found in {vdir_name}")
                 total_post_close += len(pc_ev)
-            self.assertGreater(total_post_close, 0, msg="expected post_close_update events after TP closes")
+            self.assertEqual(total_post_close, 0, msg="expected 0 post_close_update with --no-post-close-telemetry")
 
 
 if __name__ == "__main__":

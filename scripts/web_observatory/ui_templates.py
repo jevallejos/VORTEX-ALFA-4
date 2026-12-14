@@ -1,4 +1,4 @@
-"""Standalone offline HTML templates for / (5-tab V4.1 Cycle-Flush observatory) and /legacy."""
+"""Standalone offline HTML templates for / (5-tab V4.2 Cycle-Flush & Fortress V3 observatory) and /legacy."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _time_progress_bar() -> str:
         '<section class="time-panel" aria-label="Avance temporal piloto 168 horas">\n'
         '  <div class="time-head">\n'
         '    <div class="time-title-row">\n'
-        '      <span class="time-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.1</span>\n'
+        '      <span class="time-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.2</span>\n'
         '      <span id="timeMilestone" class="badge b-warn" role="status" aria-live="polite">'
         'LOCKED_24H (esperando datos)</span>\n'
         '    </div>\n'
@@ -77,17 +77,15 @@ def _audit_box() -> str:
 
 
 def render_dashboard_html() -> str:
-    """Return full standalone offline HTML for the 5-tab V4.1 Cycle-Flush observatory (/)."""
+    """Return full standalone offline HTML for the 5-tab V4.2 Cycle-Flush & Fortress V3 observatory (/)."""
     tier_opts = _options(_DEFAULT_TIERS, "Tier100")
     arm_opts = _options(_ARMS, "M1CycleV1")
-    hm_cols = "".join(
-        f'<th scope="col" class="hm-th">{t} <span class="hm-th-cap">({_TIER_LBL_MAP[t].split(" ")[0]})</span></th>'
-        for t in V4_DEFAULT_TIERS
-    )
-    body = f"""{_head("VORTEX-ALFA-4.1 // Observatorio Forense de Ciclos (:8794)")}
+    n_arms = len(_ARMS)
+    n_tiers = len(_DEFAULT_TIERS)
+    body = f"""{_head("VORTEX-ALFA-4.2 // Observatorio Forense de Ciclos (:8794)")}
 <header class="topbar">
   <div class="brand">
-    <h1>VORTEX-ALFA-4.1 // OBSERVATORIO FORENSE DE CICLOS :8794</h1>
+    <h1>VORTEX-ALFA-4.2 // OBSERVATORIO FORENSE DE CICLOS :8794</h1>
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
@@ -101,6 +99,7 @@ def render_dashboard_html() -> str:
     <label class="ctrl-lbl" for="gArm">Brazo de Detalle:
       <select id="gArm">{arm_opts}</select>
     </label>
+    <button type="button" class="btn-matrix" onclick="openMatrixWindow()">Matriz de Mando ↗</button>
     <button type="button" id="btnRefresh">Actualizar</button>
     <button type="button" id="btnAuto" class="btn-ok" aria-pressed="true">Auto 5s: ON</button>
     <button type="button" id="btnAudit" class="btn-primary">Copiar Auditoria</button>
@@ -111,7 +110,7 @@ def render_dashboard_html() -> str:
 {_time_progress_bar()}{_audit_box()}
 <main id="mainContent">
   <div role="tablist" aria-label="Vistas del Observatorio Forense" class="tablist">
-    <button type="button" role="tab" id="t-tab1" aria-selected="true" tabindex="0" data-tab="tab1">1. Centro de Mando (9 Brazos)</button>
+    <button type="button" role="tab" id="t-tab1" aria-selected="true" tabindex="0" data-tab="tab1">1. Centro de Mando (<span id="tab1ArmCnt">{n_arms}</span> Brazos)</button>
     <button type="button" role="tab" id="t-tab2" aria-selected="false" tabindex="-1" data-tab="tab2">2. Velas OHLC y Posiciones</button>
     <button type="button" role="tab" id="t-tab3" aria-selected="false" tabindex="-1" data-tab="tab3">3. Ciclos Flush, Tesoreria A+ y Poda</button>
     <button type="button" role="tab" id="t-tab4" aria-selected="false" tabindex="-1" data-tab="tab4">4. Trades y Capacidad FIFO</button>
@@ -119,40 +118,29 @@ def render_dashboard_html() -> str:
   </div>
 
   <section role="tabpanel" id="p-tab1" aria-labelledby="t-tab1">
-    <div class="card-sec">
-      <div class="sec-head">
+    <div class="card-sec matrix-cta">
+      <div class="sec-head" style="margin-bottom:0">
         <div>
-          <h2>Matriz de Mando 9&times;4 (9 Brazos &times; Tiers Activos)</h2>
-          <div class="hm-legend">
-            <span class="lg-item"><span class="lg-dot" style="background:rgba(16,185,129,0.55)"></span>MTM% +</span>
-            <span class="lg-item"><span class="lg-dot" style="background:rgba(239,68,68,0.55)"></span>MTM% -</span>
-            <span>uPnL/Neto: <span class="pos">&le;15%</span> / <span class="warn">15-35%</span> / <span class="neg">&gt;35%</span></span>
-            <span class="lg-item"><span class="lg-dot" style="border:1.5px solid #38bdf8"></span>Activa</span>
-            <span class="lg-item"><span class="lg-dot" style="background:#f87171"></span>Liq &gt; 0</span>
-          </div>
+          <h2>Matriz de Mando <span id="t1MatrixDim">{n_arms}&times;{n_tiers}</span> en Ventana Dedicada</h2>
+          <div class="sub">Vista fullscreen 100vw &times; 100vh en orden M1 &rarr; M3 &rarr; M4 con % Cap, VaultLocked, r%/&theta;% y vetos A2.4 StormShield</div>
         </div>
-        <span class="sub">Clic en cualquier celda selecciona (Brazo, Capital)</span>
-      </div>
-      <div tabindex="0" role="region" aria-label="Matriz de mando 9x4 de rentabilidad MTM y riesgo" class="table-wrap hm-wrap">
-        <table class="hm-table">
-          <thead><tr id="hmHead"><th scope="col" class="l">Brazo / Univ</th>{hm_cols}</tr></thead>
-          <tbody id="hmBody"></tbody>
-        </table>
+        <button type="button" class="btn-matrix" onclick="openMatrixWindow()">Matriz de Mando ↗</button>
       </div>
     </div>
     <div class="card-sec">
       <div class="sec-head">
-        <h2>Comparativa 9 Brazos Independientes &mdash; <span id="t1CapLbl">Tier100 ($100)</span></h2>
+        <h2>Comparativa <span id="t1ArmCnt">{n_arms}</span> Brazos Independientes &mdash; <span id="t1CapLbl">Tier100 ($100)</span></h2>
         <span class="sub">Clic en una fila para seleccionar ese brazo</span>
       </div>
-      <div tabindex="0" role="region" aria-label="Tabla de 9 brazos por capital" class="table-wrap">
+      <div tabindex="0" role="region" aria-label="Tabla comparativa de brazos por capital" class="table-wrap">
         <table>
           <thead><tr>
             <th scope="col" class="l">Brazo</th><th scope="col" class="l">Variante</th><th scope="col">OpWallet ($)</th><th scope="col">VaultLocked ($)</th>
             <th scope="col">uPnL ($ / % Cap)</th><th scope="col">E_total_MTM ($ / %)</th><th scope="col">Neto Realizado ($)</th>
             <th scope="col" title="|uPnL| / Neto Realizado cuando uPnL &lt; 0">uPnL / Neto</th>
             <th scope="col">Trades</th><th scope="col">WinRate</th><th scope="col">Liq</th>
-            <th scope="col">Slots (L/S)</th><th scope="col" title="Vetos VolCap sigma&gt;120">VolCap</th><th scope="col">Drift</th>
+            <th scope="col">Slots (L/S)</th><th scope="col" title="Vetos VolCap sigma&gt;120">VolCap</th>
+            <th scope="col" title="Vetos Fortress A2.4 StormShield">A2.4</th><th scope="col">Drift</th>
           </tr></thead>
           <tbody id="armsBody"></tbody>
         </table>
@@ -176,11 +164,11 @@ def render_dashboard_html() -> str:
       </div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Diferenciales Causales (8 Pares V4.1)</h2><span class="sub">Efecto marginal sobre el capital seleccionado</span></div>
+      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">12</span> Pares V4.2)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M1 &rarr; M3 &rarr; M4)</span></div>
       <div class="grid-4" id="diffCards"></div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Resumen Meta $100 &rarr; $150 (9 Brazos en Tier100)</h2><span class="sub">Clic en tarjeta para abrir Tab 5</span></div>
+      <div class="sec-head"><h2>Resumen Meta $100 &rarr; $150 (<span id="t1GoalCnt">{n_arms}</span> Brazos en Tier100)</h2><span class="sub">Clic en tarjeta para abrir Tab 5</span></div>
       <div class="grid-5" id="goalStrip"></div>
     </div>
   </section>
@@ -203,7 +191,7 @@ def render_dashboard_html() -> str:
     <div class="card-sec">
       <div class="sec-head">
         <h2>Posiciones Abiertas (<span id="openCnt">0</span>)</h2>
-        <span class="sub">Clic en fila para enfocar el grafico | % Precio = nocional, % ROI 5x = margen</span>
+        <span class="sub">Clic en fila para enfocar el grafico | % Cap = uPnL/W_op, % Precio = nocional, % ROI 5x = margen</span>
       </div>
       <div tabindex="0" role="region" aria-label="Posiciones abiertas del brazo y capital" class="table-wrap">
         <table>
@@ -211,6 +199,7 @@ def render_dashboard_html() -> str:
             <th scope="col" class="l">Par</th><th scope="col" class="l">Lado</th><th scope="col">Qty</th>
             <th scope="col">Entry</th><th scope="col">Mark</th><th scope="col">TP</th><th scope="col">Liq</th>
             <th scope="col">Dist. Liq %</th><th scope="col">uPnL ($)</th>
+            <th scope="col" title="uPnL ($) / W_op operativo">% Cap</th>
             <th scope="col" title="Retorno porcentual sobre nocional">% Precio</th>
             <th scope="col" title="Retorno porcentual sobre margen aislado 5x">% ROI 5x</th>
             <th scope="col">Fill %</th><th scope="col">MAE bps</th><th scope="col">Edad</th><th scope="col" class="l">Poda</th>
@@ -312,10 +301,10 @@ def render_legacy_html() -> str:
     """Return full standalone offline HTML for the compact /legacy classic view."""
     tier_opts = _options(_DEFAULT_TIERS, "Tier100")
     arm_opts = _options(_ARMS, "M1CycleV1")
-    body = f"""{_head("VORTEX-ALFA-4.1 // Vista Clasica /legacy")}
+    body = f"""{_head("VORTEX-ALFA-4.2 // Vista Clasica /legacy")}
 <header class="topbar">
   <div class="brand">
-    <h1>VORTEX-ALFA-4.1 // VISTA CLASICA (/legacy)</h1>
+    <h1>VORTEX-ALFA-4.2 // VISTA CLASICA (/legacy)</h1>
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
@@ -323,6 +312,7 @@ def render_legacy_html() -> str:
     </div>
   </div>
   <div class="controls">
+    <button type="button" class="btn-matrix" onclick="openMatrixWindow()">Matriz de Mando ↗</button>
     <a class="btn btn-alt" href="/">Observatorio 5 Tabs /</a>
     <button type="button" id="btnAudit" class="btn-primary">Copiar Auditoria</button>
     <button type="button" id="btnToggleAudit">Ver Reporte</button>
@@ -344,13 +334,14 @@ def render_legacy_html() -> str:
     <div class="grid-kpis" id="legKpis"></div>
   </div>
   <div class="card-sec">
-    <div class="sec-head"><h2>Posiciones Abiertas (<span id="openCnt">0</span>)</h2><span class="sub">Dual uPnL: $ + % Precio + % ROI 5x</span></div>
+    <div class="sec-head"><h2>Posiciones Abiertas (<span id="openCnt">0</span>)</h2><span class="sub">uPnL ($) + % Cap + % Precio + % ROI 5x</span></div>
     <div tabindex="0" role="region" aria-label="Posiciones abiertas en vista clasica" class="table-wrap short">
       <table>
         <thead><tr>
           <th scope="col" class="l">Par</th><th scope="col" class="l">Lado</th><th scope="col">Qty</th>
           <th scope="col">Entry</th><th scope="col">Mark</th><th scope="col">TP</th><th scope="col">Liq</th>
           <th scope="col">Dist. Liq %</th><th scope="col">uPnL ($)</th>
+          <th scope="col" title="uPnL ($) / W_op operativo">% Cap</th>
           <th scope="col">% Precio</th><th scope="col">% ROI 5x</th>
           <th scope="col">Fill %</th><th scope="col">Edad</th><th scope="col" class="l">Poda</th>
         </tr></thead>

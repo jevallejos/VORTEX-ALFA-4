@@ -1,18 +1,20 @@
-"""Pure offline HTML5 <canvas> chart engine for V4.1 OHLC, FIFO capacity, and $100->$150 curves."""
+"""Pure offline HTML5 <canvas> chart engine for V4.2 OHLC, FIFO capacity, and $100->$150 curves."""
 
 from __future__ import annotations
 
 CHARTS_JS: str = r"""
 const ARM_COLORS = {
-  M3Ref: "#94a3b8",
-  M3CycleV1: "#60a5fa",
-  M3CycleV2: "#22d3ee",
   M1Ref: "#38bdf8",
   M1CycleV1: "#f59e0b",
   M1CycleV2: "#10b981",
+  M1FortressV3: "#eab308",
+  M3Ref: "#94a3b8",
+  M3CycleV1: "#60a5fa",
+  M3CycleV2: "#22d3ee",
   M4Ref: "#a78bfa",
   M4CycleV1: "#f472b6",
   M4CycleV2: "#2dd4bf",
+  M4FortressV3: "#fb7185",
 };
 function prepCanvas(canvas) {
   if (!canvas) return null;
@@ -318,7 +320,7 @@ function drawGoalSeriesChart(canvas, goalData) {
     maxPts = Math.max(maxPts, pts.length);
     return { arm: a.arm, short: a.short || a.arm.slice(0, 2), pts, cur: Number(a.current_e_mtm_usd ?? startUsd) };
   });
-  const pad = { l: 58, r: 84, t: seriesList.length > 5 ? 50 : 32, b: 26 };
+  const pad = { l: 58, r: 84, t: seriesList.length > 8 ? 68 : (seriesList.length > 5 ? 50 : 32), b: 26 };
   const pw = Math.max(100, w - pad.l - pad.r), ph = Math.max(80, h - pad.t - pad.b);
   const yOf = (v) => pad.t + (1 - (v - yMin) / Math.max(yMax - yMin, 1)) * ph;
 

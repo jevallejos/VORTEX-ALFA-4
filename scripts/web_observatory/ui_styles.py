@@ -1,4 +1,4 @@
-"""CSS design tokens and layout styles for the V4.1 5-tab Cycle-Flush and legacy UIs."""
+"""CSS design tokens and layout styles for the V4.2 5-tab Cycle-Flush & Fortress V3 and legacy UIs."""
 
 from __future__ import annotations
 
@@ -44,6 +44,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-ok { background: #065f46; border-color: #10b981; color: #ecfdf5; font-weight: 700; }
 .btn-alt { background: #312e81; border-color: #4f46e5; color: #eef2ff; font-weight: 700; }
 .btn-alt:hover:not(:disabled) { background: #3730a3; }
+.btn-matrix { background: linear-gradient(90deg, #0369a1, #0f766e); border-color: #38bdf8; color: #f0f9ff; font-weight: 800; }
+.btn-matrix:hover:not(:disabled) { filter: brightness(1.12); }
+.matrix-cta { border-color: rgba(56, 189, 248, 0.35); background: linear-gradient(90deg, rgba(14, 165, 233, 0.08), rgba(16, 185, 129, 0.06)); }
 .tf-group { display: inline-flex; gap: 4px; }
 .tf-btn[aria-pressed="true"] { background: #0369a1; border-color: var(--acc); color: #f8fafc; font-weight: 700; }
 .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
@@ -52,7 +55,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .b-bad { background: #7f1d1d; color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.4); }
 .b-info { background: #0c4a6e; color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
 .b-cyc { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.4); }
+.b-v1 { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.45); }
 .b-v2 { background: #134e4a; color: #5eead4; border: 1px solid rgba(45, 212, 191, 0.4); }
+.b-f3 { background: #78350f; color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.55); }
 .b-univ { background: #111c33; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.26); }
 .b-lock { background: #1e293b; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
 .hm-tag { padding: 1px 6px; font-size: 9.5px; }

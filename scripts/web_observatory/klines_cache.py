@@ -78,22 +78,30 @@ class _Bucketizer:
     def add(self, tms: int, px: float) -> None:
         if tms <= 0 or px <= 0.0:
             return
+        self.add_ohlc(tms, px, px, px, px, 1.0)
+
+    def add_ohlc(self, tms: int, o: float, h: float, l: float, c: float, v: float = 1.0) -> None:
+        if tms <= 0 or o <= 0.0 or h <= 0.0 or l <= 0.0 or c <= 0.0:
+            return
+        hi = max(o, h, l, c)
+        lo = min(o, h, l, c)
+        vol = max(0.0, float(v))
         self.count += 1
         b = (tms // self.bucket_ms) * self.bucket_ms
         if (cur := self.buckets.get(b)) is None:
-            self.buckets[b] = [px, px, px, px, 1, tms, tms]
+            self.buckets[b] = [o, hi, lo, c, vol, tms, tms]
         else:
-            if px > cur[1]:
-                cur[1] = px
-            if px < cur[2]:
-                cur[2] = px
+            if hi > cur[1]:
+                cur[1] = hi
+            if lo < cur[2]:
+                cur[2] = lo
             if tms >= cur[6]:
-                cur[3] = px
+                cur[3] = c
                 cur[6] = tms
             if tms < cur[5]:
-                cur[0] = px
+                cur[0] = o
                 cur[5] = tms
-            cur[4] += 1
+            cur[4] += vol
 
     def finalize(self, limit: int) -> list[dict[str, Any]]:
         if not self.buckets:
@@ -145,7 +153,7 @@ class KlinesCache:
         query = urllib.parse.urlencode({"category": "linear", "symbol": sym, "interval": bybit_iv, "limit": limit})
         req = urllib.request.Request(
             f"https://api.bybit.com/v5/market/kline?{query}",
-            headers={"User-Agent": "VORTEX-ALFA-4.1/4.1"},
+            headers={"User-Agent": "VORTEX-ALFA-4.2/4.2"},
         )
         with urllib.request.urlopen(req, timeout=self.bybit_timeout_s) as resp:
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -167,11 +175,36 @@ class KlinesCache:
         ctx: dict[str, Any], open_pos: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
         bz = _Bucketizer(bucket_ms)
-        for src_key in ("mid_points", "price_points"):
-            for pt in ctx.get(src_key) or ():
+        for bar in ctx.get("mid_bars") or ():
+            if isinstance(bar, (list, tuple)) and len(bar) >= 5:
+                v = _f(bar[5], 1.0) if len(bar) >= 6 else 1.0
+                bz.add_ohlc(_norm_tms(bar[0]), _f(bar[1]), _f(bar[2]), _f(bar[3]), _f(bar[4]), v)
+        candles = bz.finalize(limit)
+
+        if not candles:
+            for pt in ctx.get("mid_points") or ():
                 if isinstance(pt, (list, tuple)) and len(pt) >= 2:
                     bz.add(_norm_tms(pt[0]), _f(pt[1]))
-        candles = bz.finalize(limit)
+            candles = bz.finalize(limit)
+
+        if not candles and self.vault_dir is not None:
+            for rec in _iter_jsonl_tail(self.vault_dir / "market_1m.jsonl"):
+                if (tms := _ts_ms(rec, "ts_ns")) <= 0:
+                    continue
+                for s_row in rec.get("symbols") or ():
+                    if isinstance(s_row, dict) and str(s_row.get("symbol") or "").upper() == sym:
+                        c_px = _px_keys(
+                            s_row,
+                            ("close_mid", "mid_px", "mark_px", "close", "px", "price"),
+                            ("close_mid_e8", "mid_e8", "mid_px_e8", "mark_px_e8", "close_e8"),
+                        )
+                        if c_px > 0.0:
+                            o_px = _px_keys(s_row, ("open_mid", "open"), ("open_mid_e8",)) or c_px
+                            h_px = _px_keys(s_row, ("high_mid", "high"), ("high_mid_e8",)) or max(o_px, c_px)
+                            l_px = _px_keys(s_row, ("low_mid", "low"), ("low_mid_e8",)) or min(o_px, c_px)
+                            ticks = max(0.0, _f(s_row.get("ticks_1m"), 1.0))
+                            bz.add_ohlc(tms, o_px, h_px, l_px, c_px, ticks)
+            candles = bz.finalize(limit)
 
         arm_dir = (self.vault_dir / vault_dir_for_arm(canon_arm)) if self.vault_dir is not None else None
         if not candles and arm_dir is not None:
@@ -186,6 +219,12 @@ class KlinesCache:
                             ("mid_e8", "mid_px_e8", "mark_px_e8", "mark_price_e8", "close_e8", "px_e8"),
                         )
                         bz.add(tms, px)
+            candles = bz.finalize(limit)
+
+        if not candles:
+            for pt in ctx.get("price_points") or ():
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    bz.add(_norm_tms(pt[0]), _f(pt[1]))
             candles = bz.finalize(limit)
 
         if not candles and arm_dir is not None:

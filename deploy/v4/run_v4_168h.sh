@@ -9,6 +9,7 @@ TIERS="${VORTEX_TIERS:-100,200,1000,2000}"
 VAULT_DIR="${VORTEX_VAULT_DIR:-data_local/vault_v4_168h}"
 SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
 UNIVERSE="${VORTEX_UNIVERSE:-v4}"
+POST_CLOSE_TELEMETRY="${VORTEX_POST_CLOSE_TELEMETRY:-0}"
 BIN="${VORTEX_BIN:-./target/release/vortex-alfa}"
 FEEDER="${VORTEX_FEEDER:-scripts/live_feeder_bybit.py}"
 PY="${VORTEX_PYTHON:-python3}"
@@ -79,15 +80,21 @@ if [ "$STOP_REQUESTED" -eq 1 ]; then
     exit 0
 fi
 
-"$BIN" paper-live-ablation \
-    --input - \
-    --rtt-ms "$RTT_MS" \
-    --pulse-secs "$PULSE_SECS" \
-    --tiers "$TIERS" \
-    --vault-dir "$VAULT_DIR" \
-    --out-jsonl /dev/null \
-    --summary-json "$SUMMARY_JSON" \
-    < "$FIFO_PATH" &
+ENGINE_ARGS=(
+    paper-live-ablation
+    --input -
+    --rtt-ms "$RTT_MS"
+    --pulse-secs "$PULSE_SECS"
+    --tiers "$TIERS"
+    --vault-dir "$VAULT_DIR"
+    --out-jsonl /dev/null
+    --summary-json "$SUMMARY_JSON"
+)
+if [ "$POST_CLOSE_TELEMETRY" = "0" ]; then
+    ENGINE_ARGS+=(--no-post-close-telemetry)
+fi
+
+"$BIN" "${ENGINE_ARGS[@]}" < "$FIFO_PATH" &
 ENGINE_PID=$!
 
 "$PY" -u -B "$FEEDER" \
@@ -101,7 +108,7 @@ if [ "$STOP_REQUESTED" -eq 1 ] && kill -0 "$FEEDER_PID" 2>/dev/null; then
     kill -INT "$FEEDER_PID" 2>/dev/null || true
 fi
 
-echo "[run_v4_168h] Started feeder_pid=${FEEDER_PID} engine_pid=${ENGINE_PID} tiers=${TIERS} universe=${UNIVERSE} max_secs=${MAX_SECS}" >&2
+echo "[run_v4_168h] Started feeder_pid=${FEEDER_PID} engine_pid=${ENGINE_PID} tiers=${TIERS} universe=${UNIVERSE} max_secs=${MAX_SECS} post_close=${POST_CLOSE_TELEMETRY}" >&2
 
 FEEDER_RC=0
 ENGINE_RC=0

@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: install_v4_tokio.sh [OPTIONS]
 
-Idempotent VORTEX-ALFA-4.1 168h Cycle-Flush deployment installer for sniper-tokio-4 (36 portfolios).
+Idempotent VORTEX-ALFA-4.2 168h Cycle-Flush & Fortress V3 deployment installer for sniper-tokio-4 (11 Arms, 4 Tiers, 44 Portfolios, 11 Vaults + market_1m.jsonl).
 
 Options:
   --dry-run             Run read-only checks and print commands without mutating or calling sudo
@@ -280,7 +280,7 @@ fi
 cat <<EOF
 
 ========================================================================
-VORTEX-ALFA-4.1 (168h Cycle-Flush Ablation, 36 Portfolios) — Operator Runbook
+VORTEX-ALFA-4.2 (168h Cycle-Flush & Fortress V3, 44 Portfolios, 11 Vaults + market_1m.jsonl) — Operator Runbook
 ========================================================================
 
 1. MANUAL LAUNCH (SINGLE-SHOT 168h RULE — DO NOT RUN 'systemctl enable'!):
@@ -301,13 +301,13 @@ VORTEX-ALFA-4.1 (168h Cycle-Flush Ablation, 36 Portfolios) — Operator Runbook
 
 3. SAFE SSH TUNNEL FOR LOOPBACK WEB OBSERVATORY (127.0.0.1:8794):
    ssh -N -L 8794:127.0.0.1:8794 ubuntu@sniper-tokio-4
-   # Then open http://127.0.0.1:8794/ (and /legacy) locally
+   # Then open http://127.0.0.1:8794/ (/matrix and /legacy) locally
 
 4. CLEAN EARLY STOP (PRESERVES EOF close_all_eof_mtm() & FLUSH):
    KillMode=mixed + KillSignal=SIGINT delivers SIGINT ONLY to the wrapper,
    which forwards SIGINT ONLY to live_feeder_bybit.py so vortex-alfa
-   consumes EOF, closes open positions MTM, and flushes all 9 vaults +
-   summary_all.json + v4_168h_summary.json before exiting:
+   consumes EOF, closes open positions MTM, and flushes all 11 vaults +
+   market_1m.jsonl + summary_all.json + v4_168h_summary.json before exiting:
 
    sudo systemctl stop vortex-alfa4-tg.service vortex-alfa4-web.service vortex-alfa4-168h.service
 ========================================================================
