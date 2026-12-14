@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::{
     ablation_cycle_flush::*, ablation_fifo::*, ablation_hooks::*, ablation_ledger::*,
-    ablation_metrics::*, ablation_pruning::*, ablation_telemetry::*,
+    ablation_market_1m::*, ablation_metrics::*, ablation_pruning::*, ablation_telemetry::*,
+    ablation_trade_traj::*,
 };
 use crate::domain::arms::{ArmPolicy, SymbolMask, TpPlacementMode};
 use crate::domain::cycle_flush::CycleFlushEvent;
@@ -19,7 +20,7 @@ pub(crate) type FillMkt<'a> = (&'a SpecMap, &'a BboMap, &'a SpecRegistry, &'a Si
 type Bbo = Option<(i64, i64)>;
 type SpecOpt<'a> = Option<&'a InstrumentSpecE8>;
 type Res<T> = Result<T, DomainError>;
-const EMPTY_SYMS: BTreeSet<String> = BTreeSet::new();
+static EMPTY_SYMS: BTreeSet<String> = BTreeSet::new();
 
 pub(crate) struct ArmRuntime {
     pub(crate) policy: &'static dyn ArmPolicy,
@@ -63,7 +64,6 @@ impl ArmRuntime {
     pub(crate) fn note_ts(&mut self, ts_ns: i64) {
         self.last_ts_ns = self.last_ts_ns.max(ts_ns);
     }
-
     fn is_flushing(&self, sym: &str) -> bool {
         self.cycle_flush
             .as_ref()
@@ -73,12 +73,12 @@ impl ArmRuntime {
     fn build_bundle(&mut self, rec: &LedgerClose) -> ClosedTradeBundle {
         self.mae.push(rec.mae_bps);
         self.hold.push(rec.hold_secs);
-        let (rule, tsnp) = (
-            self.pruning
-                .resolve_close_rule(&rec.record.symbol, rec.reason),
-            self.ledger.treasury_snapshot(),
-        );
-        let mut b = self.forensics.finalize_close(rec, tsnp, rule);
+        let rule = self
+            .pruning
+            .resolve_close_rule(&rec.record.symbol, rec.reason);
+        let mut b = self
+            .forensics
+            .finalize_close(rec, self.ledger.treasury_snapshot(), rule);
         let l = &self.ledger;
         b.vault_locked_e8 = l.vault_locked_e8();
         b.compound_e8 = l.w_op_e8().saturating_sub(l.initial_wallet_e8).max(0);
@@ -109,12 +109,8 @@ impl ArmRuntime {
     ) -> Res<Option<LedgerClose>> {
         let prev = self.ledger.realized_net_e8()?;
         let res = self.ledger.check_isolated_liquidation(s, px, ts_ns)?;
-        on_ledger_fill(
-            self.cycle_flush.as_mut(),
-            &self.ledger,
-            prev,
-            res.as_ref().map(|r| (s, r.reason, true)),
-        )?;
+        let ex = res.as_ref().map(|r| (s, r.reason, true));
+        on_ledger_fill(self.cycle_flush.as_mut(), &self.ledger, prev, ex)?;
         Ok(res)
     }
 
@@ -122,7 +118,7 @@ impl ArmRuntime {
         &mut self,
         fs: &[FillReport],
         mkt: FillMkt<'_>,
-        ex_ns: i64,
+        (ex_ns, next_open_id): (i64, &mut u64),
         out: &mut Vec<ClosedTradeBundle>,
     ) -> Res<()> {
         let (spm, books, sreg, sig_eng) = mkt;
@@ -137,11 +133,18 @@ impl ArmRuntime {
                 Entry => {
                     let (sd, px, q, tk) = (f.side, f.price_e8, f.qty_e8, f.is_taker);
                     let first = !self.ledger.positions.contains_key(s);
+                    if first {
+                        *next_open_id = next_open_id.saturating_add(1);
+                    }
+                    let oid = [0, *next_open_id][usize::from(first)];
                     self.ledger.apply_entry_fill(s, sd, px, q, tk, t)?;
                     on_ledger_fill(self.cycle_flush.as_mut(), &self.ledger, prev, None)?;
                     self.pruning
                         .on_entry_fill(s, first, &self.ledger, &mut self.taker_sent);
-                    self.forensics.on_entry_fill(s, t, first);
+                    self.forensics.on_entry_fill(s, t, first, oid);
+                    if let Some(p) = self.ledger.positions.get_mut(s) {
+                        update_pos_traj_on_fill(p, self.forensics.target_notional_e8(s), t);
+                    }
                     if let Some(f_si) = sreg.index_of(s) {
                         self.markouts.push(f_si, t, sd, px);
                     }
@@ -176,12 +179,9 @@ impl ArmRuntime {
 
     pub(crate) fn apply_funding_tick(
         &mut self,
-        sym: &str,
-        rate: f64,
-        mark_px: i64,
+        (sym, rate, mark_px): (&str, f64, i64),
         ts: Ts,
-        sg: f64,
-        mkt: (Bbo, SpecOpt<'_>),
+        (sg, mkt): (f64, (Bbo, SpecOpt<'_>)),
     ) -> Res<Option<(i128, i128)>> {
         let prev_fc = self.ledger.positions.get(sym).map(|p| p.funding_cost_e8);
         let prev_rn = self.ledger.realized_net_e8()?;
@@ -260,15 +260,16 @@ impl ArmRuntime {
     pub(crate) fn run_pruning(
         &mut self,
         ts: Ts,
-        books: &BboMap,
-        specs: &SpecMap,
+        (books, specs): (&BboMap, &SpecMap),
         sr: &SpecRegistry,
     ) -> Res<Vec<PruneEvent>> {
         if !self.policy.uses_surgical_pruning_v13() {
             return Ok(Vec::new());
         }
-        let (cf, es) = (self.cycle_flush.as_ref(), &EMPTY_SYMS);
-        let fl = cf.map_or(es, |c| &c.flush_targets);
+        let fl = self
+            .cycle_flush
+            .as_ref()
+            .map_or(&EMPTY_SYMS, |c| &c.flush_targets);
         let rt = (
             &mut self.fifo,
             &mut self.green_tp,
@@ -291,10 +292,11 @@ impl ArmRuntime {
     }
     pub(crate) fn snapshot(&self, books: &BboMap, z: Option<usize>) -> Res<ArmMetricsSnapshot> {
         let (lt, re) = (self.last_ts_ns, self.fifo.resting_entry_count());
-        let cf = match &self.cycle_flush {
-            Some(c) => Some(c.telemetry(&self.ledger, books, lt)?),
-            None => None,
-        };
+        let cf = self
+            .cycle_flush
+            .as_ref()
+            .map(|c| c.telemetry(&self.ledger, books, lt))
+            .transpose()?;
         let qs = (&self.mae, &self.hold, &self.markouts);
         build_arm_snap_cf(&self.ledger, re, qs, (books, z), cf)
     }
@@ -305,7 +307,7 @@ impl ArmRuntime {
         sp: &InstrumentSpecE8,
         ts: Ts,
         sb: f64,
-    ) {
+    ) -> Option<SlotVetoInfo> {
         let prune = self.policy.uses_surgical_pruning_v13();
         let sym = &s.symbol;
         if !self.active_mask.contains(si)
@@ -313,7 +315,7 @@ impl ArmRuntime {
             || self.fifo.has_entry_activity(sym)
             || (prune && self.fifo.has_exit_activity(sym))
         {
-            return;
+            return None;
         }
         let ((open, ol, os), (pl, ps, pm)) = (self.ledger.slot_counts(), entry_exp(&self.fifo));
         let (nl, ns, l) = (ol + pl, os + ps, &mut self.ledger);
@@ -321,7 +323,7 @@ impl ArmRuntime {
         if let Err(veto) = self.policy.check_entry(s, nl, ns, cool) {
             l.veto_breakdown.increment(veto.layer);
             l.veto_breakdown.imbalance_penalty += u64::from(veto.is_imbalance_penalty);
-            return;
+            return classify_slot_veto(self.policy, s, (nl, ns), cool, veto);
         }
         if self
             .policy
@@ -329,7 +331,7 @@ impl ArmRuntime {
             .is_some_and(|m| !s.sigma_60s_bps.is_finite() || s.sigma_60s_bps > m)
         {
             l.veto_breakdown.increment(VetoLayer::VolCap);
-            return;
+            return None;
         }
         let (free, target_clip) = (l.free_wallet_e8(pm), l.effective_clip_e8());
         let clip_ok = passes_min_entry_clip(free, target_clip, self.policy.min_entry_clip_ratio());
@@ -342,5 +344,6 @@ impl ArmRuntime {
                 self.forensics.record_entry_micro(s, sp, sb, meta);
             }
         }
+        None
     }
 }

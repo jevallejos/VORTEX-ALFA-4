@@ -2,17 +2,18 @@ use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::application::ablation_forensics::{SymbolArmBreakdown, VaultSymbolRegime};
+pub use crate::application::ablation_forensics::SymbolArmBreakdown;
 use crate::application::{
     ablation_forensics::SpecRegistry, ablation_hooks::ClosedTradeBundle,
-    ablation_io::write_json_pretty_atomic, ablation_metrics::*, ablation_policy::*,
-    ablation_telemetry::*, ablation_vault::AblationVaultHub, ablation_vault_types::*,
+    ablation_io::write_json_pretty_atomic, ablation_market_1m::OpenSnap15mRecord,
+    ablation_metrics::*, ablation_policy::*, ablation_telemetry::*,
+    ablation_vault::AblationVaultHub, ablation_vault_types::*,
 };
-use crate::domain::arms::{universes::build_mask_for_list, universes::ORACLE_SYMBOL, ArmPolicy};
-use crate::domain::{
-    cycle_flush::CycleFlushTelemetry, error::DomainError, signals::ablation_signals::SignalEngine,
-    signals::ablation_types::*, treasury::TreasurySnapshot,
-};
+use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy};
+use crate::domain::cycle_flush::CycleFlushTelemetry;
+use crate::domain::error::DomainError;
+use crate::domain::signals::{ablation_signals::SignalEngine, ablation_types::*};
+use crate::domain::treasury::TreasurySnapshot;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TierFillRatioCurve {
@@ -103,34 +104,16 @@ pub struct VaultArmSummary {
     pub by_symbol: Vec<SymbolArmBreakdown>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VaultLatestState {
-    pub run_id: String,
-    pub pulse_seq: u64,
-    pub ts_ns: i64,
-    pub events_processed: u64,
-    pub global_max_abs_drift_e8: i128,
-    pub snapshots: Vec<ArmMetricsSnapshot>,
-    pub open_positions: Vec<OpenPositionView>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VaultSummaryAll {
-    pub run_id: String,
-    pub global_max_abs_drift_e8: i128,
-    pub arm_vaults: Vec<VaultArmSummary>,
-    pub summary: AblationSummary,
-}
-
 pub(crate) fn collect_treasury_snaps(
     arms: &[ArmRuntime],
 ) -> BTreeMap<(ArmId, CapitalTier), TreasurySnapshot> {
-    let f = |a: &ArmRuntime| {
-        a.ledger
-            .treasury_snapshot()
-            .map(|s| ((a.ledger.arm, a.ledger.tier), s))
-    };
-    arms.iter().filter_map(f).collect()
+    arms.iter()
+        .filter_map(|a| {
+            a.ledger
+                .treasury_snapshot()
+                .map(|s| ((a.ledger.arm, a.ledger.tier), s))
+        })
+        .collect()
 }
 
 pub(crate) fn build_arm_summary(
@@ -212,35 +195,37 @@ pub(crate) fn build_pulse_from_arms(
     })
 }
 
-pub(crate) fn build_symbol_regimes(
-    mask: crate::domain::arms::SymbolMask,
-    spec_syms: &[String],
-    sig_eng: &SignalEngine,
-    bin_spread_bps: &BTreeMap<String, f64>,
-    last_mids: &[Option<i128>],
-) -> Vec<VaultSymbolRegime> {
-    let fin = |v: f64| [0.0, v][usize::from(v.is_finite())];
-    let mut out = Vec::new();
-    for (si, sym) in spec_syms.iter().enumerate() {
-        if !mask.contains(si) || sym.as_str() == ORACLE_SYMBOL {
+pub(crate) fn build_open_snaps_15m(
+    arms: &[ArmRuntime],
+    policies: &[&'static dyn ArmPolicy],
+    books: &BboMap,
+    pulse_seq: u64,
+    ts_ns: i64,
+) -> Result<Vec<OpenSnap15mRecord>, DomainError> {
+    let n_tiers = (arms.len() / policies.len().max(1)).max(1);
+    let mut out: Vec<_> = policies
+        .iter()
+        .map(|p| OpenSnap15mRecord {
+            pulse_seq,
+            ts_ns,
+            arm: p.spec().id,
+            positions: Vec::new(),
+        })
+        .collect();
+    for (idx, a) in arms.iter().enumerate() {
+        let Some(rec) = out.get_mut(idx / n_tiers) else {
             continue;
+        };
+        let w_op = a.ledger.w_op_e8();
+        for p in a.ledger.positions.values() {
+            let mtm = a.ledger.position_mtm_e8(p, books)?;
+            let tid = a.forensics.open_trade_id(&p.symbol);
+            let ctx = (ts_ns, a.forensics.target_notional_e8(&p.symbol), w_op);
+            rec.positions
+                .push(build_open_snap_pos(a.ledger.tier, tid, p, mtm, ctx));
         }
-        let st = sig_eng.symbol_state(sym);
-        let bbo = st
-            .and_then(|s| s.latest_bbo())
-            .filter(|&(b, a, _, _)| b > 0 && a >= b);
-        let mid_e8 = bbo
-            .map(|(b, a, _, _)| (i128::from(b) + i128::from(a)) >> 1)
-            .or_else(|| last_mids.get(si).copied().flatten());
-        out.push(VaultSymbolRegime {
-            symbol: sym.clone(),
-            spread_bps: fin(st.map_or(0.0, |s| s.spread_bps())),
-            sigma_60s_bps: fin(st.map_or(0.0, |s| s.sigma_60s_bps())),
-            spread_bin_bps: fin(bin_spread_bps.get(sym.as_str()).copied().unwrap_or(0.0)),
-            mid_e8,
-        });
     }
-    out
+    Ok(out)
 }
 
 pub(crate) fn build_liq_event(
@@ -281,19 +266,32 @@ pub(crate) fn sweep_arm_and_log(
 
 pub(crate) fn dispatch_entry_signal(
     arms: &mut [ArmRuntime],
-    sig: Option<EntrySignal>,
-    sym_idx: Option<usize>,
-    specs: &SpecMap,
-    bin_sp: &BTreeMap<String, f64>,
+    (sig, sym_idx): (Option<EntrySignal>, Option<usize>),
+    (specs, bin_sp): (&SpecMap, &BTreeMap<String, f64>),
     ts: Ts,
-) {
+    mut vaults: Option<&mut AblationVaultHub>,
+    n_tiers: usize,
+) -> Result<(), DomainError> {
     if let (Some(sig), Some(si)) = (sig, sym_idx) {
         if let Some(sp) = specs.get(&sig.symbol) {
             let bsp = bin_sp.get(&sig.symbol).copied().unwrap_or(0.0);
-            arms.iter_mut()
-                .for_each(|a| a.try_entry_signal(si, &sig, sp, ts, bsp));
+            let nt = n_tiers.max(1);
+            for (idx, a) in arms.iter_mut().enumerate() {
+                if let Some(info) = a.try_entry_signal(si, &sig, sp, ts, bsp) {
+                    if let Some(v) = vaults.as_deref_mut() {
+                        v.on_slot_veto_signal(
+                            (idx / nt, idx % nt, si),
+                            a.ledger.tier,
+                            &sig,
+                            info,
+                            ts.0,
+                        )?;
+                    }
+                }
+            }
         }
     }
+    Ok(())
 }
 
 pub(crate) fn sync_spec_masks(

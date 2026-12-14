@@ -9,6 +9,7 @@ use vortex_alfa::application::ablation_fifo::{
     FifoDualClockEngine, OrderIntent, OrderRequest, WireAction,
 };
 use vortex_alfa::application::ablation_hooks::{funding_tp_shift_e8, passes_min_entry_clip};
+use vortex_alfa::application::ablation_market_1m::Market1mRecord;
 use vortex_alfa::application::ablation_runner::{AblationRunner, AblationSummary};
 use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultEventRecord, VaultLatestState, VaultRegimeRecord, VaultSummaryAll,
@@ -16,7 +17,6 @@ use vortex_alfa::application::ablation_vault_types::{
 };
 use vortex_alfa::domain::arms::common_layers::check_slot_cap_only;
 use vortex_alfa::domain::arms::m3_sprt_bounded::SprtTracker;
-use vortex_alfa::domain::arms::universes::{HIVOL_12, STANDARD_12};
 use vortex_alfa::domain::arms::{
     active_arm_registry, ArmPolicy, ArmSpec, EntryVeto, ExitMode, SymbolMask, TpPlacementMode,
 };
@@ -938,6 +938,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         "M4_CycleV1".to_string(),
         "M4_CycleV2".to_string(),
         "latest_state.json".to_string(),
+        "market_1m.jsonl".to_string(),
         "summary_all.json".to_string(),
     ];
     expected_root.sort();
@@ -948,6 +949,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
 
     let expected_files = vec![
         "events.jsonl".to_string(),
+        "open_snap_15m.jsonl".to_string(),
         "regime_1m.jsonl".to_string(),
         "summary.json".to_string(),
         "trades.jsonl".to_string(),
@@ -1048,7 +1050,8 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 | VaultEventRecord::VaultSweep { .. }
                 | VaultEventRecord::PruneAction { .. }
                 | VaultEventRecord::CycleFlush { .. }
-                | VaultEventRecord::PostCloseUpdate { .. } => {}
+                | VaultEventRecord::PostCloseUpdate { .. }
+                | VaultEventRecord::SlotVetoSignal { .. } => {}
             }
         }
         check(
@@ -1080,23 +1083,14 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         let reg_raw = fs::read_to_string(adir.join("regime_1m.jsonl"))?;
         let reg_lines: Vec<&str> = reg_raw.lines().filter(|l| !l.trim().is_empty()).collect();
         check(!reg_lines.is_empty(), "regime_1m.jsonl non-empty")?;
-        let expected_reg_syms =
-            if matches!(arm_id, ArmId::M1Ref | ArmId::M1CycleV1 | ArmId::M1CycleV2) {
-                STANDARD_12.iter().filter(|s| HIVOL_12.contains(s)).count()
-            } else {
-                12
-            };
         for line in reg_lines {
             let v: serde_json::Value = serde_json::from_str(line)?;
             check(
-                v["arm"] == arm_json,
-                "cross-contamination in regime_1m.jsonl",
+                v["arm"] == arm_json && v.get("symbols").is_none(),
+                "cross-contamination or symbols[] in regime_1m.jsonl",
             )?;
             let r: VaultRegimeRecord = serde_json::from_str(line)?;
-            check(
-                r.arm == arm_id && r.tiers.len() == 5 && r.symbols.len() == expected_reg_syms,
-                "regime fields",
-            )?;
+            check(r.arm == arm_id && r.tiers.len() == 5, "regime fields")?;
             for t in r.tiers {
                 if matches!(arm_id, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref) {
                     check(
@@ -1159,6 +1153,19 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     )?;
     let sum_all: VaultSummaryAll =
         serde_json::from_str(&fs::read_to_string(vault_root.join("summary_all.json"))?)?;
+    let mut mkt_cnt = 0usize;
+    for line in fs::read_to_string(vault_root.join("market_1m.jsonl"))?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+    {
+        mkt_cnt += 1;
+        let m: Market1mRecord = serde_json::from_str(line)?;
+        check(
+            m.symbols.len() == 13,
+            &format!("expected 13 symbols in market_1m, got {}", m.symbols.len()),
+        )?;
+    }
+    check(mkt_cnt > 0, "market_1m.jsonl must be non-empty")?;
     check(
         sum_all.arm_vaults.len() == 9
             && sum_all.global_max_abs_drift_e8 == 0

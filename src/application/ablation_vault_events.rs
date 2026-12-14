@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+use crate::application::ablation_market_1m::SlotVetoInfo;
 use crate::application::ablation_post_close::{HitFirst, PostCloseSlot};
 use crate::application::ablation_pruning::{PruneEvent, PruneRule};
 use crate::domain::cycle_flush::{CycleFlushEvent, CycleFlushVariant};
-use crate::domain::signals::ablation_types::{ArmId, CapitalTier, QueueAbortReason};
+use crate::domain::signals::ablation_types::{ArmId, CapitalTier, EntrySignal, QueueAbortReason};
 use crate::domain::treasury::TreasurySweepEvent;
 use crate::domain::types::Side;
 
@@ -136,6 +137,19 @@ pub enum VaultEventRecord {
         theta_pct: f64,
         ratio_pct: f64,
         drift_e8: i128,
+    },
+    SlotVetoSignal {
+        ts_ns: i64,
+        arm: ArmId,
+        tier: CapitalTier,
+        symbol: String,
+        side: Side,
+        veto_kind: String,
+        mid_e8: i64,
+        sigma_60s_bps: f64,
+        score_3f: f64,
+        open_slots: usize,
+        open_same_side: usize,
     },
 }
 
@@ -273,6 +287,29 @@ impl VaultEventRecord {
             theta_pct: ev.theta_pct,
             ratio_pct: ev.ratio_pct,
             drift_e8: ev.drift_e8,
+        }
+    }
+
+    #[must_use]
+    pub fn slot_veto(
+        ts_ns: i64,
+        arm: ArmId,
+        tier: CapitalTier,
+        sig: &EntrySignal,
+        info: SlotVetoInfo,
+    ) -> Self {
+        Self::SlotVetoSignal {
+            ts_ns,
+            arm,
+            tier,
+            symbol: sig.symbol.clone(),
+            side: sig.side,
+            veto_kind: info.veto_kind.to_string(),
+            mid_e8: info.mid_e8,
+            sigma_60s_bps: info.sigma_60s_bps,
+            score_3f: info.score_3f,
+            open_slots: info.open_slots,
+            open_same_side: info.open_same_side,
         }
     }
 }

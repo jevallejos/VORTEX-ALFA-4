@@ -232,7 +232,10 @@ impl PortfolioLedger {
             p.margin_e8 = c_add(p.margin_e8, margin, "pos_margin")?;
             p.entry_fees_e8 = c_add(p.entry_fees_e8, fee, "pos_entry_fees")?;
         } else {
-            let pos = OpenPosition::new(s, d, px, q, margin, fee, t);
+            let (_, ol, os) = self.slot_counts();
+            let mut pos = OpenPosition::new(s, d, px, q, margin, fee, t);
+            pos.traj
+                .set_same_side([os, ol][usize::from(d == Side::Long)]);
             self.positions.insert(s.to_owned(), pos);
         }
         self.update_max_drift()

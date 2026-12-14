@@ -26,16 +26,6 @@ pub struct SymbolArmBreakdown {
     pub mean_fill_ratio: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VaultSymbolRegime {
-    pub symbol: String,
-    pub spread_bps: f64,
-    pub sigma_60s_bps: f64,
-    pub spread_bin_bps: f64,
-    #[serde(default)]
-    pub mid_e8: Option<i128>,
-}
-
 #[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EntryMicroContext {
     pub score_3f: f64,
@@ -91,7 +81,7 @@ pub struct ClosedTradeBundle {
 #[derive(Copy, Clone, Debug, Default)]
 struct PendingEntryMeta(i64, i128, EntryMicroContext);
 #[derive(Copy, Clone, Debug)]
-struct PositionForensicMeta(ClosedTradeForensics);
+struct PositionForensicMeta(ClosedTradeForensics, u64);
 
 #[derive(Clone, Debug, Default)]
 pub struct ForensicTracker {
@@ -102,18 +92,21 @@ pub struct ForensicTracker {
 fn dlp(r: f64) -> f64 {
     ((r - LIQUIDATION_ADVERSE_BPS) / 100.0).max(0.0)
 }
-fn mk_meta(p: PendingEntryMeta, ts: i64) -> PositionForensicMeta {
-    PositionForensicMeta(ClosedTradeForensics {
-        signal_ts_ns: p.0,
-        order_sent_ts_ns: p.0,
-        first_fill_ts_ns: ts,
-        last_fill_ts_ns: ts,
-        micro: p.2,
-        target_notional_e8: p.1,
-        partial_fills_count: 1,
-        min_dist_liq_pct: LIQUIDATION_ADVERSE_BPS.abs() / 100.0,
-        ..Default::default()
-    })
+fn mk_meta(p: PendingEntryMeta, ts: i64, open_id: u64) -> PositionForensicMeta {
+    PositionForensicMeta(
+        ClosedTradeForensics {
+            signal_ts_ns: p.0,
+            order_sent_ts_ns: p.0,
+            first_fill_ts_ns: ts,
+            last_fill_ts_ns: ts,
+            micro: p.2,
+            target_notional_e8: p.1,
+            partial_fills_count: 1,
+            min_dist_liq_pct: LIQUIDATION_ADVERSE_BPS.abs() / 100.0,
+            ..Default::default()
+        },
+        open_id,
+    )
 }
 
 impl ForensicTracker {
@@ -131,15 +124,23 @@ impl ForensicTracker {
         self.pending_entry
             .insert(s.to_owned(), PendingEntryMeta(ts, tgt, m));
     }
-    pub fn on_entry_fill(&mut self, sym: &str, fill_ts_ns: i64, is_first_fill: bool) {
+    pub fn on_entry_fill(&mut self, sym: &str, fill_ts_ns: i64, is_first_fill: bool, open_id: u64) {
         if is_first_fill || !self.open_meta.contains_key(sym) {
             let d = PendingEntryMeta(fill_ts_ns, 0, Default::default());
-            let m = mk_meta(self.pending_entry.remove(sym).unwrap_or(d), fill_ts_ns);
+            let m = mk_meta(
+                self.pending_entry.remove(sym).unwrap_or(d),
+                fill_ts_ns,
+                open_id,
+            );
             self.open_meta.insert(sym.to_owned(), m);
         } else if let Some(m) = self.open_meta.get_mut(sym) {
             let n = m.0.partial_fills_count.saturating_add(1);
             (m.0.partial_fills_count, m.0.last_fill_ts_ns) = (n, fill_ts_ns);
         }
+    }
+    #[must_use]
+    pub fn open_trade_id(&self, sym: &str) -> u64 {
+        self.open_meta.get(sym).map_or(0, |m| m.1)
     }
     pub fn on_tp_placed(&mut self, sym: &str, ts_ns: i64) {
         if let Some(m) = self.open_meta.get_mut(sym) {
@@ -172,7 +173,7 @@ impl ForensicTracker {
         let h =
             (rec.hold_secs.max(0.0) * 1e9).round() as i64 * i64::from(rec.hold_secs.is_finite());
         let s = ct.saturating_sub(h);
-        let fb = || mk_meta(PendingEntryMeta(s, 0, Default::default()), s);
+        let fb = || mk_meta(PendingEntryMeta(s, 0, Default::default()), s, 0);
         let mut f = self.open_meta.remove(&rq.symbol).unwrap_or_else(fb).0;
         let fn_e8 = InstrumentSpecE8::notional_e8(rq.entry_px_e8, rq.qty_e8);
         let t = f.target_notional_e8;

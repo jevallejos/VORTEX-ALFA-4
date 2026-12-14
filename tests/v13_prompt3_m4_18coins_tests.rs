@@ -532,7 +532,7 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
         ("M4_CycleV1", "M4CycleV1", &u18_set, 18usize),
         ("M4_CycleV2", "M4CycleV2", &u18_set, 18usize),
     ];
-    for (dir_name, arm_json, allowed_set, exp_regime_syms) in vaults_spec {
+    for (dir_name, arm_json, allowed_set, _exp_regime_syms) in vaults_spec {
         let adir = v_dir.join(dir_name);
         let mut tr_syms = BTreeSet::new();
         for line in fs::read_to_string(adir.join("trades.jsonl"))?
@@ -607,25 +607,10 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
         for line in reg_lines {
             let v: serde_json::Value = serde_json::from_str(line)?;
             check(
-                v["arm"] == arm_json,
-                &format!("cross-arm contamination in {dir_name}/regime_1m.jsonl"),
+                v["arm"] == arm_json && v.get("symbols").is_none(),
+                &format!("cross-arm contamination or symbols[] in {dir_name}/regime_1m.jsonl"),
             )?;
-            let reg: VaultRegimeRecord = serde_json::from_str(line)?;
-            check(
-                reg.symbols.len() == exp_regime_syms,
-                &format!("{dir_name} regime_1m must log exact {exp_regime_syms} universe symbols"),
-            )?;
-            for sr in &reg.symbols {
-                check(
-                    allowed_set.contains(sr.symbol.as_str())
-                        && sr.symbol != ORACLE_SYMBOL
-                        && sr.symbol != "DECOYUSDT",
-                    &format!(
-                        "forbidden symbol {} in {dir_name}/regime_1m.jsonl",
-                        sr.symbol
-                    ),
-                )?;
-            }
+            let _reg: VaultRegimeRecord = serde_json::from_str(line)?;
         }
     }
     Ok(())

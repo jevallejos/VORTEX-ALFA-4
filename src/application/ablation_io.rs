@@ -13,14 +13,15 @@ pub fn open_jsonl(path: &Path) -> Result<BufWriter<File>, DomainError> {
         .map_err(|e| DomainError::Io(format!("create {}: {e}", path.display())))
 }
 
-/// Opens the canonical `[trades, events, regime_1m]` buffered JSONL writers for one arm vault.
-pub fn open_vault_writers(dir: &Path) -> Result<[BufWriter<File>; 3], DomainError> {
+/// Opens `[trades, events, regime_1m, open_snap_15m]` buffered JSONL writers for one arm vault.
+pub fn open_vault_writers(dir: &Path) -> Result<[BufWriter<File>; 4], DomainError> {
     fs::create_dir_all(dir)
         .map_err(|e| DomainError::Io(format!("mkdir {}: {e}", dir.display())))?;
     Ok([
         open_jsonl(&dir.join("trades.jsonl"))?,
         open_jsonl(&dir.join("events.jsonl"))?,
         open_jsonl(&dir.join("regime_1m.jsonl"))?,
+        open_jsonl(&dir.join("open_snap_15m.jsonl"))?,
     ])
 }
 
@@ -46,8 +47,8 @@ pub fn write_jsonl_line<T: Serialize>(
         .map_err(|e| DomainError::Io(format!("flush {ctx}: {e}")))
 }
 
-/// Flushes all three per-arm JSONL writers cleanly (called on pulse & EOF).
-pub fn flush_writers(writers: &mut [BufWriter<File>; 3]) -> Result<(), DomainError> {
+/// Flushes all per-arm JSONL writers cleanly (called on pulse & EOF).
+pub fn flush_writers(writers: &mut [BufWriter<File>]) -> Result<(), DomainError> {
     for w in writers {
         w.flush().map_err(|e| DomainError::Io(e.to_string()))?;
     }

@@ -1,7 +1,8 @@
 use crate::application::{
     ablation_forensics::SpecRegistry, ablation_hooks::*, ablation_policy::*,
     ablation_runner::AblationRunner, ablation_telemetry::ClosedTradeRecord,
-    ablation_vault::AblationVaultHub, ablation_vault_summary::sweep_arm_and_log,
+    ablation_trade_traj::update_pos_traj_on_book, ablation_vault::AblationVaultHub,
+    ablation_vault_summary::sweep_arm_and_log,
 };
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_types::LiveEvent;
@@ -77,7 +78,7 @@ impl AblationRunner {
                 } => {
                     if *is {
                         if let Some((c, cm)) =
-                            arm.apply_funding_tick(sym, *fr, *mp, ts, sg, (bbo, sp))?
+                            arm.apply_funding_tick((sym, *fr, *mp), ts, (sg, (bbo, sp)))?
                         {
                             if let Some(v) = self.vaults.as_mut() {
                                 let fs = (*fr, *mp, c, cm);
@@ -90,8 +91,18 @@ impl AblationRunner {
                 _ => {}
             }
             let mut closed: Vec<ClosedTradeBundle> = Vec::new();
+            if matches!(ev, LiveEvent::BookL2 { .. }) {
+                if let Some(p) = arm.ledger.positions.get_mut(sym) {
+                    update_pos_traj_on_book(p, arm.forensics.target_notional_e8(sym), bbo, ts.0);
+                }
+            }
             let fmkt = (&self.specs, &self.books, &self.spec_reg, &self.sig_eng);
-            arm.fills(&fills, fmkt, ts.1, &mut closed)?;
+            arm.fills(
+                &fills,
+                fmkt,
+                (ts.1, &mut self.next_open_tid[arm_idx]),
+                &mut closed,
+            )?;
             if let Some(lp) = lpx {
                 if let Some(rec) = arm.check_isolated_liquidation(sym, lp, ts.0)? {
                     arm.on_closed(sym, rec, ts, &mut closed);
@@ -124,7 +135,7 @@ impl AblationRunner {
                         v.on_cycle_flush(arm_idx, arm.ledger.tier, &cf_ev)?;
                     }
                 }
-                for pe in arm.run_pruning(ts, &self.books, &self.specs, &self.spec_reg)? {
+                for pe in arm.run_pruning(ts, (&self.books, &self.specs), &self.spec_reg)? {
                     if let Some(v) = self.vaults.as_mut() {
                         v.on_prune_action(arm_idx, arm.ledger.tier, &pe)?;
                     }

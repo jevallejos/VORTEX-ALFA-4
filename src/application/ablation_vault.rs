@@ -1,38 +1,36 @@
-use std::{
-    collections::BTreeMap,
-    fs::{self, File},
-    io::BufWriter,
-    path::{Path, PathBuf},
-};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
 
 use crate::application::{
     ablation_hooks::ClosedTradeBundle,
     ablation_io::*,
+    ablation_market_1m::*,
     ablation_markout_queue::TradeMarkoutQueue,
     ablation_metrics::*,
     ablation_post_close::*,
     ablation_pruning::{PruneEvent, PruneRule},
     ablation_vault_types::*,
 };
-use crate::domain::{
-    arms::{universes::build_mask_for_list, ArmPolicy, SymbolMask},
-    cycle_flush::CycleFlushEvent,
-    error::DomainError,
-    signals::{ablation_signals::SignalEngine, ablation_types::*},
-    treasury::{TreasurySnapshot, TreasurySweepEvent},
-    types::SCALE_E8,
-};
+use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy, SymbolMask};
+use crate::domain::cycle_flush::CycleFlushEvent;
+use crate::domain::error::DomainError;
+use crate::domain::signals::{ablation_signals::SignalEngine, ablation_types::*};
+use crate::domain::treasury::{TreasurySnapshot, TreasurySweepEvent};
+use crate::domain::types::{Side, SCALE_E8};
 
 struct ArmVault {
     arm_id: ArmId,
     dname: &'static str,
     mask: SymbolMask,
     next_id: u64,
-    writers: [BufWriter<File>; 3],
+    writers: [BufWriter<File>; 4],
     markouts: TradeMarkoutQueue,
     tier_fills: BTreeMap<CapitalTier, FillRatioAccum>,
     by_sym: BTreeMap<String, SymbolTradeAccum>,
     tier_prunes: BTreeMap<CapitalTier, [u64; 3]>,
+    veto_dedup: SlotVetoDedup,
 }
 
 /// Isolated per-arm forensic vault hub writing append-only JSONL logs and atomic JSON summaries.
@@ -42,8 +40,9 @@ pub struct AblationVaultHub {
     last_pulse_written: bool,
     spec_syms: Vec<String>,
     arm_vaults: Vec<ArmVault>,
-    post_close: PostCloseTracker,
-    last_mids_e8: [Option<i128>; MAX_TRACKED_SYMS],
+    post_close: Option<PostCloseTracker>,
+    market_1m: MarketBar1mTracker,
+    market_writer: BufWriter<File>,
 }
 
 const BAD_IDX: DomainError = DomainError::InvalidStatParam("vault_arm_idx");
@@ -58,38 +57,43 @@ fn write_slot(avs: &mut [ArmVault], syms: &[String], s: &PostCloseSlot, ts: i64,
 }
 
 impl AblationVaultHub {
-    pub fn create(
-        root_dir: &Path,
-        policies: &[&'static dyn ArmPolicy],
-    ) -> Result<Self, DomainError> {
-        fs::create_dir_all(root_dir)
-            .map_err(|e| DomainError::Io(format!("mkdir {}: {e}", root_dir.display())))?;
-        let mut arm_vaults = Vec::with_capacity(policies.len());
-        for &p in policies {
+    pub fn create(dir: &Path, policies: &[&'static dyn ArmPolicy]) -> Res<Self> {
+        Self::create_with_options(dir, policies, true)
+    }
+    pub fn create_with_options(dir: &Path, pol: &[&'static dyn ArmPolicy], pc: bool) -> Res<Self> {
+        fs::create_dir_all(dir)
+            .map_err(|e| DomainError::Io(format!("mkdir {}: {e}", dir.display())))?;
+        let market_writer = open_jsonl(&dir.join("market_1m.jsonl"))?;
+        let mut arm_vaults = Vec::with_capacity(pol.len());
+        for &p in pol {
             let dname = p.vault_dir_name();
-            let writers = open_vault_writers(&root_dir.join(dname))?;
             arm_vaults.push(ArmVault {
                 arm_id: p.spec().id,
                 dname,
                 mask: SymbolMask::EMPTY,
                 next_id: 0,
-                writers,
+                writers: open_vault_writers(&dir.join(dname))?,
                 markouts: TradeMarkoutQueue::new(),
                 tier_fills: BTreeMap::new(),
                 by_sym: BTreeMap::new(),
                 tier_prunes: BTreeMap::new(),
+                veto_dedup: SlotVetoDedup::new(),
             });
         }
-        let (post_close, last_mids_e8) = (PostCloseTracker::new(), [None; MAX_TRACKED_SYMS]);
         Ok(Self {
-            root_dir: root_dir.into(),
+            root_dir: dir.into(),
             run_id: None,
             last_pulse_written: false,
             spec_syms: Vec::new(),
             arm_vaults,
-            post_close,
-            last_mids_e8,
+            post_close: pc.then(PostCloseTracker::new),
+            market_1m: MarketBar1mTracker::new(),
+            market_writer,
         })
+    }
+    #[must_use]
+    pub fn has_post_close_telemetry(&self) -> bool {
+        self.post_close.is_some()
     }
     pub fn sync_masks(
         &mut self,
@@ -98,10 +102,9 @@ impl AblationVaultHub {
         pol: &[&'static dyn ArmPolicy],
     ) {
         self.spec_syms = syms.to_vec();
-        self.arm_vaults
-            .iter_mut()
-            .zip(pol)
-            .for_each(|(v, &p)| v.mask = build_mask_for_list(sp, p.allowed_symbols()));
+        self.arm_vaults.iter_mut().zip(pol).for_each(|(v, &p)| {
+            v.mask = build_mask_for_list(sp, p.allowed_symbols());
+        });
     }
     pub fn observe_event_ts(&mut self, ts_ns: i64) {
         if self.run_id.is_none() && ts_ns > 0 {
@@ -120,7 +123,7 @@ impl AblationVaultHub {
         sym_idx: Option<usize>,
         bundle: &ClosedTradeBundle,
         liq_px: Option<i64>,
-    ) -> Result<(), DomainError> {
+    ) -> Res {
         self.observe_event_ts(bundle.forensics.close_ts_ns);
         let run_id = self.run_id_str().to_string();
         let (r, f) = (&bundle.record, &bundle.forensics);
@@ -145,7 +148,7 @@ impl AblationVaultHub {
             write_jsonl_buffered(&mut v.writers[1], &ev, "evicted_mk")?;
         }
         if r.exit_reason == ExitReason::TakeProfitSv {
-            if let Some(si) = rsi {
+            if let (Some(si), Some(pc)) = (rsi, self.post_close.as_mut()) {
                 let tu =
                     (r.tier.initial_wallet_e8() / SCALE_E8).clamp(1, i128::from(u32::MAX)) as u32;
                 let (ts, px, sd, a8) = (
@@ -154,7 +157,7 @@ impl AblationVaultHub {
                     r.side,
                     u8::try_from(ai).map_err(|_| BAD_IDX)?,
                 );
-                if let Some(ev) = self.post_close.push_slot((a8, si, tu), tid, sd, ts, px) {
+                if let Some(ev) = pc.push_slot((a8, si, tu), tid, sd, ts, px) {
                     let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
                     write_slot(avs, syms, &ev, ts.max(ev.close_ts_ns), false)?;
                 }
@@ -162,10 +165,10 @@ impl AblationVaultHub {
         }
         Ok(())
     }
-    pub fn on_book_mid(&mut self, si: usize, mid_e8: i64, now_ns: i64) -> Result<(), DomainError> {
-        if si < MAX_TRACKED_SYMS && mid_e8 > 0 {
-            self.last_mids_e8[si] = Some(i128::from(mid_e8));
-        }
+    pub fn on_book_l2(&mut self, si: usize, bid: (i64, i64), ask: (i64, i64)) {
+        self.market_1m.on_book_l2(si, bid, ask);
+    }
+    pub fn on_book_mid(&mut self, si: usize, mid_e8: i64, now_ns: i64) -> Res {
         for v in &mut self.arm_vaults {
             if v.mask.contains(si) {
                 for ev in v.markouts.on_book_mid(si, mid_e8, now_ns) {
@@ -173,10 +176,29 @@ impl AblationVaultHub {
                 }
             }
         }
-        let (pc, avs, syms) = (&mut self.post_close, &mut self.arm_vaults, &self.spec_syms);
-        pc.on_book_mid(si, mid_e8, now_ns, |s, ts, ok| {
-            write_slot(avs, syms, s, ts, ok)
-        })
+        if let Some(pc) = self.post_close.as_mut() {
+            let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
+            pc.on_book_mid(si, mid_e8, now_ns, |s, ts, ok| {
+                write_slot(avs, syms, s, ts, ok)
+            })?;
+        }
+        Ok(())
+    }
+    pub fn on_slot_veto_signal(
+        &mut self,
+        (ai, ti, si): (usize, usize, usize),
+        tier: CapitalTier,
+        sig: &EntrySignal,
+        info: SlotVetoInfo,
+        ts_ns: i64,
+    ) -> Res {
+        let side_idx = usize::from(sig.side != Side::Long);
+        let v = self.vmut(ai)?;
+        if v.veto_dedup.should_emit(ti, si, side_idx, ts_ns) {
+            let ev = VaultEventRecord::slot_veto(ts_ns, v.arm_id, tier, sig, info);
+            self.log_ev(ai, ts_ns, &ev, "slot_veto")?;
+        }
+        Ok(())
     }
     fn log_ev(&mut self, ai: usize, ts: i64, ev: &VaultEventRecord, ctx: &str) -> Res {
         self.observe_event_ts(ts);
@@ -190,40 +212,30 @@ impl AblationVaultHub {
         rsn: QueueAbortReason,
         n: u64,
         ts: i64,
-    ) -> Result<(), DomainError> {
+    ) -> Res {
         if n == 0 {
             return Ok(());
         }
         let ev = VaultEventRecord::queue_abort(ts, self.vmut(ai)?.arm_id, t, sym, rsn, n);
         self.log_ev(ai, ts, &ev, "queue_abort")
     }
-    /// Logs funding settlement (`settlement = (funding_rate, mark_price_e8, funding_cost_e8, cumulative_position_funding_e8)`).
+    /// Logs funding settlement (`(funding_rate, mark_price_e8, funding_cost_e8, cum_funding_e8)`).
     pub fn on_funding_settlement(
         &mut self,
         ai: usize,
         t: CapitalTier,
         sym: &str,
-        settlement: (f64, i64, i128, i128),
+        st: (f64, i64, i128, i128),
         ts: i64,
-    ) -> Result<(), DomainError> {
-        let ev = VaultEventRecord::funding(ts, self.vmut(ai)?.arm_id, t, sym, settlement);
+    ) -> Res {
+        let ev = VaultEventRecord::funding(ts, self.vmut(ai)?.arm_id, t, sym, st);
         self.log_ev(ai, ts, &ev, "funding")
     }
-    pub fn on_vault_sweep(
-        &mut self,
-        ai: usize,
-        t: CapitalTier,
-        sw: &TreasurySweepEvent,
-    ) -> Result<(), DomainError> {
+    pub fn on_vault_sweep(&mut self, ai: usize, t: CapitalTier, sw: &TreasurySweepEvent) -> Res {
         let ev = VaultEventRecord::from_sweep(self.vmut(ai)?.arm_id, t, sw);
         self.log_ev(ai, sw.ts_ns, &ev, "vault_sweep")
     }
-    pub fn on_prune_action(
-        &mut self,
-        ai: usize,
-        t: CapitalTier,
-        pe: &PruneEvent,
-    ) -> Result<(), DomainError> {
+    pub fn on_prune_action(&mut self, ai: usize, t: CapitalTier, pe: &PruneEvent) -> Res {
         let v = self.vmut(ai)?;
         let (arm, counts) = (v.arm_id, v.tier_prunes.entry(t).or_insert([0; 3]));
         match pe.rule {
@@ -235,16 +247,11 @@ impl AblationVaultHub {
         let ev = VaultEventRecord::from_prune(arm, t, pe);
         self.log_ev(ai, pe.ts_ns, &ev, "prune_action")
     }
-    pub fn on_cycle_flush(
-        &mut self,
-        ai: usize,
-        t: CapitalTier,
-        cf: &CycleFlushEvent,
-    ) -> Result<(), DomainError> {
+    pub fn on_cycle_flush(&mut self, ai: usize, t: CapitalTier, cf: &CycleFlushEvent) -> Res {
         let ev = VaultEventRecord::from_cycle_flush(self.vmut(ai)?.arm_id, t, cf);
         self.log_ev(ai, cf.ts_ns, &ev, "cycle_flush")
     }
-    pub fn on_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Result<(), DomainError> {
+    pub fn on_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Res {
         self.observe_event_ts(ts);
         for v in &mut self.arm_vaults {
             let ev = VaultEventRecord::feeder(ts, v.arm_id, st, dt);
@@ -259,38 +266,46 @@ impl AblationVaultHub {
         se: &SignalEngine,
         bsp: &BTreeMap<String, f64>,
         trs: &BTreeMap<(ArmId, CapitalTier), TreasurySnapshot>,
-    ) -> Result<(), DomainError> {
+        snaps_15m: Option<&[OpenSnap15mRecord]>,
+    ) -> Res {
         self.observe_event_ts(pulse.ts_ns);
-        let (sn, btc_u_bps) = (
-            &pulse.snapshots,
-            fin(se.btc_oracle().u_btc_10s_bps(pulse.ts_ns)),
-        );
-        let (syms, lm, pulse_seq, ts_ns) = (&self.spec_syms, &self.last_mids_e8, seq, pulse.ts_ns);
-        for v in &mut self.arm_vaults {
+        let btc_u_bps = fin(se.btc_oracle().u_btc_10s_bps(pulse.ts_ns));
+        let (sn, ts_ns) = (&pulse.snapshots, pulse.ts_ns);
+        let (m, syms) = ((seq, ts_ns, btc_u_bps), &self.spec_syms);
+        self.market_1m
+            .write_pulse(&mut self.market_writer, m, syms, se, bsp)?;
+        for (ai, v) in self.arm_vaults.iter_mut().enumerate() {
             let arm = v.arm_id;
-            let tsnap = |s: &ArmMetricsSnapshot| {
-                VaultRegimeTier::from_snapshot(s, trs.get(&(arm, s.tier)).copied())
-            };
-            let tiers = sn.iter().filter(|s| s.arm == arm).map(tsnap).collect();
-            let symbols = build_symbol_regimes(v.mask, syms, se, bsp, lm);
+            let tiers = sn
+                .iter()
+                .filter(|s| s.arm == arm)
+                .map(|s| VaultRegimeTier::from_snapshot(s, trs.get(&(arm, s.tier)).copied()))
+                .collect();
             let rec = VaultRegimeRecord {
-                pulse_seq,
+                pulse_seq: seq,
                 ts_ns,
                 arm,
                 tiers,
                 btc_u_bps,
-                symbols,
             };
             write_jsonl_buffered(&mut v.writers[2], &rec, "regime_1m")?;
+            if seq > 0 && seq.is_multiple_of(15) {
+                if let Some(snap) = snaps_15m.and_then(|s| s.get(ai)) {
+                    write_jsonl_buffered(&mut v.writers[3], snap, "open_snap_15m")?;
+                }
+            }
             flush_writers(&mut v.writers)?;
         }
         let dr = sn.iter().fold(0, |a, s| a.max(s.max_abs_drift_e8));
-        let (rd, rid, op) = (
+        let (rid, ed) = (self.run_id_str().into(), (pulse.events_processed, dr));
+        write_latest_state(
             &self.root_dir,
-            self.run_id_str().into(),
+            rid,
+            (seq, ts_ns),
+            ed,
+            sn,
             &pulse.open_positions,
-        );
-        write_latest_state(rd, rid, (seq, ts_ns), (pulse.events_processed, dr), sn, op)?;
+        )?;
         self.last_pulse_written = true;
         Ok(())
     }
@@ -299,9 +314,12 @@ impl AblationVaultHub {
         sum: &AblationSummary,
         eof_ns: i64,
         trs: &BTreeMap<(ArmId, CapitalTier), TreasurySnapshot>,
-    ) -> Result<(), DomainError> {
-        let (pc, avs, syms) = (&mut self.post_close, &mut self.arm_vaults, &self.spec_syms);
-        pc.drain_eof(eof_ns, |s, ts, ok| write_slot(avs, syms, s, ts, ok))?;
+    ) -> Res {
+        if let Some(pc) = self.post_close.as_mut() {
+            let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
+            pc.drain_eof(eof_ns, |s, ts, ok| write_slot(avs, syms, s, ts, ok))?;
+        }
+        flush_writers(std::slice::from_mut(&mut self.market_writer))?;
         let (run_id, sp) = (self.run_id_str().to_string(), &sum.portfolios);
         let mut arm_vaults = Vec::with_capacity(self.arm_vaults.len());
         for v in &mut self.arm_vaults {
@@ -309,26 +327,21 @@ impl AblationVaultHub {
                 write_jsonl_buffered(&mut v.writers[1], &ev, "eof_mk")?;
             }
             flush_writers(&mut v.writers)?;
-            let meta = (run_id.clone(), v.arm_id, v.dname);
-            let arm_sum =
-                build_arm_summary(meta, sp, &v.tier_fills, &v.by_sym, trs, &v.tier_prunes);
+            let m = (run_id.clone(), v.arm_id, v.dname);
+            let arm_sum = build_arm_summary(m, sp, &v.tier_fills, &v.by_sym, trs, &v.tier_prunes);
             write_json_pretty_atomic(&self.root_dir.join(v.dname).join("summary.json"), &arm_sum)?;
             arm_vaults.push(arm_sum);
         }
-        let (global_max_abs_drift_e8, summary) = (sum.global_max_abs_drift_e8, sum.clone());
         let all = VaultSummaryAll {
             run_id,
-            global_max_abs_drift_e8,
+            global_max_abs_drift_e8: sum.global_max_abs_drift_e8,
             arm_vaults,
-            summary,
+            summary: sum.clone(),
         };
         write_json_pretty_atomic(&self.root_dir.join("summary_all.json"), &all)?;
         if !self.last_pulse_written {
-            let rd = &self.root_dir;
-            let (rid, ed) = (
-                self.run_id_str().into(),
-                (sum.events_total, sum.global_max_abs_drift_e8),
-            );
+            let (rd, rid) = (&self.root_dir, self.run_id_str().into());
+            let ed = (sum.events_total, sum.global_max_abs_drift_e8);
             write_latest_state(rd, rid, (0, eof_ns), ed, sp, &[])?;
         }
         Ok(())

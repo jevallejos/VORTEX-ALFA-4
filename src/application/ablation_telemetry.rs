@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::application::{ablation_fifo::*, ablation_ledger::*, ablation_policy::*};
+use crate::application::{
+    ablation_fifo::*, ablation_ledger::*, ablation_policy::*, ablation_trade_traj::TradeTrajectory5,
+};
 use crate::domain::arms::{ArmPolicy, TpPlacementMode};
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_exits::SprtTracker;
@@ -25,6 +27,8 @@ pub struct OpenPosition {
     pub escape_reason: Option<ExitReason>,
     #[serde(default)]
     pub partial_exit: PartialExitAccum,
+    #[serde(default)]
+    pub traj: TradeTrajectory5,
 }
 
 impl OpenPosition {
@@ -44,6 +48,7 @@ impl OpenPosition {
             escape_started_ns: None,
             escape_reason: None,
             partial_exit: PartialExitAccum::default(),
+            traj: TradeTrajectory5::default(),
         }
     }
 }
@@ -86,6 +91,16 @@ pub struct ClosedTradeRecord {
     pub exit_reason: ExitReason,
     pub wallet_after_e8: i128,
     pub drift_e8: i128,
+    #[serde(default)]
+    pub reached_non_stub_ts_ns: Option<i64>,
+    #[serde(default)]
+    pub fr_at_30m_bps: Option<i32>,
+    #[serde(default)]
+    pub upnl_at_30m_bps: Option<i32>,
+    #[serde(default)]
+    pub first_be_touch_ts_ns: Option<i64>,
+    #[serde(default)]
+    pub open_slots_same_side_at_entry: u16,
 }
 
 impl ClosedTradeRecord {
@@ -220,6 +235,11 @@ pub fn build_ledger_close(
             exit_reason: reason,
             wallet_after_e8,
             drift_e8,
+            reached_non_stub_ts_ns: p.traj.reached_non_stub_ts_ns(),
+            fr_at_30m_bps: p.traj.fr_at_30m_bps(),
+            upnl_at_30m_bps: p.traj.upnl_at_30m_bps(),
+            first_be_touch_ts_ns: p.traj.first_be_touch_ts_ns(),
+            open_slots_same_side_at_entry: p.traj.open_slots_same_side_at_entry(),
         },
     })
 }

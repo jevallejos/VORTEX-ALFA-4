@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::BufWriter;
@@ -12,6 +12,7 @@ use vortex_alfa::application::ablation_hooks::{
     compute_funded_tp_px, ClosedTradeBundle, ClosedTradeForensics, EntryMicroContext,
 };
 use vortex_alfa::application::ablation_ledger::PortfolioLedger;
+use vortex_alfa::application::ablation_market_1m::Market1mRecord;
 use vortex_alfa::application::ablation_post_close::{
     write_post_close_slot, HitFirst, PostCloseSlot, PostCloseTracker, POST_CLOSE_RING_CAP,
 };
@@ -541,6 +542,11 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
             exit_reason: ExitReason::TakeProfitSv,
             wallet_after_e8: 2_000 * E8_128 + 1_300_000,
             drift_e8: 0,
+            reached_non_stub_ts_ns: None,
+            fr_at_30m_bps: None,
+            upnl_at_30m_bps: None,
+            first_be_touch_ts_ns: None,
+            open_slots_same_side_at_entry: 0,
         },
         forensics: ClosedTradeForensics {
             close_ts_ns: 1_000 * SEC,
@@ -1492,45 +1498,63 @@ fn test_regime_1m_emits_mid_e8_100pct_even_without_trades() -> TestResult {
         "must have 0 trades and 0 drift",
     )?;
 
-    for arm in ArmId::ALL {
-        let pol = policy_for(arm);
-        let vdir = pol.vault_dir_name();
-        let allowed: BTreeSet<&str> = pol.allowed_symbols().iter().copied().collect();
-        let lines: Vec<VaultRegimeRecord> =
-            fs::read_to_string(dir.0.join(vdir).join("regime_1m.jsonl"))?
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .map(|l| Ok(serde_json::from_str::<VaultRegimeRecord>(l)?))
-                .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    let mkt_lines: Vec<Market1mRecord> = fs::read_to_string(dir.0.join("market_1m.jsonl"))?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| Ok(serde_json::from_str::<Market1mRecord>(l)?))
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    check(
+        mkt_lines.len() >= 2,
+        &format!("expected >= 2 market_1m records, got {}", mkt_lines.len()),
+    )?;
+    for rec in &mkt_lines {
         check(
-            lines.len() >= 2,
+            rec.symbols.len() == 24,
             &format!(
-                "{vdir}: expected >= 2 regime_1m records, got {}",
-                lines.len()
+                "expected 24 symbols in market_1m, got {}",
+                rec.symbols.len()
             ),
         )?;
-        for rec in &lines {
-            check(
-                rec.symbols.len() == allowed.len(),
-                &format!(
-                    "{vdir}: expected {} symbols, got {}",
-                    allowed.len(),
-                    rec.symbols.len()
-                ),
-            )?;
-            for sr in &rec.symbols {
+        for sr in &rec.symbols {
+            if sr.symbol == ORACLE_SYMBOL {
+                check(sr.mid_e8.is_some(), "BTCUSDT mid_e8 must be Some")?;
+            } else {
                 let exp = expected_mids
                     .get(sr.symbol.as_str())
                     .copied()
-                    .ok_or("unexpected symbol in regime")?;
+                    .ok_or("unexpected symbol in market_1m")?;
                 check(
                     sr.mid_e8 == Some(exp),
                     &format!(
-                        "{vdir} {}: expected mid_e8=Some({exp}), got {:?}",
+                        "market_1m {}: expected mid_e8=Some({exp}), got {:?}",
                         sr.symbol, sr.mid_e8
                     ),
                 )?;
             }
+        }
+    }
+
+    for arm in ArmId::ALL {
+        let vdir = policy_for(arm).vault_dir_name();
+        let raw_lines: Vec<String> = fs::read_to_string(dir.0.join(vdir).join("regime_1m.jsonl"))?
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(String::from)
+            .collect();
+        check(
+            raw_lines.len() >= 2,
+            &format!(
+                "{vdir}: expected >= 2 regime_1m records, got {}",
+                raw_lines.len()
+            ),
+        )?;
+        for raw in &raw_lines {
+            let val: serde_json::Value = serde_json::from_str(raw)?;
+            check(
+                val.get("symbols").is_none(),
+                &format!("{vdir}/regime_1m.jsonl must not duplicate symbols[]"),
+            )?;
+            let _rec: VaultRegimeRecord = serde_json::from_str(raw)?;
         }
     }
 

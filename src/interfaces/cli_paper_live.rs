@@ -24,6 +24,7 @@ struct PaperLiveConfig {
     vault_dir: Option<PathBuf>,
     max_secs: Option<u64>,
     pulse_secs: u64,
+    post_close_telemetry: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
@@ -36,6 +37,7 @@ fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
     let mut vault_dir: Option<PathBuf> = None;
     let mut max_secs: Option<u64> = None;
     let mut pulse_secs: u64 = 30;
+    let mut post_close_telemetry = true;
 
     let mut i = 0;
     while i < args.len() {
@@ -82,6 +84,7 @@ fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
                     .parse::<u64>()
                     .map_err(|_| DomainError::Cli(format!("invalid --pulse-secs '{raw}'")))?;
             }
+            "--no-post-close-telemetry" => post_close_telemetry = false,
             flag => {
                 return Err(DomainError::Cli(format!(
                     "unknown flag '{flag}' for paper-live-ablation"
@@ -107,6 +110,7 @@ fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
         vault_dir,
         max_secs,
         pulse_secs,
+        post_close_telemetry,
     })
 }
 
@@ -141,7 +145,7 @@ pub fn run_paper_live_ablation(args: &[String]) -> Result<String, DomainError> {
 
     let mut runner = AblationRunner::with_tiers(cfg.rtt_ms, cfg.pulse_secs, &cfg.tiers);
     if let Some(dir) = cfg.vault_dir.as_deref() {
-        runner.enable_vaults(dir)?;
+        runner.enable_vaults_with_options(dir, cfg.post_close_telemetry)?;
     }
     let wall_start = Instant::now();
     let mut pulses_written: u64 = 0;

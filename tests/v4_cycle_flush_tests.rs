@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vortex_alfa::application::ablation_ledger::PortfolioLedger;
+use vortex_alfa::application::ablation_market_1m::Market1mRecord;
 use vortex_alfa::application::ablation_runner::{AblationRunner, AblationSummary};
 use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultLatestState, VaultRegimeRecord, VaultSummaryAll, VaultTradeRecord,
@@ -1350,13 +1351,13 @@ fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
             has_reg = true;
             let raw: serde_json::Value = serde_json::from_str(line)?;
             check(
-                raw["arm"] == arm_json,
-                &format!("cross-contamination in {vdir}/regime_1m.jsonl"),
+                raw["arm"] == arm_json && raw.get("symbols").is_none(),
+                &format!("cross-contamination or symbols[] in {vdir}/regime_1m.jsonl"),
             )?;
             let reg: VaultRegimeRecord = serde_json::from_str(line)?;
             check(
-                reg.tiers.len() == 4 && reg.symbols.len() == allowed.len(),
-                &format!("{vdir} regime tiers/symbols mismatch"),
+                reg.tiers.len() == 4,
+                &format!("{vdir} regime tiers mismatch"),
             )?;
         }
         check(has_reg, &format!("{vdir} missing regime_1m.jsonl records"))?;
@@ -1371,6 +1372,17 @@ fn full_9_arms_9_vaults_36_portfolios_24_symbols_e2e() -> TestResult {
             &format!("{vdir} summary.json mismatch"),
         )?;
     }
+
+    let mut mkt_lines = 0usize;
+    for line in fs::read_to_string(dir.0.join("market_1m.jsonl"))?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+    {
+        mkt_lines += 1;
+        let m: Market1mRecord = serde_json::from_str(line)?;
+        check(m.symbols.len() == 24, "market_1m must log 24 symbols")?;
+    }
+    check(mkt_lines > 0, "missing market_1m.jsonl records")?;
 
     Ok(())
 }

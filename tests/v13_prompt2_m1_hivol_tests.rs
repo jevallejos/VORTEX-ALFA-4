@@ -526,26 +526,10 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
         for line in reg_lines {
             let v: serde_json::Value = serde_json::from_str(line)?;
             check(
-                v["arm"] == arm_json,
-                &format!("cross-arm contamination in {dir_name}/regime_1m.jsonl"),
+                v["arm"] == arm_json && v.get("symbols").is_none(),
+                &format!("cross-arm contamination or symbols[] in {dir_name}/regime_1m.jsonl"),
             )?;
-            let reg: VaultRegimeRecord = serde_json::from_str(line)?;
-            check(
-                reg.symbols.len() == 12,
-                &format!("{dir_name} regime_1m must have exact 12 universe symbols"),
-            )?;
-            for sr in &reg.symbols {
-                check(
-                    allowed_set.contains(sr.symbol.as_str())
-                        && !forbidden_set.contains(sr.symbol.as_str())
-                        && sr.symbol != ORACLE_SYMBOL
-                        && sr.symbol != "ETHUSDT",
-                    &format!(
-                        "forbidden symbol {} in {dir_name}/regime_1m.jsonl",
-                        sr.symbol
-                    ),
-                )?;
-            }
+            let _reg: VaultRegimeRecord = serde_json::from_str(line)?;
         }
     }
     Ok(())

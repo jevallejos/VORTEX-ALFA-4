@@ -27,7 +27,7 @@ pub const STANDARD_12: [&str; 12] = [
 /// Selection criteria (Bybit V5 Linear + Binance USDT-M Futures, ordered by 7d 1h realized vol):
 /// 1. Dual-venue `TRADING` USDT perpetual, exact symbol match, `!= BTCUSDT`, non-stablecoin.
 /// 2. Binance 24h quote volume `>= $50,000,000`.
-/// 3. `Micro64` quantization: Bybit `minNotionalValue <= $5.50` AND `qtyStep * markPrice <= $5.50`.
+/// 3. Small-tier quantization: Bybit `minNotionalValue <= $5.50` AND `qtyStep * markPrice <= $5.50`.
 /// 4. 1-tick aligned BBO spreads: `spread_bin <= min(4.0, max(2.0, 1.05 * tick_bps_bin))` AND `spread_byb <= 4.0` bps.
 /// 5. Maker tick width: Bybit `tick_bps` in `[0.5, 4.0]` bps.
 pub const HIVOL_12: [&str; 12] = [

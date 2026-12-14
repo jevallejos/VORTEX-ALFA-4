@@ -32,6 +32,7 @@ pub struct AblationRunner {
     pub(super) policies: Vec<&'static dyn ArmPolicy>,
     pub(super) tiers: Vec<CapitalTier>,
     pub(super) arms: Vec<ArmRuntime>,
+    pub(super) next_open_tid: Vec<u64>,
     pulse_seq: u64,
     pub(super) vaults: Option<AblationVaultHub>,
 }
@@ -84,6 +85,7 @@ impl AblationRunner {
             books,
             bin_spread_bps,
             sig_eng: SignalEngine::new(),
+            next_open_tid: vec![0; policies.len()],
             policies,
             tiers: tier_list,
             arms,
@@ -93,13 +95,29 @@ impl AblationRunner {
     }
 
     pub fn enable_vaults(&mut self, vault_dir: &Path) -> Result<(), DomainError> {
-        let mut hub = AblationVaultHub::create(vault_dir, &self.policies)?;
+        self.enable_vaults_with_options(vault_dir, true)
+    }
+
+    pub fn enable_vaults_with_options(
+        &mut self,
+        vault_dir: &Path,
+        post_close_telemetry: bool,
+    ) -> Result<(), DomainError> {
+        let mut hub =
+            AblationVaultHub::create_with_options(vault_dir, &self.policies, post_close_telemetry)?;
         if !self.spec_reg.specs().is_empty() {
             let (sp, sy) = (self.spec_reg.specs(), self.spec_reg.symbols());
             hub.sync_masks(sp, sy, &self.policies);
         }
         self.vaults = Some(hub);
         Ok(())
+    }
+
+    #[must_use]
+    pub fn has_post_close_telemetry(&self) -> bool {
+        self.vaults
+            .as_ref()
+            .is_some_and(AblationVaultHub::has_post_close_telemetry)
     }
 
     pub fn record_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Result<(), DomainError> {
@@ -150,6 +168,19 @@ impl AblationRunner {
         ingest_runner_event(ev, c, sp, bk, &mut self.bin_spread_bps);
         let (sr, ar, va) = (&mut self.spec_reg, &mut self.arms, self.vaults.as_mut());
         sync_spec_masks(ev, sp, sr, ar, va, &self.policies);
+        if let (
+            LiveEvent::BookL2 {
+                symbol, bids, asks, ..
+            },
+            Some(v),
+        ) = (ev, self.vaults.as_mut())
+        {
+            if let (Some(si), Some(&[bp, bq]), Some(&[ap, aq])) =
+                (self.spec_reg.index_of(symbol), bids.first(), asks.first())
+            {
+                v.on_book_l2(si, (bp, bq), (ap, aq));
+            }
+        }
         let sig_opt = self.sig_eng.on_event(ev);
         let si_opt = (ev.symbol() != ORACLE_SYMBOL)
             .then(|| self.spec_reg.index_of(ev.symbol()))
@@ -158,7 +189,14 @@ impl AblationRunner {
             self.step_arms(ev, si, (r, ex), on_trade)?;
         }
         let (a, s, bs) = (&mut self.arms, &self.specs, &self.bin_spread_bps);
-        dispatch_entry_signal(a, sig_opt, si_opt, s, bs, (r, ex));
+        dispatch_entry_signal(
+            a,
+            (sig_opt, si_opt),
+            (s, bs),
+            (r, ex),
+            self.vaults.as_mut(),
+            self.tiers.len().max(1),
+        )?;
         if self.pulse_ns > 0 && r > 0 {
             let tgt = *self
                 .next_pulse_ns
@@ -181,8 +219,26 @@ impl AblationRunner {
         let p = build_pulse_from_arms(a, b, s, se, (r, self.events_total))?;
         self.pulse_seq = self.pulse_seq.saturating_add(1);
         let tr = collect_treasury_snaps(&self.arms);
+        let snaps_15m = if self.vaults.is_some() && self.pulse_seq.is_multiple_of(15) {
+            Some(build_open_snaps_15m(
+                &self.arms,
+                &self.policies,
+                &self.books,
+                self.pulse_seq,
+                r,
+            )?)
+        } else {
+            None
+        };
         if let Some(v) = self.vaults.as_mut() {
-            v.on_pulse(self.pulse_seq, &p, &self.sig_eng, &self.bin_spread_bps, &tr)?;
+            v.on_pulse(
+                self.pulse_seq,
+                &p,
+                &self.sig_eng,
+                &self.bin_spread_bps,
+                &tr,
+                snaps_15m.as_deref(),
+            )?;
         }
         Ok(p)
     }

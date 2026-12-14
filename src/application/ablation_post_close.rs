@@ -218,7 +218,6 @@ impl Serialize for TierStr {
         match self.0 {
             100 => s.serialize_str("Tier100"),
             200 => s.serialize_str("Tier200"),
-            500 => s.serialize_str("Tier500"),
             1000 => s.serialize_str("Tier1000"),
             2000 => s.serialize_str("Tier2000"),
             other => s.collect_str(&format_args!("Tier{other}")),
