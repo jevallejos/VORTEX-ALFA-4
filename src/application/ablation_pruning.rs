@@ -9,9 +9,10 @@ use crate::application::ablation_hooks::{
 use crate::application::ablation_ledger::{OpenPosition, PortfolioLedger};
 use crate::application::ablation_pruning_state::{calc_pos_risk, mk_ev, pos_total_fill_ratio};
 pub use crate::application::ablation_pruning_state::{
-    PositionPruneState, PruneEvent, PruneRule, PruningTracker, BREAKEVEN_MIN_AGE_NS,
-    BREAKEVEN_MIN_MAE_BPS, BREAKEVEN_TP_BPS, EMERGENCY_COOLDOWN_NS, EMERGENCY_MAX_DIST_LIQ_PCT,
-    EMERGENCY_MIN_AGE_NS, EMERGENCY_MIN_MAE_BPS, EMERGENCY_SYMBOL_COOLDOWN_NS, STUB_FILL_RATIO_MAX,
+    compute_max_stub_cost_e8, PositionPruneState, PruneEvent, PruneRule, PruningTracker,
+    BREAKEVEN_MIN_AGE_NS, BREAKEVEN_MIN_MAE_BPS, BREAKEVEN_TP_BPS, EMERGENCY_COOLDOWN_NS,
+    EMERGENCY_MAX_DIST_LIQ_PCT, EMERGENCY_MIN_AGE_NS, EMERGENCY_MIN_MAE_BPS,
+    EMERGENCY_SYMBOL_COOLDOWN_NS, HYPER_WOP_CAP_DENOM, STUB_FILL_RATIO_MAX,
     STUB_MAKER_EVICT_TIMEOUT_NS, STUB_MIN_AGE_NS,
 };
 use crate::domain::arms::ArmPolicy;
@@ -168,7 +169,11 @@ pub(crate) fn evaluate_surgical_pruning(
     } else {
         eff_clip.saturating_mul(8) / 10_000
     };
-    let max_stub_cost = avg_win.max(0).saturating_mul(15) / 100;
+    let max_stub_cost = compute_max_stub_cost_e8(
+        avg_win,
+        ctx.ledger.w_op_e8(),
+        ctx.policy.stub_hyper_cap_wop_scaled(),
+    );
 
     // Level 2A: unconditional survival evacuation (ignores SF, realized_net, and global cooldown).
     if ctx.policy.uses_emergency_pruning_2a_2b() {

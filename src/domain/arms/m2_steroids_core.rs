@@ -15,6 +15,8 @@ pub const GREEN_OPT_TP_MIN_BPS: f64 = 10.0;
 pub const GREEN_OPT_TP_MAX_BPS: f64 = 16.0;
 pub const V13_MIN_ENTRY_CLIP_RATIO: f64 = 0.50;
 pub const CYCLE_MAX_ENTRY_SIGMA_60S_BPS: f64 = 120.0;
+/// Techo Hyper1200 Nivel 0 AntiStub: 12.00 bps de W_op (escala 1e8 = 100_000_000).
+pub const HYPER1200_CAP_WOP_SCALED: i128 = 120_000;
 
 /// Strict-positive oracle and score filter shared by V1.3/V4 entry policies.
 pub fn green_opt_entry_passes(

@@ -200,6 +200,10 @@ pub trait ArmPolicy: Send + Sync {
         None
     }
 
+    fn stub_hyper_cap_wop_scaled(&self) -> Option<i128> {
+        None
+    }
+
     fn uses_emergency_pruning_2a_2b(&self) -> bool {
         self.uses_surgical_pruning_v13() && self.cycle_flush_variant().is_none()
     }

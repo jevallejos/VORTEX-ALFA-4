@@ -21,6 +21,7 @@ pub const EMERGENCY_SYMBOL_COOLDOWN_NS: i64 = 1_800_000_000_000;
 pub const EMERGENCY_MAX_DIST_LIQ_PCT: f64 = 10.0;
 pub const EMERGENCY_MIN_MAE_BPS: f64 = 600.0;
 pub const EMERGENCY_MIN_AGE_NS: i64 = 86_400_000_000_000;
+pub const HYPER_WOP_CAP_DENOM: i128 = 100_000_000;
 
 /// Surgical pruning rule applied to an open or closed position in V1.3.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -214,5 +215,24 @@ pub(crate) fn mk_ev(
         mae_bps: vals.3,
         dist_liq_pct: vals.4,
         sinking_fund_e8: vals.5,
+    }
+}
+
+/// Calcula costo maximo admisible (i128 E8) para podar un micro-stub Nivel 0:
+/// max(floor(15 * max(0, avg_win_e8) / 100), floor(wop_scaled * max(0, w_op_e8) / 100_000_000))
+#[inline]
+#[must_use]
+pub fn compute_max_stub_cost_e8(
+    avg_win_e8: i128,
+    w_op_e8: i128,
+    hyper_wop_scaled: Option<i128>,
+) -> i128 {
+    let base_cap = avg_win_e8.max(0).saturating_mul(15) / 100;
+    match hyper_wop_scaled {
+        Some(wop_scaled) if wop_scaled > 0 => {
+            let hyper_cap = w_op_e8.max(0).saturating_mul(wop_scaled) / HYPER_WOP_CAP_DENOM;
+            base_cap.max(hyper_cap)
+        }
+        _ => base_cap,
     }
 }

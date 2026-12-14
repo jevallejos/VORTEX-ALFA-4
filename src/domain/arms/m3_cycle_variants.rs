@@ -1,4 +1,4 @@
-use crate::domain::arms::m2_steroids_core::M2SteroidsConfig;
+use crate::domain::arms::m2_steroids_core::{M2SteroidsConfig, HYPER1200_CAP_WOP_SCALED};
 use crate::domain::arms::m3_sprt_bounded::SprtTracker;
 use crate::domain::arms::universes::STANDARD_12;
 use crate::domain::arms::{ArmPolicy, ArmSpec, EntryVeto};
@@ -76,6 +76,9 @@ macro_rules! define_m3_cycle_arm {
             }
             fn max_entry_sigma_60s_bps(&self) -> Option<f64> {
                 $cfg.max_entry_sigma_60s_bps
+            }
+            fn stub_hyper_cap_wop_scaled(&self) -> Option<i128> {
+                Some(HYPER1200_CAP_WOP_SCALED)
             }
         }
     };
