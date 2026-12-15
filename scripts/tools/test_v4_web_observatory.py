@@ -323,6 +323,59 @@ def _seed_rich_11_vault_fixture(vault_dir: Path) -> None:
                     }
                 )
             )
+            ev_lines.append(
+                json.dumps(
+                    {
+                        "event_type": "flight_blackbox_60s",
+                        "ts_ns": close_ts - 2_000_000_000,
+                        "arm": arm,
+                        "tier": tier,
+                        "symbol": "SOLUSDT",
+                        "side": "Long",
+                        "trigger": "near_liq_10pct",
+                        "entry_px_e8": 100 * E8,
+                        "mark_px_e8": 90_555_000_00,
+                        "mae_bps": 944.5,
+                        "dist_liq_pct": 10.0,
+                        "samples": [
+                            {
+                                "sec_epoch": 1_770_000_000 + s_idx,
+                                "mid_e8": 100 * E8 - s_idx * 1_000_000,
+                                "mark_e8": 100_050_000_00 - s_idx * 1_000_000,
+                                "bid_l1_e8": 500 * E8,
+                                "ask_l1_e8": 480 * E8,
+                                "buy_vol_1s_e8": 20 * E8,
+                                "sell_vol_1s_e8": 15 * E8,
+                                "spread_bps": 1.2,
+                                "sigma_60s_bps": 12.0 + s_idx * 0.1,
+                                "hawkes_rho": 0.42,
+                            }
+                            for s_idx in range(60)
+                        ],
+                    }
+                )
+            )
+            ev_lines.append(
+                json.dumps(
+                    {
+                        "event_type": "shield_veto_signal",
+                        "ts_ns": close_ts - 1_000_000_000,
+                        "arm": arm,
+                        "tier": tier,
+                        "symbol": "SOLUSDT",
+                        "side": "Long",
+                        "layer": "storm_shield" if is_fort else "vol_cap",
+                        "mid_e8": 100 * E8,
+                        "mark_e8": 100_050_000_00,
+                        "sigma_60s_bps": 85.0,
+                        "med_4h_bps": 75.0,
+                        "med_2h_bps": 45.0,
+                        "spread_bps": 1.2,
+                        "min_bid_l1_e8": 500 * E8,
+                        "min_ask_l1_e8": 480 * E8,
+                    }
+                )
+            )
             if cyc_var:
                 ev_lines.append(
                     json.dumps(
@@ -431,6 +484,15 @@ def _seed_rich_11_vault_fixture(vault_dir: Path) -> None:
                             "high_mid_e8": sol_h,
                             "low_mid_e8": sol_l,
                             "close_mid_e8": sol_c,
+                            "close_mark_e8": sol_c + 5_000_000,
+                            "close_index_e8": sol_c,
+                            "max_abs_basis_1m_bps": 5.0,
+                            "funding_rate_e8": 10_000,
+                            "min_bid_l1_e8": 500 * E8,
+                            "min_ask_l1_e8": 480 * E8,
+                            "buy_vol_1m_e8": 1_200 * E8,
+                            "sell_vol_1m_e8": 900 * E8,
+                            "max_hawkes_rho_1m": 0.42,
                             "min_l1_depth_e8": 500 * E8,
                             "spread_bps": 1.0,
                             "spread_max_1m_bps": 2.5,
@@ -445,6 +507,15 @@ def _seed_rich_11_vault_fixture(vault_dir: Path) -> None:
                             "high_mid_e8": pepe_o + 5,
                             "low_mid_e8": pepe_o - 3,
                             "close_mid_e8": pepe_o + 2,
+                            "close_mark_e8": pepe_o + 3,
+                            "close_index_e8": pepe_o + 1,
+                            "max_abs_basis_1m_bps": 4.0,
+                            "funding_rate_e8": 10_000,
+                            "min_bid_l1_e8": 200 * E8,
+                            "min_ask_l1_e8": 190 * E8,
+                            "buy_vol_1m_e8": 600 * E8,
+                            "sell_vol_1m_e8": 450 * E8,
+                            "max_hawkes_rho_1m": 0.35,
                             "min_l1_depth_e8": 200 * E8,
                             "spread_bps": 2.0,
                             "spread_max_1m_bps": 3.0,
@@ -653,8 +724,8 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertEqual(ev_res["items"][0]["event_type"], "cycle_flush")
                 self.assertEqual(ev_res["items"][0]["variant"], "V1")
 
-                # Discarded queue_abort / slot_veto_signal keep counts while returning empty items
-                for d_et in ("queue_abort", "slot_veto_signal"):
+                # Discarded queue_abort / slot_veto_signal / flight_blackbox_60s / shield_veto_signal keep counts while returning empty items
+                for d_et in ("queue_abort", "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal"):
                     code, _ct, body = _http_get(base_url, f"/api/vault/M1FortressV3/events?tier=Tier100&event_type={d_et}")
                     self.assertEqual(code, 200)
                     d_res = json.loads(body)
@@ -814,6 +885,8 @@ class TestV4WebObservatory(unittest.TestCase):
                     "Pantalla Completa (F11)", "DRIFT_E8", 'id="mxClock"', 'id="mxDim"',
                     "upnl_pct_cap", "A2.4", "storm_shield_vetoes", "V3 Fortress", "V1+", "V2+",
                     "openDetail(", "display: inline-flex; align-items: baseline; gap: 5px;",
+                    "mx-hd-l", "mx-hd-r", "mx-wal-top", "font-size: 14px",
+                    "justify-content: space-between; align-items: baseline;", ">OpW<", ">Vault<",
                     "font-variant-numeric: tabular-nums", "#070c17", "#0f172a", "#34d399", "#fbbf24", "#f87171", "#38bdf8",
                 ):
                     self.assertIn(tok, mx_html, msg=f"missing {tok} in /matrix")
@@ -1030,6 +1103,68 @@ class TestV4WebObservatory(unittest.TestCase):
                         )
                         + "\n"
                     )
+                bb_samples = [
+                    {
+                        "sec_epoch": 1_770_000_000 + s_idx,
+                        "mid_e8": 100 * E8 + s_idx * 100_000,
+                        "mark_e8": 100_050_000_00 + s_idx * 100_000,
+                        "bid_l1_e8": 500 * E8,
+                        "ask_l1_e8": 480 * E8,
+                        "buy_vol_1s_e8": 20 * E8,
+                        "sell_vol_1s_e8": 15 * E8,
+                        "spread_bps": 1.2,
+                        "sigma_60s_bps": 12.0,
+                        "hawkes_rho": 0.42,
+                    }
+                    for s_idx in range(60)
+                ]
+                for i in range(500):
+                    tier = V4_DEFAULT_TIERS[i % 4]
+                    fh.write(
+                        json.dumps(
+                            {
+                                "event_type": "flight_blackbox_60s",
+                                "ts_ns": base_ns + i * 25_000_000,
+                                "arm": "M1CycleV1",
+                                "tier": tier,
+                                "symbol": syms_24[i % 24],
+                                "side": "Long",
+                                "trigger": "near_liq_10pct",
+                                "entry_px_e8": 100 * E8,
+                                "mark_px_e8": 90_555_000_00,
+                                "mae_bps": 944.5,
+                                "dist_liq_pct": 10.0,
+                                "samples": bb_samples,
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+                for i in range(5_000):
+                    tier = V4_DEFAULT_TIERS[i % 4]
+                    fh.write(
+                        json.dumps(
+                            {
+                                "event_type": "shield_veto_signal",
+                                "ts_ns": base_ns + i * 5_000_000,
+                                "arm": "M1CycleV1",
+                                "tier": tier,
+                                "symbol": syms_24[i % 24],
+                                "side": "Long",
+                                "layer": "storm_shield" if i % 2 == 0 else "vol_cap",
+                                "mid_e8": 100 * E8,
+                                "mark_e8": 100_050_000_00,
+                                "sigma_60s_bps": 85.0,
+                                "med_4h_bps": 75.0,
+                                "med_2h_bps": 45.0,
+                                "spread_bps": 1.2,
+                                "min_bid_l1_e8": 500 * E8,
+                                "min_ask_l1_e8": 480 * E8,
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
 
             with (ap / "regime_1m.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
                 for p in range(1, 2_501):
@@ -1064,6 +1199,15 @@ class TestV4WebObservatory(unittest.TestCase):
                         "high_mid_e8": (100 + idx) * E8 + 500_000,
                         "low_mid_e8": (100 + idx) * E8 - 500_000,
                         "close_mid_e8": (100 + idx) * E8,
+                        "close_mark_e8": (100 + idx) * E8 + 5_000_000,
+                        "close_index_e8": (100 + idx) * E8 + 1_000_000,
+                        "max_abs_basis_1m_bps": 5.0,
+                        "funding_rate_e8": 10_000,
+                        "min_bid_l1_e8": 500 * E8,
+                        "min_ask_l1_e8": 480 * E8,
+                        "buy_vol_1m_e8": 1_200 * E8,
+                        "sell_vol_1m_e8": 900 * E8,
+                        "max_hawkes_rho_1m": 0.42,
                         "ticks_1m": 5,
                     }
                     for idx, s in enumerate(syms_24)
@@ -1139,12 +1283,26 @@ class TestV4WebObservatory(unittest.TestCase):
             self.assertLessEqual(len(c.markouts_by_tid), 2_000)
             self.assertEqual(len(c.markouts_by_tid), 2_000)
             self.assertEqual(
-                [e for e in c.events if e.event_type in ("queue_abort", "post_close_update", "markout_update", "slot_veto_signal")],
+                [
+                    e
+                    for e in c.events
+                    if e.event_type
+                    in (
+                        "queue_abort",
+                        "post_close_update",
+                        "markout_update",
+                        "slot_veto_signal",
+                        "flight_blackbox_60s",
+                        "shield_veto_signal",
+                    )
+                ],
                 [],
             )
             self.assertEqual(sum(cnt for (_, et), cnt in c.event_counts.items() if et == "queue_abort"), 25_000)
             self.assertEqual(sum(cnt for (_, et), cnt in c.event_counts.items() if et == "post_close_update"), 5_000)
             self.assertEqual(sum(cnt for (_, et), cnt in c.event_counts.items() if et == "slot_veto_signal"), 10_000)
+            self.assertEqual(sum(cnt for (_, et), cnt in c.event_counts.items() if et == "flight_blackbox_60s"), 500)
+            self.assertEqual(sum(cnt for (_, et), cnt in c.event_counts.items() if et == "shield_veto_signal"), 5_000)
             self.assertEqual(payload["post_close_summary"]["total"], 5_000)
             self.assertEqual(payload["mid_e8_coverage"]["source"], "market_1m.jsonl")
             self.assertEqual(payload["mid_e8_coverage"]["present"], 60_000)
@@ -1308,6 +1466,158 @@ class TestV4WebObservatory(unittest.TestCase):
             self.assertEqual(p_snap["global_max_abs_drift_e8"], 0)
             self.assertEqual(len(p_snap["portfolios"]), 12)
             self.assertEqual(len(p_snap["differentials"]), 8)
+
+    def test_live_feeder_ticker_mark_and_index_price_carryover(self) -> None:
+        class _CaptureOut:
+            def __init__(self) -> None:
+                self.events: list[dict] = []
+
+            def emit(self, obj: dict, flush: bool = True) -> bool:
+                self.events.append(obj)
+                return True
+
+        out = _CaptureOut()
+        health = feeder.FeederHealth()
+        sym_set = frozenset(("SOLUSDT", "EDENUSDT"))
+        tickers = {s: feeder.TickerState() for s in sym_set}
+        t0 = 1_770_000_000_000_000_000
+
+        # 1. Snapshot with markPrice + indexPrice
+        feeder.handle_bybit_ticker(
+            {
+                "topic": "tickers.SOLUSDT",
+                "type": "snapshot",
+                "ts": 1_770_000_000_000,
+                "data": {
+                    "symbol": "SOLUSDT",
+                    "fundingRate": "0.0001",
+                    "nextFundingTime": "1770003600000",
+                    "markPrice": "100.50",
+                    "indexPrice": "100.25",
+                },
+            },
+            t0,
+            tickers,
+            out,  # type: ignore[arg-type]
+            health,
+            symbol_set=sym_set,
+        )
+        self.assertEqual(len(out.events), 1)
+        self.assertEqual(out.events[0]["mark_price_e8"], 10_050_000_000)
+        self.assertEqual(out.events[0]["index_price_e8"], 10_025_000_000)
+        self.assertFalse(out.events[0]["is_settlement"])
+
+        # 2. Partial delta without indexPrice preserves carryover on markPrice update
+        t1 = t0 + feeder.FUNDING_THROTTLE_NS
+        feeder.handle_bybit_ticker(
+            {
+                "topic": "tickers.SOLUSDT",
+                "type": "delta",
+                "ts": 1_770_000_001_000,
+                "data": {"symbol": "SOLUSDT", "markPrice": "100.60"},
+            },
+            t1,
+            tickers,
+            out,  # type: ignore[arg-type]
+            health,
+            symbol_set=sym_set,
+        )
+        self.assertEqual(len(out.events), 2)
+        self.assertEqual(out.events[1]["mark_price_e8"], 10_060_000_000)
+        self.assertEqual(out.events[1]["index_price_e8"], 10_025_000_000)
+
+        # 3. indexPrice-only delta after throttle emits updated index_price_e8 with mark carryover
+        t2 = t1 + feeder.FUNDING_THROTTLE_NS
+        feeder.handle_bybit_ticker(
+            {
+                "topic": "tickers.SOLUSDT",
+                "type": "delta",
+                "ts": 1_770_000_002_000,
+                "data": {"symbol": "SOLUSDT", "indexPrice": "100.30"},
+            },
+            t2,
+            tickers,
+            out,  # type: ignore[arg-type]
+            health,
+            symbol_set=sym_set,
+        )
+        self.assertEqual(len(out.events), 3)
+        self.assertEqual(out.events[2]["mark_price_e8"], 10_060_000_000)
+        self.assertEqual(out.events[2]["index_price_e8"], 10_030_000_000)
+
+        # 4. Rollover settlement emits both mark_price_e8 and carryover index_price_e8
+        t3 = t2 + 500_000_000
+        feeder.handle_bybit_ticker(
+            {
+                "topic": "tickers.SOLUSDT",
+                "type": "delta",
+                "ts": 1_770_003_600_000,
+                "data": {
+                    "symbol": "SOLUSDT",
+                    "fundingRate": "0.0002",
+                    "nextFundingTime": "1770032400000",
+                    "markPrice": "100.70",
+                },
+            },
+            t3,
+            tickers,
+            out,  # type: ignore[arg-type]
+            health,
+            symbol_set=sym_set,
+        )
+        self.assertEqual(len(out.events), 4)
+        self.assertTrue(out.events[3]["is_settlement"])
+        self.assertEqual(out.events[3]["mark_price_e8"], 10_070_000_000)
+        self.assertEqual(out.events[3]["index_price_e8"], 10_030_000_000)
+
+        # 5. Symbol without indexPrice emits 0 on regular update and rollover settlement
+        feeder.handle_bybit_ticker(
+            {
+                "topic": "tickers.EDENUSDT",
+                "type": "snapshot",
+                "ts": 1_770_000_000_000,
+                "data": {
+                    "symbol": "EDENUSDT",
+                    "fundingRate": "-0.0001",
+                    "nextFundingTime": "1770003600000",
+                    "markPrice": "1.25",
+                },
+            },
+            t0,
+            tickers,
+            out,  # type: ignore[arg-type]
+            health,
+            symbol_set=sym_set,
+        )
+        self.assertEqual(len(out.events), 5)
+        self.assertEqual(out.events[4]["symbol"], "EDENUSDT")
+        self.assertEqual(out.events[4]["mark_price_e8"], 125_000_000)
+        self.assertEqual(out.events[4]["index_price_e8"], 0)
+        self.assertFalse(out.events[4]["is_settlement"])
+
+        feeder.handle_bybit_ticker(
+            {
+                "topic": "tickers.EDENUSDT",
+                "type": "delta",
+                "ts": 1_770_003_600_000,
+                "data": {
+                    "symbol": "EDENUSDT",
+                    "fundingRate": "0.0001",
+                    "nextFundingTime": "1770032400000",
+                    "markPrice": "1.26",
+                },
+            },
+            t1,
+            tickers,
+            out,  # type: ignore[arg-type]
+            health,
+            symbol_set=sym_set,
+        )
+        self.assertEqual(len(out.events), 6)
+        self.assertTrue(out.events[5]["is_settlement"])
+        self.assertEqual(out.events[5]["mark_price_e8"], 126_000_000)
+        self.assertEqual(out.events[5]["index_price_e8"], 0)
+        self.assertEqual(health.bybit_funding, 6)
 
 
 if __name__ == "__main__":

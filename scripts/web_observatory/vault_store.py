@@ -442,7 +442,7 @@ class _ArmVaultCache:
         self._note_ts(ts_ns)
         self.event_counts[(sys.intern(tier), sys.intern(et))] += 1
 
-        if et in ("queue_abort", "slot_veto_signal"):
+        if et in ("queue_abort", "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal"):
             return
 
         if et == "post_close_update":
@@ -1162,7 +1162,7 @@ class VaultObservatoryStore:
             self._refresh_unlocked()
             c = self._arms[canon_arm]
             counts = {et: cnt for (t, et), cnt in c.event_counts.items() if t == canon_tier or (et == "feeder_status" and not t)}
-            if et_f in ("queue_abort", "post_close_update", "markout_update", "slot_veto_signal"):
+            if et_f in ("queue_abort", "post_close_update", "markout_update", "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal"):
                 return {
                     "arm": canon_arm, "tier": canon_tier, "total_matched": counts.get(et_f, 0),
                     "counts_by_type": counts, "available_types": sorted(counts), "items": [],

@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+use crate::application::ablation_flight_recorder::FlightBlackboxRecord;
 use crate::application::ablation_market_1m::SlotVetoInfo;
 use crate::application::ablation_post_close::{HitFirst, PostCloseSlot};
 use crate::application::ablation_pruning::{PruneEvent, PruneRule};
+use crate::application::ablation_shield_veto::ShieldVetoRecord;
 use crate::domain::cycle_flush::{CycleFlushEvent, CycleFlushVariant};
 use crate::domain::signals::ablation_types::{ArmId, CapitalTier, EntrySignal, QueueAbortReason};
 use crate::domain::treasury::TreasurySweepEvent;
@@ -151,6 +153,10 @@ pub enum VaultEventRecord {
         open_slots: usize,
         open_same_side: usize,
     },
+    #[serde(rename = "flight_blackbox_60s")]
+    FlightBlackbox60s(FlightBlackboxRecord),
+    #[serde(rename = "shield_veto_signal")]
+    ShieldVetoSignal(ShieldVetoRecord),
 }
 
 impl VaultEventRecord {

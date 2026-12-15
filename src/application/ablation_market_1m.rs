@@ -1,28 +1,11 @@
 use std::{collections::BTreeMap, fs::File, io::BufWriter};
 
-use serde::{Deserialize, Serialize};
-
-pub use crate::application::ablation_vault_types::{
-    build_open_snap_pos, classify_slot_veto, SlotVetoInfo,
-};
+pub use crate::application::ablation_market_1m_types::*;
+pub use crate::application::ablation_shield_veto::{classify_slot_veto, SlotVetoInfo};
 use crate::application::{ablation_io::write_jsonl_line, ablation_post_close::MAX_TRACKED_SYMS};
 use crate::domain::error::DomainError;
-use crate::domain::signals::{ablation_signals::SignalEngine, ablation_types::*};
+use crate::domain::signals::ablation_signals::SignalEngine;
 use crate::domain::types::{Side, SCALE_E8};
-
-pub const MAX_TIERS: usize = 10;
-pub const VETO_DEDUP_WINDOW_NS: i64 = 60_000_000_000;
-const VETO_DEDUP_LEN: usize = MAX_TIERS * MAX_TRACKED_SYMS * 2;
-const EMPTY_SLOT: MarketBar1mSlot = MarketBar1mSlot {
-    open_mid_e8: 0,
-    high_mid_e8: 0,
-    low_mid_e8: 0,
-    close_mid_e8: 0,
-    min_l1_depth_e8: 0,
-    spread_max_1m_bps: 0.0,
-    ticks_1m: 0,
-    has_l1_depth: 0,
-};
 
 fn fin(v: f64) -> f64 {
     [0.0, v][usize::from(v.is_finite())]
@@ -30,51 +13,61 @@ fn fin(v: f64) -> f64 {
 fn depth_e8(px: i64, qty: i64) -> i128 {
     i128::from(px).saturating_mul(i128::from(qty.max(0))) / SCALE_E8
 }
-
-/// Fixed-size zero-allocation 1m OHLC + L1 depth accumulator slot (`96 B`).
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub struct MarketBar1mSlot {
-    pub open_mid_e8: i128,
-    pub high_mid_e8: i128,
-    pub low_mid_e8: i128,
-    pub close_mid_e8: i128,
-    pub min_l1_depth_e8: i128,
-    pub spread_max_1m_bps: f64,
-    pub ticks_1m: u32,
-    pub has_l1_depth: u8,
+fn calc_basis_bps(mark_e8: i128, index_e8: i128) -> Option<f32> {
+    if mark_e8 <= 0 || index_e8 <= 0 {
+        return None;
+    }
+    let b = ((mark_e8 - index_e8).abs() as f64 * 10_000.0 / index_e8 as f64) as f32;
+    b.is_finite().then_some(b)
 }
-const _: () = assert!(std::mem::size_of::<MarketBar1mSlot>() <= 96);
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Market1mSymbol {
-    pub symbol: String,
-    pub mid_e8: Option<i128>,
-    pub open_mid_e8: Option<i128>,
-    pub high_mid_e8: Option<i128>,
-    pub low_mid_e8: Option<i128>,
-    pub close_mid_e8: Option<i128>,
-    pub min_l1_depth_e8: Option<i128>,
-    pub spread_bps: f64,
-    pub spread_max_1m_bps: f64,
-    pub spread_bin_bps: f64,
-    pub sigma_60s_bps: f64,
-    pub ticks_1m: u32,
+fn upd_side(s: &mut MarketBar1mSlot, bid: i128, ask: i128, lb: &mut i128, la: &mut i128) {
+    for (val, min_v, bit, last) in [
+        (bid, &mut s.min_bid_l1_e8, BIT_HAS_BID_L1, lb),
+        (ask, &mut s.min_ask_l1_e8, BIT_HAS_ASK_L1, la),
+    ] {
+        if val > 0 {
+            *min_v = [val, (*min_v).min(val)][usize::from((s.flags & bit) != 0)];
+            s.flags |= bit;
+            *last = val;
+        }
+    }
+}
+fn pick_pos(slot_v: i128, last_v: i128) -> Option<i128> {
+    (slot_v > 0)
+        .then_some(slot_v)
+        .or_else(|| (last_v > 0).then_some(last_v))
+}
+fn slot_basis(slot: &MarketBar1mSlot, last_m: i128, last_x: i128) -> Option<f32> {
+    if (slot.flags & BIT_HAS_BASIS) != 0 {
+        slot.max_abs_basis_1m_bps
+            .is_finite()
+            .then_some(slot.max_abs_basis_1m_bps)
+    } else {
+        calc_basis_bps(last_m, last_x)
+    }
+}
+fn slot_funding(slot: &MarketBar1mSlot, has_f: u8, last_f: i64) -> Option<i64> {
+    if (slot.flags & BIT_HAS_FUNDING) != 0 {
+        Some(slot.funding_rate_e8)
+    } else if has_f != 0 {
+        Some(last_f)
+    } else {
+        None
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Market1mRecord {
-    pub pulse_seq: u64,
-    pub ts_ns: i64,
-    pub btc_u_bps: f64,
-    pub symbols: Vec<Market1mSymbol>,
-}
-
+/// Zero-allocation per-symbol 1-minute market bar accumulator and pulse snapshot builder.
 #[derive(Clone, Debug)]
 pub struct MarketBar1mTracker {
     slots: [MarketBar1mSlot; MAX_TRACKED_SYMS],
     last_mids_e8: [i128; MAX_TRACKED_SYMS],
     last_spread_bps: [f64; MAX_TRACKED_SYMS],
+    last_mark_e8: [i128; MAX_TRACKED_SYMS],
+    last_index_e8: [i128; MAX_TRACKED_SYMS],
+    last_funding_e8: [i64; MAX_TRACKED_SYMS],
+    has_funding: [u8; MAX_TRACKED_SYMS],
+    last_bid_l1_e8: [i128; MAX_TRACKED_SYMS],
+    last_ask_l1_e8: [i128; MAX_TRACKED_SYMS],
 }
 
 impl MarketBar1mTracker {
@@ -84,6 +77,12 @@ impl MarketBar1mTracker {
             slots: [EMPTY_SLOT; MAX_TRACKED_SYMS],
             last_mids_e8: [0; MAX_TRACKED_SYMS],
             last_spread_bps: [0.0; MAX_TRACKED_SYMS],
+            last_mark_e8: [0; MAX_TRACKED_SYMS],
+            last_index_e8: [0; MAX_TRACKED_SYMS],
+            last_funding_e8: [0; MAX_TRACKED_SYMS],
+            has_funding: [0; MAX_TRACKED_SYMS],
+            last_bid_l1_e8: [0; MAX_TRACKED_SYMS],
+            last_ask_l1_e8: [0; MAX_TRACKED_SYMS],
         }
     }
 
@@ -96,7 +95,8 @@ impl MarketBar1mTracker {
             return;
         }
         let sp = fin(((i128::from(ap) - i128::from(bp)) as f64) * 10_000.0 / (mid as f64));
-        let l1 = depth_e8(bp, bq).min(depth_e8(ap, aq));
+        let (bid_l1, ask_l1) = (depth_e8(bp, bq), depth_e8(ap, aq));
+        let l1 = bid_l1.min(ask_l1);
         let s = &mut self.slots[si];
         if s.ticks_1m == 0 {
             (s.open_mid_e8, s.high_mid_e8, s.low_mid_e8, s.close_mid_e8) = (mid, mid, mid, mid);
@@ -111,8 +111,108 @@ impl MarketBar1mTracker {
             s.min_l1_depth_e8 = [l1, s.min_l1_depth_e8.min(l1)][usize::from(s.has_l1_depth != 0)];
             s.has_l1_depth = 1;
         }
+        upd_side(
+            s,
+            bid_l1,
+            ask_l1,
+            &mut self.last_bid_l1_e8[si],
+            &mut self.last_ask_l1_e8[si],
+        );
         s.ticks_1m = s.ticks_1m.saturating_add(1);
         (self.last_mids_e8[si], self.last_spread_bps[si]) = (mid, sp);
+    }
+
+    pub fn on_trade(&mut self, si: usize, side: Side, price_e8: i64, qty_e8: i64) {
+        if si >= MAX_TRACKED_SYMS || price_e8 <= 0 || qty_e8 <= 0 {
+            return;
+        }
+        let not = depth_e8(price_e8, qty_e8);
+        let s = &mut self.slots[si];
+        if side == Side::Long {
+            s.buy_vol_1m_e8 = s.buy_vol_1m_e8.saturating_add(not);
+        } else {
+            s.sell_vol_1m_e8 = s.sell_vol_1m_e8.saturating_add(not);
+        }
+    }
+
+    pub fn on_funding_tick(
+        &mut self,
+        si: usize,
+        funding_rate: f64,
+        mark_px_e8: i64,
+        index_px_e8: i64,
+    ) {
+        if si >= MAX_TRACKED_SYMS {
+            return;
+        }
+        let s = &mut self.slots[si];
+        if mark_px_e8 > 0 {
+            let m = i128::from(mark_px_e8);
+            self.last_mark_e8[si] = m;
+            s.close_mark_e8 = m;
+        }
+        if index_px_e8 > 0 {
+            let x = i128::from(index_px_e8);
+            self.last_index_e8[si] = x;
+            s.close_index_e8 = x;
+        }
+        if funding_rate.is_finite() {
+            let fr_e8 = (funding_rate * 1e8)
+                .round()
+                .clamp(i64::MIN as f64, i64::MAX as f64) as i64;
+            self.last_funding_e8[si] = fr_e8;
+            self.has_funding[si] = 1;
+            s.funding_rate_e8 = fr_e8;
+            s.flags |= BIT_HAS_FUNDING;
+        }
+        let (eff_mark, eff_index) = (self.last_mark_e8[si], self.last_index_e8[si]);
+        if let Some(basis_bps) = calc_basis_bps(eff_mark, eff_index) {
+            s.max_abs_basis_1m_bps = if (s.flags & BIT_HAS_BASIS) != 0 {
+                s.max_abs_basis_1m_bps.max(basis_bps)
+            } else {
+                basis_bps
+            };
+            s.flags |= BIT_HAS_BASIS;
+        }
+    }
+
+    pub fn on_hawkes(&mut self, si: usize, rho: f64) {
+        if si < MAX_TRACKED_SYMS && rho.is_finite() && rho > 0.0 {
+            let r = rho as f32;
+            if r.is_finite() {
+                let s = &mut self.slots[si];
+                s.max_hawkes_rho_1m = s.max_hawkes_rho_1m.max(r);
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn last_mark_e8(&self, si: usize) -> i64 {
+        if si >= MAX_TRACKED_SYMS {
+            return 0;
+        }
+        let v = self.last_mark_e8[si];
+        if v > i64::MAX as i128 {
+            i64::MAX
+        } else if v < i64::MIN as i128 {
+            i64::MIN
+        } else {
+            v as i64
+        }
+    }
+
+    #[must_use]
+    pub const fn current_min_l1_sides(&self, si: usize) -> (i128, i128) {
+        if si >= MAX_TRACKED_SYMS {
+            return (0, 0);
+        }
+        let s = &self.slots[si];
+        let bi = ((s.flags & BIT_HAS_BID_L1) != 0) as usize;
+        let ai = ((s.flags & BIT_HAS_ASK_L1) != 0) as usize;
+        (
+            [self.last_bid_l1_e8[si], s.min_bid_l1_e8][bi],
+            [self.last_ask_l1_e8[si], s.min_ask_l1_e8][ai],
+        )
     }
 
     pub fn build_pulse_record(
@@ -132,14 +232,18 @@ impl MarketBar1mTracker {
             };
             let sigma_60s_bps = fin(st.map_or(0.0, |s| s.sigma_60s_bps()));
             let spread_bin_bps = fin(bin_sp.get(sym.as_str()).copied().unwrap_or(0.0));
-            let (o, h, l, c, l1, smax) = if slot.ticks_1m > 0 {
+            let (o, h, l, c, l1, min_bid_l1_e8, min_ask_l1_e8, smax) = if slot.ticks_1m > 0 {
                 let d = (slot.has_l1_depth != 0).then_some(slot.min_l1_depth_e8);
+                let b1 = ((slot.flags & BIT_HAS_BID_L1) != 0).then_some(slot.min_bid_l1_e8);
+                let a1 = ((slot.flags & BIT_HAS_ASK_L1) != 0).then_some(slot.min_ask_l1_e8);
                 (
                     Some(slot.open_mid_e8),
                     Some(slot.high_mid_e8),
                     Some(slot.low_mid_e8),
                     Some(slot.close_mid_e8),
                     d,
+                    b1,
+                    a1,
                     fin(slot.spread_max_1m_bps),
                 )
             } else {
@@ -150,7 +254,7 @@ impl MarketBar1mTracker {
                             .filter(|&(b, a, _, _)| b > 0 && a >= b)
                             .map(|(b, a, _, _)| (i128::from(b) + i128::from(a)) / 2)
                     });
-                (carry, carry, carry, carry, None, sp)
+                (carry, carry, carry, carry, None, None, None, sp)
             };
             symbols.push(Market1mSymbol {
                 symbol: sym.clone(),
@@ -165,6 +269,23 @@ impl MarketBar1mTracker {
                 spread_bin_bps,
                 sigma_60s_bps,
                 ticks_1m: slot.ticks_1m,
+                close_mark_e8: pick_pos(slot.close_mark_e8, self.last_mark_e8[si]),
+                close_index_e8: pick_pos(slot.close_index_e8, self.last_index_e8[si]),
+                max_abs_basis_1m_bps: slot_basis(
+                    &slot,
+                    self.last_mark_e8[si],
+                    self.last_index_e8[si],
+                ),
+                funding_rate_e8: slot_funding(
+                    &slot,
+                    self.has_funding[si],
+                    self.last_funding_e8[si],
+                ),
+                min_bid_l1_e8,
+                min_ask_l1_e8,
+                buy_vol_1m_e8: slot.buy_vol_1m_e8,
+                sell_vol_1m_e8: slot.sell_vol_1m_e8,
+                max_hawkes_rho_1m: slot.max_hawkes_rho_1m,
             });
         }
         self.slots = [EMPTY_SLOT; MAX_TRACKED_SYMS];
@@ -190,64 +311,6 @@ impl MarketBar1mTracker {
 }
 
 impl Default for MarketBar1mTracker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct OpenSnap15mPos {
-    pub tier: CapitalTier,
-    pub trade_id: u64,
-    pub symbol: String,
-    pub side: Side,
-    pub age_s: i64,
-    pub fill_ratio_bps: i32,
-    pub qty_e8: i64,
-    pub entry_px_e8: i64,
-    pub mark_px_e8: i64,
-    pub upnl_e8: i128,
-    pub open_fee_e8: i128,
-    pub open_fund_e8: i128,
-    pub w_op_e8: i128,
-    pub is_baby: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct OpenSnap15mRecord {
-    pub pulse_seq: u64,
-    pub ts_ns: i64,
-    pub arm: ArmId,
-    pub positions: Vec<OpenSnap15mPos>,
-}
-
-#[derive(Clone, Debug)]
-pub struct SlotVetoDedup {
-    last_ns: [i64; VETO_DEDUP_LEN],
-}
-
-impl SlotVetoDedup {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            last_ns: [0; VETO_DEDUP_LEN],
-        }
-    }
-    pub fn should_emit(&mut self, ti: usize, si: usize, sd: usize, ts: i64) -> bool {
-        if ti >= MAX_TIERS || si >= MAX_TRACKED_SYMS || sd >= 2 {
-            return false;
-        }
-        let idx = (ti * MAX_TRACKED_SYMS + si) * 2 + sd;
-        let prev = self.last_ns[idx];
-        let ok = prev == 0 || ts.saturating_sub(prev) >= VETO_DEDUP_WINDOW_NS;
-        if ok {
-            self.last_ns[idx] = ts;
-        }
-        ok
-    }
-}
-
-impl Default for SlotVetoDedup {
     fn default() -> Self {
         Self::new()
     }

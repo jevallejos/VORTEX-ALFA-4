@@ -101,6 +101,16 @@ pub struct ClosedTradeRecord {
     pub first_be_touch_ts_ns: Option<i64>,
     #[serde(default)]
     pub open_slots_same_side_at_entry: u16,
+    #[serde(default)]
+    pub sec_to_mae_200_bp: Option<u32>,
+    #[serde(default)]
+    pub sec_to_mae_500_bp: Option<u32>,
+    #[serde(default)]
+    pub sec_to_mae_945_bp: Option<u32>,
+    #[serde(default)]
+    pub sec_to_mae_1500_bp: Option<u32>,
+    #[serde(default)]
+    pub best_recovery_after_500bp_bps: Option<i32>,
 }
 
 impl ClosedTradeRecord {
@@ -240,6 +250,11 @@ pub fn build_ledger_close(
             upnl_at_30m_bps: p.traj.upnl_at_30m_bps(),
             first_be_touch_ts_ns: p.traj.first_be_touch_ts_ns(),
             open_slots_same_side_at_entry: p.traj.open_slots_same_side_at_entry(),
+            sec_to_mae_200_bp: p.traj.sec_to_mae_200_bp(),
+            sec_to_mae_500_bp: p.traj.sec_to_mae_500_bp(),
+            sec_to_mae_945_bp: p.traj.sec_to_mae_945_bp(),
+            sec_to_mae_1500_bp: p.traj.sec_to_mae_1500_bp(),
+            best_recovery_after_500bp_bps: p.traj.best_recovery_after_500bp_bps(),
         },
     })
 }

@@ -1059,7 +1059,9 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 | VaultEventRecord::PruneAction { .. }
                 | VaultEventRecord::CycleFlush { .. }
                 | VaultEventRecord::PostCloseUpdate { .. }
-                | VaultEventRecord::SlotVetoSignal { .. } => {}
+                | VaultEventRecord::SlotVetoSignal { .. }
+                | VaultEventRecord::FlightBlackbox60s(_)
+                | VaultEventRecord::ShieldVetoSignal(_) => {}
             }
         }
         check(

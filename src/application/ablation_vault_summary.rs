@@ -270,35 +270,7 @@ pub(crate) fn sweep_arm_and_log(
     Ok(())
 }
 
-pub(crate) fn dispatch_entry_signal(
-    arms: &mut [ArmRuntime],
-    (sig, sym_idx): (Option<EntrySignal>, Option<usize>),
-    (specs, bin_sp): (&SpecMap, &BTreeMap<String, f64>),
-    ts: Ts,
-    mut vaults: Option<&mut AblationVaultHub>,
-    (n_tiers, shield_active): (usize, bool),
-) -> Result<(), DomainError> {
-    if let (Some(sig), Some(si)) = (sig, sym_idx) {
-        if let Some(sp) = specs.get(&sig.symbol) {
-            let bsp = bin_sp.get(&sig.symbol).copied().unwrap_or(0.0);
-            let nt = n_tiers.max(1);
-            for (idx, a) in arms.iter_mut().enumerate() {
-                if let Some(info) = a.try_entry_signal(si, &sig, sp, ts, (bsp, shield_active)) {
-                    if let Some(v) = vaults.as_deref_mut() {
-                        v.on_slot_veto_signal(
-                            (idx / nt, idx % nt, si),
-                            a.ledger.tier,
-                            &sig,
-                            info,
-                            ts.0,
-                        )?;
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
+pub(crate) use crate::application::ablation_vault_sensors::dispatch_entry_signal;
 
 pub(crate) fn sync_spec_masks(
     ev: &LiveEvent,

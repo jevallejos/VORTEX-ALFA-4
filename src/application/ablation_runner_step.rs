@@ -1,13 +1,50 @@
 use crate::application::{
-    ablation_forensics::SpecRegistry, ablation_hooks::*, ablation_policy::*,
-    ablation_runner::AblationRunner, ablation_telemetry::ClosedTradeRecord,
-    ablation_trade_traj::update_pos_traj_on_book, ablation_vault::AblationVaultHub,
+    ablation_fifo::OrderIntent,
+    ablation_forensics::SpecRegistry,
+    ablation_hooks::*,
+    ablation_policy::*,
+    ablation_runner::AblationRunner,
+    ablation_telemetry::ClosedTradeRecord,
+    ablation_trade_traj::{update_pos_traj_on_book, update_pos_traj_on_mark},
+    ablation_vault::AblationVaultHub,
     ablation_vault_summary::sweep_arm_and_log,
 };
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_types::LiveEvent;
 
 impl AblationRunner {
+    pub(super) fn feed_vault_sensors(&mut self, ev: &LiveEvent, r: i64) {
+        let Some(v) = self.vaults.as_mut() else {
+            return;
+        };
+        let sym = ev.symbol();
+        let Some(si) = self.spec_reg.index_of(sym) else {
+            return;
+        };
+        let st = self.sig_eng.symbol_state(sym);
+        let (sg, rho) = st.map_or((0.0, 0.0), |s| (s.sigma_60s_bps(), s.hawkes_rho_at(r)));
+        match ev {
+            LiveEvent::BookL2 { bids, asks, .. } => {
+                if let (Some(&[bp, bq]), Some(&[ap, aq])) = (bids.first(), asks.first()) {
+                    v.on_book_l2_sensor(si, r, (bp, bq), (ap, aq), sg, rho);
+                }
+            }
+            LiveEvent::Trade {
+                side,
+                price_e8,
+                qty_e8,
+                ..
+            } => v.on_trade_sensor(si, r, *side, (*price_e8, *qty_e8), (sg, rho)),
+            LiveEvent::FundingTick {
+                funding_rate,
+                mark_price_e8,
+                index_price_e8,
+                ..
+            } => v.on_funding_sensor(si, r, *funding_rate, *mark_price_e8, *index_price_e8),
+            _ => {}
+        }
+    }
+
     pub(super) fn observe_storm_shield(&mut self, ev: &LiveEvent, si: usize, ts_ns: i64) {
         if matches!(ev, LiveEvent::BookL2 { .. } | LiveEvent::Trade { .. }) {
             if let Some(st) = self.sig_eng.symbol_state(ev.symbol()) {
@@ -106,6 +143,12 @@ impl AblationRunner {
                 if let Some(p) = arm.ledger.positions.get_mut(sym) {
                     update_pos_traj_on_book(p, arm.forensics.target_notional_e8(sym), bbo, ts.0);
                 }
+            } else if let Some(p) = arm.ledger.positions.get_mut(sym) {
+                for f in &fills {
+                    if matches!(f.intent, OrderIntent::Exit { .. }) {
+                        update_pos_traj_on_mark(p, f.price_e8, f.fill_recv_ns);
+                    }
+                }
             }
             let fmkt = (&self.specs, &self.books, &self.spec_reg, &self.sig_eng);
             arm.fills(
@@ -115,6 +158,14 @@ impl AblationRunner {
                 &mut closed,
             )?;
             if let Some(lp) = lpx {
+                if let Some(p) = arm.ledger.positions.get_mut(sym) {
+                    if !matches!(ev, LiveEvent::BookL2 { .. }) {
+                        update_pos_traj_on_mark(p, lp, ts.0);
+                    }
+                    if let Some(v) = self.vaults.as_mut() {
+                        v.on_near_liq_check(arm_idx, arm.ledger.tier, si, p, lp, ts.0)?;
+                    }
+                }
                 if let Some(rec) = arm.check_isolated_liquidation(sym, lp, ts.0)? {
                     arm.on_closed(sym, rec, ts, &mut closed);
                     if arm.policy.cycle_flush_variant().is_some() {

@@ -4,33 +4,27 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use crate::application::{
-    ablation_hooks::ClosedTradeBundle,
-    ablation_io::*,
-    ablation_market_1m::*,
-    ablation_markout_queue::TradeMarkoutQueue,
-    ablation_metrics::*,
-    ablation_post_close::*,
-    ablation_pruning::{PruneEvent, PruneRule},
-    ablation_vault_types::*,
+    ablation_flight_recorder::FlightRecorder, ablation_hooks::ClosedTradeBundle, ablation_io::*,
+    ablation_market_1m::*, ablation_markout_queue::TradeMarkoutQueue, ablation_metrics::*,
+    ablation_post_close::*, ablation_shield_veto::ShieldVetoDedup, ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy, SymbolMask};
-use crate::domain::cycle_flush::CycleFlushEvent;
 use crate::domain::error::DomainError;
 use crate::domain::signals::{ablation_signals::SignalEngine, ablation_types::*};
-use crate::domain::treasury::{TreasurySnapshot, TreasurySweepEvent};
-use crate::domain::types::{Side, SCALE_E8};
+use crate::domain::treasury::TreasurySnapshot;
+use crate::domain::types::SCALE_E8;
 
-struct ArmVault {
-    arm_id: ArmId,
+pub(super) struct ArmVault {
+    pub(super) arm_id: ArmId,
     dname: &'static str,
     mask: SymbolMask,
     next_id: u64,
-    writers: [BufWriter<File>; 4],
+    pub(super) writers: [BufWriter<File>; 4],
     markouts: TradeMarkoutQueue,
     tier_fills: BTreeMap<CapitalTier, FillRatioAccum>,
     by_sym: BTreeMap<String, SymbolTradeAccum>,
-    tier_prunes: BTreeMap<CapitalTier, [u64; 3]>,
-    veto_dedup: SlotVetoDedup,
+    pub(super) tier_prunes: BTreeMap<CapitalTier, [u64; 3]>,
+    pub(super) veto_dedup: SlotVetoDedup,
 }
 
 /// Isolated per-arm forensic vault hub writing append-only JSONL logs and atomic JSON summaries.
@@ -39,10 +33,12 @@ pub struct AblationVaultHub {
     run_id: Option<String>,
     last_pulse_written: bool,
     spec_syms: Vec<String>,
-    arm_vaults: Vec<ArmVault>,
+    pub(super) arm_vaults: Vec<ArmVault>,
     post_close: Option<PostCloseTracker>,
-    market_1m: MarketBar1mTracker,
+    pub(super) market_1m: MarketBar1mTracker,
     market_writer: BufWriter<File>,
+    pub(super) flight_recorder: FlightRecorder,
+    pub(super) shield_dedup: ShieldVetoDedup,
 }
 
 const BAD_IDX: DomainError = DomainError::InvalidStatParam("vault_arm_idx");
@@ -89,6 +85,8 @@ impl AblationVaultHub {
             post_close: pc.then(PostCloseTracker::new),
             market_1m: MarketBar1mTracker::new(),
             market_writer,
+            flight_recorder: FlightRecorder::new(),
+            shield_dedup: ShieldVetoDedup::new(),
         })
     }
     #[must_use]
@@ -114,7 +112,7 @@ impl AblationVaultHub {
     fn run_id_str(&self) -> &str {
         self.run_id.as_deref().unwrap_or("v4_run_0")
     }
-    fn vmut(&mut self, i: usize) -> Res<&mut ArmVault> {
+    pub(super) fn vmut(&mut self, i: usize) -> Res<&mut ArmVault> {
         self.arm_vaults.get_mut(i).ok_or(BAD_IDX)
     }
     pub fn on_trade_closed(
@@ -143,7 +141,9 @@ impl AblationVaultHub {
         if r.exit_reason == ExitReason::IsolatedLiquidation {
             let liq = build_liq_event(tid, bundle, liq_px);
             write_jsonl_buffered(&mut v.writers[1], &liq, "liq")?;
+            self.emit_liq_blackbox(ai, rsi, r, f.close_ts_ns, liq_px, f.mae_bps)?;
         }
+        let v = self.vmut(ai)?;
         if let Some(ev) = v.markouts.push_closed(rsi, tid, r, f.close_ts_ns) {
             write_jsonl_buffered(&mut v.writers[1], &ev, "evicted_mk")?;
         }
@@ -184,80 +184,9 @@ impl AblationVaultHub {
         }
         Ok(())
     }
-    pub fn on_slot_veto_signal(
-        &mut self,
-        (ai, ti, si): (usize, usize, usize),
-        tier: CapitalTier,
-        sig: &EntrySignal,
-        info: SlotVetoInfo,
-        ts_ns: i64,
-    ) -> Res {
-        let side_idx = usize::from(sig.side != Side::Long);
-        let v = self.vmut(ai)?;
-        if v.veto_dedup.should_emit(ti, si, side_idx, ts_ns) {
-            let ev = VaultEventRecord::slot_veto(ts_ns, v.arm_id, tier, sig, info);
-            self.log_ev(ai, ts_ns, &ev, "slot_veto")?;
-        }
-        Ok(())
-    }
-    fn log_ev(&mut self, ai: usize, ts: i64, ev: &VaultEventRecord, ctx: &str) -> Res {
+    pub(super) fn log_ev(&mut self, ai: usize, ts: i64, ev: &VaultEventRecord, ctx: &str) -> Res {
         self.observe_event_ts(ts);
         write_jsonl_buffered(&mut self.vmut(ai)?.writers[1], ev, ctx)
-    }
-    pub fn on_queue_abort(
-        &mut self,
-        ai: usize,
-        t: CapitalTier,
-        sym: &str,
-        rsn: QueueAbortReason,
-        n: u64,
-        ts: i64,
-    ) -> Res {
-        if n == 0 {
-            return Ok(());
-        }
-        let ev = VaultEventRecord::queue_abort(ts, self.vmut(ai)?.arm_id, t, sym, rsn, n);
-        self.log_ev(ai, ts, &ev, "queue_abort")
-    }
-    /// Logs funding settlement (`(funding_rate, mark_price_e8, funding_cost_e8, cum_funding_e8)`).
-    pub fn on_funding_settlement(
-        &mut self,
-        ai: usize,
-        t: CapitalTier,
-        sym: &str,
-        st: (f64, i64, i128, i128),
-        ts: i64,
-    ) -> Res {
-        let ev = VaultEventRecord::funding(ts, self.vmut(ai)?.arm_id, t, sym, st);
-        self.log_ev(ai, ts, &ev, "funding")
-    }
-    pub fn on_vault_sweep(&mut self, ai: usize, t: CapitalTier, sw: &TreasurySweepEvent) -> Res {
-        let ev = VaultEventRecord::from_sweep(self.vmut(ai)?.arm_id, t, sw);
-        self.log_ev(ai, sw.ts_ns, &ev, "vault_sweep")
-    }
-    pub fn on_prune_action(&mut self, ai: usize, t: CapitalTier, pe: &PruneEvent) -> Res {
-        let v = self.vmut(ai)?;
-        let (arm, counts) = (v.arm_id, v.tier_prunes.entry(t).or_insert([0; 3]));
-        match pe.rule {
-            PruneRule::AntiStub => counts[0] += 1,
-            PruneRule::BreakevenDecay => counts[1] += 1,
-            PruneRule::Emergency => counts[2] += 1,
-            PruneRule::None => {}
-        }
-        let ev = VaultEventRecord::from_prune(arm, t, pe);
-        self.log_ev(ai, pe.ts_ns, &ev, "prune_action")
-    }
-    pub fn on_cycle_flush(&mut self, ai: usize, t: CapitalTier, cf: &CycleFlushEvent) -> Res {
-        let ev = VaultEventRecord::from_cycle_flush(self.vmut(ai)?.arm_id, t, cf);
-        self.log_ev(ai, cf.ts_ns, &ev, "cycle_flush")
-    }
-    pub fn on_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Res {
-        self.observe_event_ts(ts);
-        for v in &mut self.arm_vaults {
-            let ev = VaultEventRecord::feeder(ts, v.arm_id, st, dt);
-            write_jsonl_buffered(&mut v.writers[1], &ev, "feeder_status")?;
-        }
-        Ok(())
     }
     pub fn on_pulse(
         &mut self,

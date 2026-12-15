@@ -223,6 +223,10 @@ impl SymbolMicroState {
             fin(2e4 * (a as f64 - b as f64) / (a as f64 + b as f64))
         })
     }
+    #[must_use]
+    pub fn hawkes_rho_at(&self, now_ns: i64) -> f64 {
+        self.hawkes.snapshot_at(now_ns).0
+    }
 }
 
 #[derive(Clone, Debug, Default)]

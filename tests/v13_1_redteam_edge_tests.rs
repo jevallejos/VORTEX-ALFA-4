@@ -129,6 +129,7 @@ fn ev_funding(
         funding_rate: rate,
         next_funding_ns: next_ns,
         mark_price_e8: mark_px,
+        index_price_e8: 0,
         is_settlement,
     }
 }

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::{
     ablation_cycle_flush::*, ablation_fifo::*, ablation_hooks::*, ablation_ledger::*,
-    ablation_market_1m::*, ablation_metrics::*, ablation_pruning::*, ablation_telemetry::*,
+    ablation_metrics::*, ablation_pruning::*, ablation_shield_veto::*, ablation_telemetry::*,
     ablation_trade_traj::*,
 };
 use crate::domain::arms::{ArmPolicy, SymbolMask, TpPlacementMode};
@@ -303,7 +303,7 @@ impl ArmRuntime {
         sp: &InstrumentSpecE8,
         ts: Ts,
         (sb, storm_on): (f64, bool),
-    ) -> Option<SlotVetoInfo> {
+    ) -> Option<EntryVetoOutcome> {
         let (pol, sym) = (self.policy, &s.symbol);
         let prune = pol.uses_surgical_pruning_v13();
         if !self.active_mask.contains(si)
@@ -322,7 +322,7 @@ impl ArmRuntime {
             Err(v) if !(storm && v.layer == VetoLayer::SlotCap && !cool) => {
                 l.veto_breakdown.increment(v.layer);
                 l.veto_breakdown.imbalance_penalty += u64::from(v.is_imbalance_penalty);
-                return classify_slot_veto(pol, s, (nl, ns), cool, v);
+                return classify_entry_veto_err(pol, s, (nl, ns), cool, v);
             }
             _ if pol.max_entry_sigma_60s_bps().is_some_and(sig_bad) => Some(VetoLayer::VolCap),
             _ if storm => Some(VetoLayer::StormShield),
@@ -330,7 +330,7 @@ impl ArmRuntime {
         };
         if let Some(vl) = veto_vl {
             l.veto_breakdown.increment(vl);
-            return None;
+            return classify_shield_veto(vl, s).map(EntryVetoOutcome::Shield);
         }
         let (free, target_clip) = (l.free_wallet_e8(pm), l.effective_clip_e8());
         let clip_ok = passes_min_entry_clip(free, target_clip, pol.min_entry_clip_ratio());

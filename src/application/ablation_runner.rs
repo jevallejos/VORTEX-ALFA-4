@@ -176,20 +176,8 @@ impl AblationRunner {
         ingest_runner_event(ev, c, sp, bk, &mut self.bin_spread_bps);
         let (sr, ar, va) = (&mut self.spec_reg, &mut self.arms, self.vaults.as_mut());
         sync_spec_masks(ev, sp, sr, ar, va, &self.policies);
-        if let (
-            LiveEvent::BookL2 {
-                symbol, bids, asks, ..
-            },
-            Some(v),
-        ) = (ev, self.vaults.as_mut())
-        {
-            if let (Some(si), Some(&[bp, bq]), Some(&[ap, aq])) =
-                (self.spec_reg.index_of(symbol), bids.first(), asks.first())
-            {
-                v.on_book_l2(si, (bp, bq), (ap, aq));
-            }
-        }
         let sig_opt = self.sig_eng.on_event(ev);
+        self.feed_vault_sensors(ev, r);
         let si_opt = (ev.symbol() != ORACLE_SYMBOL)
             .then(|| self.spec_reg.index_of(ev.symbol()))
             .flatten();
@@ -198,6 +186,7 @@ impl AblationRunner {
             self.step_arms(ev, si, (r, ex), on_trade)?;
         }
         let storm_on = si_opt.is_some_and(|si| self.storm_shield.is_active(si));
+        let medians = si_opt.map_or((0.0, 0.0), |si| self.storm_shield.current_medians(si));
         let (a, s, bs) = (&mut self.arms, &self.specs, &self.bin_spread_bps);
         dispatch_entry_signal(
             a,
@@ -205,7 +194,7 @@ impl AblationRunner {
             (s, bs),
             (r, ex),
             self.vaults.as_mut(),
-            (self.tiers.len().max(1), storm_on),
+            (self.tiers.len().max(1), storm_on, medians),
         )?;
         if self.pulse_ns > 0 && r > 0 {
             let tgt = *self

@@ -1070,6 +1070,7 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             funding_rate: 0.0001,
             next_funding_ns: 28_800_000_000_000,
             mark_price_e8: 150 * E8,
+            index_price_e8: 0,
             is_settlement: true,
         })?,
         serde_json::to_string(&LiveEvent::OracleBbo {

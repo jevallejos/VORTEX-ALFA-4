@@ -547,6 +547,11 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
             upnl_at_30m_bps: None,
             first_be_touch_ts_ns: None,
             open_slots_same_side_at_entry: 0,
+            sec_to_mae_200_bp: None,
+            sec_to_mae_500_bp: None,
+            sec_to_mae_945_bp: None,
+            sec_to_mae_1500_bp: None,
+            best_recovery_after_500bp_bps: None,
         },
         forensics: ClosedTradeForensics {
             close_ts_ns: 1_000 * SEC,

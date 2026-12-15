@@ -193,4 +193,14 @@ impl StormShieldTracker {
             0.0
         }
     }
+
+    /// Returns the latest `(med4h_bps, med2h_bps)` pair for `sym_idx`, or `(0.0, 0.0)` out of range.
+    #[must_use]
+    pub const fn current_medians(&self, sym_idx: usize) -> (f32, f32) {
+        if sym_idx < STORM_SHIELD_MAX_SYMBOLS {
+            (self.last_med4h_bps[sym_idx], self.last_med2h_bps[sym_idx])
+        } else {
+            (0.0, 0.0)
+        }
+    }
 }

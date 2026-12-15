@@ -185,7 +185,10 @@ pub enum LiveEvent {
         symbol: String,
         funding_rate: f64,
         next_funding_ns: i64,
+        #[serde(alias = "mark_px_e8")]
         mark_price_e8: i64,
+        #[serde(default, alias = "index_px_e8")]
+        index_price_e8: i64,
         #[serde(default)]
         is_settlement: bool,
     },

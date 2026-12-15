@@ -113,10 +113,13 @@ table.mx-table {
 .mx-cell:hover { box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.75); filter: brightness(1.07); }
 .mx-cell.mx-has-liq { border-left: 3px solid var(--bad); }
 .mx-cell-hd {
-  display: flex; align-items: center; gap: 8px; margin-bottom: 4px; padding-bottom: 3px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  margin-bottom: 4px; padding-bottom: 3px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
 }
-.mx-eq { font-size: 13px; font-weight: 800; color: #f8fafc; }
+.mx-hd-l { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.mx-hd-r { display: inline-flex; align-items: baseline; gap: 4px; margin-left: auto; white-space: nowrap; }
+.mx-eq { font-size: 14px; font-weight: 800; color: #f8fafc; }
+.mx-wal-top { font-size: 14px; font-weight: 800; color: var(--txt); white-space: nowrap; }
 .mx-ret { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
 .mx-ret-pos { background: rgba(16, 185, 129, 0.22); color: var(--ok); border: 1px solid rgba(52, 211, 153, 0.45); }
 .mx-ret-neg { background: rgba(248, 113, 113, 0.22); color: var(--bad); border: 1px solid rgba(248, 113, 113, 0.45); }
@@ -192,9 +195,9 @@ function renderMatrixCell(arm, tier, c, isCycle) {
     : "";
   const upnlCap = `${fmtUsd(c.upnl_usd, true, 2)} (${fmtNum(c.upnl_pct_cap, 2, true)}%)`;
   return `<td class="mx-cell${c.liquidations > 0 ? " mx-has-liq" : ""}" style="background:${mxBg(pct)}" tabindex="0" role="button" onclick="openDetail('${esc(arm)}','${esc(tier)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail('${esc(arm)}','${esc(tier)}');}">`
-    + `<div class="mx-cell-hd"><span class="mx-eq">${fmtUsd(c.e_total_mtm_usd, false, 2)}</span><span class="mx-ret ${retCls}">${fmtNum(pct, 2, true)}%</span></div>`
+    + `<div class="mx-cell-hd"><span class="mx-hd-l"><span class="mx-eq">${fmtUsd(c.e_total_mtm_usd, false, 2)}</span><span class="mx-ret ${retCls}">${fmtNum(pct, 2, true)}%</span></span><span class="mx-hd-r" title="Operating Wallet (OpW)"><span class="mx-k">OpW</span><span class="mx-wal-top">${fmtUsd(c.op_wallet_usd, false, 2)}</span></span></div>`
     + `<div class="mx-kv">`
-    + `<div class="mx-pair"><span class="mx-k">Wal</span><span class="mx-v">${fmtUsd(c.op_wallet_usd, false, 2)}</span>${vlHtml}</div>`
+    + `<div class="mx-pair"><span class="mx-k">Vault</span>${vlHtml || '<span class="mx-v mut">$0.00</span>'}</div>`
     + `<div class="mx-pair"><span class="mx-k">Neto</span><span class="mx-v ${clsNum(c.realized_net_usd)}">${fmtUsd(c.realized_net_usd, true, 2)}</span></div>`
     + `<div class="mx-pair"><span class="mx-k">uPnL</span><span class="mx-v ${clsNum(c.upnl_usd)}">${esc(upnlCap)}</span></div>`
     + `<div class="mx-pair" title="${esc(uvn.title)}"><span class="mx-k">uPnL/Net</span><span class="mx-v ${uvn.cls}">${esc(uvn.txt)}</span></div>`
