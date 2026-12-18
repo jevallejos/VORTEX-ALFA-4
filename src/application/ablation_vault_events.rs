@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::ablation_flight_recorder::FlightBlackboxRecord;
 use crate::application::ablation_market_1m::SlotVetoInfo;
-use crate::application::ablation_post_close::{HitFirst, PostCloseSlot};
+use crate::application::ablation_post_close::HitFirst;
 use crate::application::ablation_pruning::{PruneEvent, PruneRule};
 use crate::application::ablation_shield_veto::ShieldVetoRecord;
 use crate::domain::cycle_flush::{CycleFlushEvent, CycleFlushVariant};
@@ -160,36 +160,6 @@ pub enum VaultEventRecord {
 }
 
 impl VaultEventRecord {
-    pub(crate) fn from_post_close(
-        arm: ArmId,
-        symbol: String,
-        ts_ns: i64,
-        s: &PostCloseSlot,
-        completed: bool,
-    ) -> Self {
-        Self::PostCloseUpdate {
-            ts_ns,
-            arm,
-            tier: CapitalTier::from_usd(u64::from(s.tier_usd)),
-            trade_id: s.trade_id,
-            symbol,
-            side: s.side(),
-            ref_ts_ns: s.close_ts_ns,
-            ref_px_e8: s.ref_px_e8,
-            post_mfe_bps: s.post_mfe_bps,
-            post_mae_bps: s.post_mae_bps,
-            mo_15s_bps: s.mo_opt(0),
-            mo_30s_bps: s.mo_opt(1),
-            mo_60s_bps: s.mo_opt(2),
-            mo_180s_bps: s.mo_opt(3),
-            mo_300s_bps: s.mo_opt(4),
-            hit_maker_p8: s.hit_opt(0),
-            hit_p8_ts_ms: s.p8_ts_ms_opt(),
-            hit_corr_m5_p15: s.hit_opt(2),
-            hit_corr_m8_p15: s.hit_opt(4),
-            completed,
-        }
-    }
     #[must_use]
     pub fn queue_abort(
         ts_ns: i64,

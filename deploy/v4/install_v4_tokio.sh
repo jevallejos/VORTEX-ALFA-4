@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: install_v4_tokio.sh [OPTIONS]
 
-Idempotent VORTEX-ALFA-4.2 168h Cycle-Flush & Fortress V3 deployment installer for sniper-tokio-4 (11 Arms, 4 Tiers, 44 Portfolios, 11 Vaults + market_1m.jsonl).
+Idempotent VORTEX-ALFA-4.2.1 168h Cycle-Flush & Fortress V3 deployment installer for sniper-tokio-4 (11 Arms, 4 Tiers, 44 Portfolios, 11 Vaults + market_1m.jsonl).
 
 Options:
   --dry-run             Run read-only checks and print commands without mutating or calling sudo
@@ -280,7 +280,7 @@ fi
 cat <<EOF
 
 ========================================================================
-VORTEX-ALFA-4.2 (168h Cycle-Flush & Fortress V3, 44 Portfolios, 11 Vaults + market_1m.jsonl) — Operator Runbook
+VORTEX-ALFA-4.2.1 (168h Cycle-Flush & Fortress V3, 44 Portfolios, 11 Vaults + market_1m.jsonl) — Operator Runbook
 ========================================================================
 
 1. MANUAL LAUNCH (SINGLE-SHOT 168h RULE — DO NOT RUN 'systemctl enable'!):

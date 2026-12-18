@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline E2E integration & contract verification suite for VORTEX-ALFA-4.2.
+"""Offline E2E integration & contract verification suite for VORTEX-ALFA-4.2.1.
 
 Verifies:
 - 24-symbol live_feeder_bybit.py parity (--universe v13 / --universe v4 == union + BTCUSDT)
@@ -924,7 +924,7 @@ class TestV4Integration(unittest.TestCase):
                 ]
                 self.assertGreater(len(reg_rows), 0, msg=f"empty regime_1m.jsonl in {vdir_name}")
                 for rr in reg_rows:
-                    self.assertNotIn("symbols", rr, msg=f"unexpected symbols in V4.2 {vdir_name}/regime_1m.jsonl")
+                    self.assertNotIn("symbols", rr, msg=f"unexpected symbols in V4.2.1 {vdir_name}/regime_1m.jsonl")
                     for tr_row in rr.get("tiers") or ():
                         self.assertIn("storm_shield_vetoes", tr_row)
                         self.assertIn("vol_cap_vetoes", tr_row)

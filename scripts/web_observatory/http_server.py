@@ -1,4 +1,4 @@
-"""Strict V4.2 HTTP API router, status cache, and offline HTML server for the Cycle-Flush & Fortress V3 observatory."""
+"""Strict V4.2.1 HTTP API router, status cache, and offline HTML server for the Cycle-Flush & Fortress V3 observatory."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler
@@ -59,7 +59,7 @@ def _status_disk_sig(store: Any) -> tuple[tuple[int, int], ...]:
 
 
 def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
-    """Return status payload enriched with V4.2 UI/API aliases and dynamic NxT heatmap without mutating input."""
+    """Return status payload enriched with V4.2.1 UI/API aliases and dynamic NxT heatmap without mutating input."""
     out = dict(raw)
     ports: list[dict[str, Any]] = []
     for p in raw.get("portfolios") or ():

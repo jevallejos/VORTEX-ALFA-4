@@ -1,4 +1,4 @@
-"""V4.2 Cycle-Flush & Fortress V3 Web Observatory constants, universes, and strict arm/tier resolution."""
+"""V4.2.1 Cycle-Flush & Fortress V3 Web Observatory constants, universes, and strict arm/tier resolution."""
 from __future__ import annotations
 
 from typing import Any
@@ -95,32 +95,32 @@ def compact_arm_key(raw: Any) -> str:
 
 
 def norm_arm_any(raw: Any) -> str:
-    """Normalize V4.2 arm names; returns '' if unrecognized."""
+    """Normalize V4.2.1 arm names; returns '' if unrecognized."""
     k = compact_arm_key(raw)
     return ARM_ALIASES.get(k) or ARM_ALIASES.get(str(raw or "").strip()) or ""
 
 
 def resolve_arm_strict(raw: Any) -> str:
-    """Strictly resolve a V4.2 arm identifier, rejecting aggregates and unknown names."""
+    """Strictly resolve a V4.2.1 arm identifier, rejecting aggregates and unknown names."""
     if is_forbidden_all(raw):
         raise ValueError(f"forbidden aggregate or empty arm: {raw!r}")
     if (key := compact_arm_key(raw)) in ARM_ALIASES:
         return ARM_ALIASES[key]
-    raise ValueError(f"unknown V4.2 arm: {raw!r}")
+    raise ValueError(f"unknown V4.2.1 arm: {raw!r}")
 
 
 def resolve_tier_strict(raw: Any) -> str:
-    """Strictly resolve a V4.2 capital tier, rejecting aggregates and unknown tiers."""
+    """Strictly resolve a V4.2.1 capital tier, rejecting aggregates and unknown tiers."""
     if is_forbidden_all(raw):
         raise ValueError(f"forbidden aggregate or empty tier: {raw!r}")
     key = str(raw).strip().lower().replace("$", "").replace(",", "").replace("_", "").replace("-", "").replace(" ", "")
     if key in _TIER_ALIASES:
         return _TIER_ALIASES[key]
-    raise ValueError(f"unknown V4.2 tier: {raw!r}")
+    raise ValueError(f"unknown V4.2.1 tier: {raw!r}")
 
 
 def norm_tier_or_empty(raw: Any) -> str:
-    """Normalize a V4.2 tier name or return '' when empty, forbidden, or unknown."""
+    """Normalize a V4.2.1 tier name or return '' when empty, forbidden, or unknown."""
     try:
         return resolve_tier_strict(raw)
     except ValueError:
@@ -128,28 +128,23 @@ def norm_tier_or_empty(raw: Any) -> str:
 
 
 def tier_w0_e8(tier: str) -> int:
-    """Return exact W_0 in E8 units for a valid V4.2 tier."""
+    """Return exact W_0 in E8 units for a valid V4.2.1 tier."""
     return _TIER_USD[resolve_tier_strict(tier)] * E8
 
 
 def format_tier_label(tier: str) -> str:
-    """Return display label (e.g. '$100', '$1,000') for a V4.2 tier."""
+    """Return display label (e.g. '$100', '$1,000') for a V4.2.1 tier."""
     return _TIER_LABELS.get(norm_tier_or_empty(tier), str(tier))
 
 
 def vault_dir_for_arm(arm: str) -> str:
-    """Return isolated vault subdirectory name for a valid V4.2 arm."""
+    """Return isolated vault subdirectory name for a valid V4.2.1 arm."""
     return ARM_META[resolve_arm_strict(arm)][0]
 
 
 def universe_for_arm(arm: str) -> tuple[str, ...]:
-    """Return exact immutable operable symbol universe tuple for a valid V4.2 arm."""
+    """Return exact immutable operable symbol universe tuple for a valid V4.2.1 arm."""
     return UNIVERSES[ARM_META[resolve_arm_strict(arm)][4]]
-
-
-def cycle_variant_for_arm(arm: str) -> str:
-    """Return Cycle-Flush variant ('V1', 'V2', 'V1+A2.4', or '') for a valid V4.2 arm."""
-    return ARM_META[resolve_arm_strict(arm)][5]
 
 
 def is_fortress_arm(arm: str) -> bool:

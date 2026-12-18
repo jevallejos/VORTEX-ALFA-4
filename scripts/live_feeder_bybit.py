@@ -32,20 +32,6 @@ import urllib.parse
 import urllib.request
 
 ORACLE_SYMBOL = "BTCUSDT"
-OPERABLE_SYMBOLS: tuple[str, ...] = (
-    "SOLUSDT",
-    "SUIUSDT",
-    "AVAXUSDT",
-    "LINKUSDT",
-    "NEARUSDT",
-    "DOGEUSDT",
-    "XRPUSDT",
-    "ADAUSDT",
-    "UNIUSDT",
-    "DOTUSDT",
-    "PENDLEUSDT",
-    "XLMUSDT",
-)
 STANDARD_12_SYMBOLS: tuple[str, ...] = (
     "ADAUSDT",
     "AVAXUSDT",
@@ -92,7 +78,7 @@ SYMBOL_SET: frozenset[str] = frozenset(ALL_SYMBOLS)
 
 E8_SCALE = Decimal("100000000")
 DEFAULT_MIN_NOTIONAL_E8 = 5 * 100_000_000
-USER_AGENT = "VORTEX-ALFA-4/4.0-LiveFeeder"
+USER_AGENT = "VORTEX-ALFA-4/4.2.1-LiveFeeder"
 
 BYBIT_REST_URL = "https://api.bybit.com/v5/market/instruments-info"
 BYBIT_WS_URL = "wss://stream.bybit.com/v5/public/linear"
@@ -105,7 +91,6 @@ BYBIT_PING_INTERVAL_S = 20.0
 BINANCE_PING_INTERVAL_S = 30.0
 WS_READ_TIMEOUT_S = 60.0
 BYBIT_SUBSCRIBE_CHUNK_SIZE = 10
-BYBIT_SUB_BATCH_SIZE = BYBIT_SUBSCRIBE_CHUNK_SIZE
 BYBIT_SUBSCRIBE_DELAY_S = 0.05
 FUNDING_THROTTLE_NS = 1_000_000_000
 _SYMBOL_RE = re.compile(r"^[A-Z0-9]+$")
@@ -184,8 +169,6 @@ def build_binance_stream_urls(
     )
 
 
-BINANCE_STREAMS_BBO = "/".join(f"{s.lower()}@bookTicker" for s in ALL_SYMBOLS)
-BINANCE_STREAMS_TRADE = "/".join(f"{s.lower()}@aggTrade" for s in ALL_SYMBOLS)
 BINANCE_BBO_WS_URL, BINANCE_TRADE_WS_URL = build_binance_stream_urls(ALL_SYMBOLS)
 
 

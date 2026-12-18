@@ -1,4 +1,4 @@
-"""Vanilla JS state controllers and DOM renderers for the V4.2 5-tab Cycle-Flush & Fortress V3 and /legacy UIs."""
+"""Vanilla JS state controllers and DOM renderers for the V4.2.1 5-tab Cycle-Flush & Fortress V3 and /legacy UIs."""
 
 from __future__ import annotations
 
@@ -253,7 +253,7 @@ function renderTopbarCommon(d) {
   const dr = Number(d.global_max_abs_drift_e8 || 0), db = byId("driftBadge");
   if (db) { db.className = "badge " + (dr === 0 ? "b-ok" : "b-bad"); db.textContent = "DRIFT_E8: " + dr; }
   const vb = byId("verBanner");
-  if (vb) vb.textContent = `VORTEX-ALFA-4.2 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 329} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1705).toFixed(4)}`;
+  if (vb) vb.textContent = `VORTEX-ALFA-4.2.1 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 329} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1705).toFixed(4)}`;
   const ml = byId("metaLine");
   if (ml) ml.textContent = `pulse #${d.pulse_seq ?? d.pulses ?? 0} | ${d.utc_now || "-"} | Eventos: ${Number(d.events_processed || 0).toLocaleString("en-US")} | Run: ${d.run_id || "-"} | ${d.classification || "DIAGNOSTIC_ABLATION_ONLY"}`;
   const el = Math.max(0, Number(d.elapsed_h || 0)), tgt = Math.max(1, Number(d.target_h || 168));
@@ -539,7 +539,6 @@ function activateTab(tabId, focusBtn) {
   refreshTabData();
 }
 function pickArm(arm) { ST.arm = arm; byId("gArm").value = arm; ST.trOff = 0; ST.trSym = ""; ST.klines = null; refreshTabData(); }
-function jumpCell(arm, tier) { ST.arm = arm; ST.tier = tier; byId("gArm").value = arm; byId("gTier").value = tier; ST.trOff = 0; ST.trSym = ""; ST.klines = null; refreshTabData(); }
 function pickSymbol(sym) { ST.kSym = sym; byId("kSym").value = sym; ST.klines = null; loadKlines(); }
 function initApp() {
   const qp = new URLSearchParams(window.location.search || "");

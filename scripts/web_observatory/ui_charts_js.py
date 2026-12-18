@@ -1,4 +1,4 @@
-"""Pure offline HTML5 <canvas> chart engine for V4.2 OHLC, FIFO capacity, and $100->$150 curves."""
+"""Pure offline HTML5 <canvas> chart engine for V4.2.1 OHLC, FIFO capacity, and $100->$150 curves."""
 
 from __future__ import annotations
 

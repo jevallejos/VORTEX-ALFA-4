@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Web Observatory CLI facade for VORTEX-ALFA-4.2 (Cycle-Flush & Fortress V3 vaults) & legacy pilot retrocompat."""
+"""Read-only Web Observatory CLI facade for VORTEX-ALFA-4.2.1 (Cycle-Flush & Fortress V3 vaults) & legacy pilot retrocompat."""
 from __future__ import annotations
 
 import argparse
@@ -265,7 +265,7 @@ class PilotStateStore:
         ]
         elapsed_h = ((last_ts_ns - first_ts_ns) / 3.6e12) if (first_ts_ns and last_ts_ns >= first_ts_ns) else 0.0
         return {
-            "status": status, "banner": f"VORTEX-ALFA-4.2 DIAGNOSTIC_ABLATION_ONLY | FOCO REF (M1Ref / M3Ref / M4Ref | $0.00 | M_cum={M_CUM_V4} | t_crit={T_CRIT_V4})",
+            "status": status, "banner": f"VORTEX-ALFA-4.2.1 DIAGNOSTIC_ABLATION_ONLY | FOCO REF (M1Ref / M3Ref / M4Ref | $0.00 | M_cum={M_CUM_V4} | t_crit={T_CRIT_V4})",
             "classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": M_CUM_V4, "t_crit_ref": T_CRIT_V4,
             "utc_now": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"), "pulses": pulse_count,
             "elapsed_h": round(elapsed_h, 2), "target_h": TARGET_HOURS, "progress_pct": round(min(100.0, elapsed_h / TARGET_HOURS * 100.0), 1),
@@ -356,13 +356,13 @@ class PilotStateStore:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4.2 Cycle-Flush & Fortress V3 Web Observatory & Legacy Server")
+    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4.2.1 Cycle-Flush & Fortress V3 Web Observatory & Legacy Server")
     ap.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=8794, help="Bind port (default: 8794)")
     ap.add_argument("--summary-json", default="", help="Optional legacy summary JSON path")
     ap.add_argument("--events-jsonl", default="", help="Optional legacy events/pulses JSONL path")
     ap.add_argument("--trades-jsonl", default="", help="Optional legacy trades JSONL path")
-    ap.add_argument("--vault-dir", default="", help="V4.2 isolated forensic vault directory (e.g. data_local/vault_v4_168h)")
+    ap.add_argument("--vault-dir", default="", help="V4.2.1 isolated forensic vault directory (e.g. data_local/vault_v4_168h)")
     ap.add_argument("--offline-klines", action="store_true", help="Disable live Bybit REST kline requests and use deterministic vault offline fallback")
     return ap.parse_args(argv)
 

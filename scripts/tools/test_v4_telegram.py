@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""100% offline unit and contract suite for scripts/vortex_alfa4_telegram.py (V4.2).
+"""100% offline unit and contract suite for scripts/vortex_alfa4_telegram.py (V4.2.1).
 
 Verifies:
-- Default V4.2 contract (--tiers Tier100, --heartbeat-secs 0, --eof-summary False, --include-tp-arm ALL):
+- Default V4.2.1 contract (--tiers Tier100, --heartbeat-secs 0, --eof-summary False, --include-tp-arm ALL):
   all Tier100 alerts delivered across 11 vaults (M1->M3->M4 incl. M1FortressV3 & M4FortressV3),
   0 Tier200/1000/2000 leaks, 0 periodic/EOF summaries
 - CycleFlushV1 / CycleFlushV2 alerts (G_c, debt_paid, liq_debt, to_vault, babies_spared, taker)
@@ -96,7 +96,7 @@ def _make_snapshots(overrides: dict[tuple[str, str], dict] | None = None) -> lis
 
 class TestV4Telegram(unittest.TestCase):
     def test_v42_defaults_and_tier100_isolation_zero_summaries(self) -> None:
-        self.assertEqual(tg.DEFAULT_TAG, "🧬 [VORTEX-ALFA-4.2 | CICLOS $0]")
+        self.assertEqual(tg.DEFAULT_TAG, "🧬 [VORTEX-ALFA-4.2.1 | CICLOS $0]")
         self.assertEqual(tg.DEFAULT_TIERS, "Tier100")
         self.assertEqual(tg.DEFAULT_HEARTBEAT_SECS, 0.0)
         self.assertEqual(tg.DEFAULT_INCLUDE_TP_ARMS, "ALL")
@@ -1290,10 +1290,18 @@ class TestV4Telegram(unittest.TestCase):
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
 
-            # Tier100 alerts for M1FortressV3 & M4FortressV3 + slot_veto_signal noise + Tier200 leak guard
+            # Tier100 alerts for M1FortressV3 & M4FortressV3 + slot_veto_signal/flight_blackbox_60s/shield_veto_signal noise + Tier200 leak guard
             _append_jsonl(
                 vdir / "M1_FortressV3" / "events.jsonl",
                 {"event_type": "slot_veto_signal", "ts_ns": BASE_NS + 5, "arm": "M1FortressV3", "tier": "Tier100", "symbol": "ZETAUSDT"},
+            )
+            _append_jsonl(
+                vdir / "M1_FortressV3" / "events.jsonl",
+                {"event_type": "flight_blackbox_60s", "ts_ns": BASE_NS + 6, "arm": "M1FortressV3", "tier": "Tier100", "symbol": "ZETAUSDT", "samples": []},
+            )
+            _append_jsonl(
+                vdir / "M1_FortressV3" / "events.jsonl",
+                {"event_type": "shield_veto_signal", "ts_ns": BASE_NS + 7, "arm": "M1FortressV3", "tier": "Tier100", "symbol": "ZETAUSDT", "layer": "storm_shield"},
             )
             _append_jsonl(
                 vdir / "M1_FortressV3" / "events.jsonl",
@@ -1382,7 +1390,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertIn("🟢 WIN | M4F3 | M4FortressV3 ($100) | AAVEUSDT Long", joined)
             self.assertIn("ISOLATED LIQUIDATION (-19.45% 5x) | M4F3 | M4FortressV3 ($100 Tier100) | STRKUSDT Short", joined)
             self.assertIn("META $100 -> $150 ALCANZADA | M1F3 | M1FortressV3 ($100 Tier100)", joined)
-            for forbidden in ("M1Ref", "Tier200", "NMRUSDT", "slot_veto_signal"):
+            for forbidden in ("M1Ref", "Tier200", "NMRUSDT", "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal"):
                 self.assertNotIn(forbidden, joined)
 
     def test_heartbeat_and_eof_summary_opt_in_11_arms_dm1_dm3_dm4(self) -> None:

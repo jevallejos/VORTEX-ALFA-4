@@ -1,4 +1,4 @@
-"""Observational tracker for the V4.2 Tier100 ($100 -> $150, +50.00%) milestone."""
+"""Observational tracker for the V4.2.1 Tier100 ($100 -> $150, +50.00%) milestone."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -45,19 +45,6 @@ def compress_compact_series(points: list[tuple[int, float]], max_points: int = 3
     n = len(pts)
     peak_idx = max(range(n), key=lambda i: pts[i][1])
     hit_idx = next((i for i, p in enumerate(pts) if p[1] >= GOAL_TARGET_USD), None)
-    return [pts[i] for i in _pick_keep_indices(n, peak_idx, hit_idx, max_points)]
-
-
-def compress_series(points: list[dict[str, Any]], max_points: int = 300) -> list[dict[str, Any]]:
-    """Deterministically downsample an MTM dict series preserving endpoints, peak, and first >= $150."""
-    if max_points <= 0:
-        return []
-    if len(points) <= max_points:
-        return list(points)
-    pts = sorted(points, key=lambda p: int(p.get("ts_ns") or (int(p.get("ts_s") or 0) * 1_000_000_000)))
-    n = len(pts)
-    peak_idx = max(range(n), key=lambda i: float(pts[i].get("e_mtm_usd") or 0.0))
-    hit_idx = next((i for i, p in enumerate(pts) if float(p.get("e_mtm_usd") or 0.0) >= GOAL_TARGET_USD), None)
     return [pts[i] for i in _pick_keep_indices(n, peak_idx, hit_idx, max_points)]
 
 

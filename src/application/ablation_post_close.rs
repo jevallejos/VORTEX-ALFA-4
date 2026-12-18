@@ -2,7 +2,7 @@ use std::{fs::File, io::BufWriter};
 
 use serde::{ser::SerializeStruct, Deserialize, Serialize};
 
-use crate::application::{ablation_io::*, ablation_vault_events::*};
+use crate::application::ablation_io::*;
 use crate::domain::{error::DomainError, signals::ablation_types::ArmId, types::*};
 
 pub const MAX_TRACKED_SYMS: usize = 24;
@@ -101,11 +101,6 @@ impl PostCloseSlot {
             }
         }
         (self.done_mask == 0x1F).then(|| std::mem::take(self))
-    }
-
-    #[must_use]
-    pub fn to_vault_event(&self, a: ArmId, sym: String, ts: i64, ok: bool) -> VaultEventRecord {
-        VaultEventRecord::from_post_close(a, sym, ts, self, ok)
     }
 }
 

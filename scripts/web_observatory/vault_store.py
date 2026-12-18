@@ -1,4 +1,4 @@
-"""Thread-safe V4.2 vault data store, anti-double-count metrics engine, and bounded-RAM queries."""
+"""Thread-safe V4.2.1 vault data store, anti-double-count metrics engine, and bounded-RAM queries."""
 from __future__ import annotations
 
 from collections import OrderedDict, defaultdict, deque
@@ -748,7 +748,7 @@ def _build_open_position(row: dict[str, Any], arm: str, tier: str, port: dict[st
 
 
 class VaultObservatoryStore:
-    """Isolated V4.2 Cycle-Flush & Fortress V3 observatory store with bounded-RAM streaming ingestion."""
+    """Isolated V4.2.1 Cycle-Flush & Fortress V3 observatory store with bounded-RAM streaming ingestion."""
 
     def __init__(self, vault_dir: Path | None = None, summary_path: Path | None = None, events_path: Path | None = None, trades_path: Path | None = None) -> None:
         self.vault_dir = Path(vault_dir) if vault_dir else None
@@ -1080,7 +1080,7 @@ class VaultObservatoryStore:
         return {
             "mode": mode, "status": status, "classification": CLASSIFICATION,
             "m_cum_ref": M_CUM_V4, "t_crit_ref": T_CRIT_V4,
-            "banner": f"VORTEX-ALFA-4.2 {CLASSIFICATION} ($0.00 | {len(active_arms)}x{len(active_tiers)} | M_cum={M_CUM_V4} | t_crit={T_CRIT_V4})",
+            "banner": f"VORTEX-ALFA-4.2.1 {CLASSIFICATION} ($0.00 | {len(active_arms)}x{len(active_tiers)} | M_cum={M_CUM_V4} | t_crit={T_CRIT_V4})",
             "active_arms": active_arms, "active_tiers": active_tiers, "run_id": run_id or "-",
             "utc_now": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
             "pulses": pulse_seq or max([c.regime_pulses for c in self._arms.values()] + [self._market_pulses, self._leg_pulses]),
@@ -1268,7 +1268,7 @@ class VaultObservatoryStore:
         }
 
     def build_audit_text(self) -> str:
-        """Build complete V4.2 Cycle-Flush & Fortress V3 forensic plain-text audit report."""
+        """Build complete V4.2.1 Cycle-Flush & Fortress V3 forensic plain-text audit report."""
         d = self.get_audit_payload(force_health=True)
         h = d["health"]
         n_a = len(d.get("active_arms") or ())
@@ -1276,7 +1276,7 @@ class VaultObservatoryStore:
         fh, pc, mc = d["feeder_health"], d["post_close_summary"], d["mid_e8_coverage"]
         svcs_txt = " | ".join(f"{k}={v.get('state', 'unknown')}({v.get('mem_mib', 0.0)}MiB)" for k, v in (h.get("services") or {}).items())
         lines = [
-            f"=== VORTEX-ALFA-4.2 FORENSIC AUDIT ({d['classification']}) ===",
+            f"=== VORTEX-ALFA-4.2.1 FORENSIC AUDIT ({d['classification']}) ===",
             f"UTC: {d['utc_now']} | MODE: {d['mode']} | STATUS: {d['status']} | RUN: {d['run_id']}",
             f"PROGRESO: {d['elapsed_h']:.2f}h / {d['target_h']:.0f}h ({d['progress_pct']:.1f}%) | PULSES: {d['pulses']} | EVENTS: {d['events_processed']:,} | DRIFT_E8: {d['global_max_abs_drift_e8']} | M_cum={d['m_cum_ref']} | t_crit={d['t_crit_ref']}",
             f"HOST_RAM: {h['host_ram_avail_mb']:.0f}/{h['host_ram_total_mb']:.0f}MB | DISK_FREE: {h['disk_free_gb']}/{h['disk_total_gb']}GB ({h['disk_used_pct']}% used) | SERVICES: {svcs_txt}",
@@ -1293,7 +1293,7 @@ class VaultObservatoryStore:
             f"{p['short']:5s} {p['tier']:10s} | Op=${p['op_wallet_usd']:9.4f} VL=${p['vault_locked_usd']:8.4f} E_MTM=${p['e_total_mtm_usd']:9.4f} ({p['mtm_pct']:+6.2f}%) | uPnL={p['upnl_usd']:+8.4f} ({p['upnl_pct_cap']:+5.2f}%Cap) | Net={p['net_usd']:+8.4f} | {p['cycle_state']:10s} Cyc={p['cycles_completed']} Gc=${p['cycle_op_gain_usd']:+7.2f} Debt=${p['liq_debt_usd']:6.2f}/Paid=${p['debt_paid_usd']:6.2f} Spared={p['babies_spared']} r={p['ratio_pct']:.2f}%/th={p['theta_pct']:.2f}% VolCap={p['vol_cap_vetoes']} StormShield={p['storm_shield_vetoes']} T={p['trades_closed']} {p['wins']}/{p['losses']} L={p['liquidations_count']} D={p['max_abs_drift_e8']}"
             for p in d["portfolios"]
         ]
-        lines += ["", "=== [3/4] DIFERENCIALES CAUSALES V4.2 ==="]
+        lines += ["", "=== [3/4] DIFERENCIALES CAUSALES V4.2.1 ==="]
         lines += [
             f"{df['tier']:10s} | {df['pair']:24s} | dE_MTM={df['d_mtm_usd']:+9.4f} | dNet={df['d_net_usd']:+9.4f} | dVL={df['d_vault_locked_usd']:+8.4f} | dMAE95={df['d_mae95_bps']:+6.1f} | dLiq={df['d_liq']:+d}"
             for df in d["differentials"]

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Offline HTTP, HTML & bounded-RAM integration suite for the VORTEX-ALFA-4.2 Web Observatory.
+"""Offline HTTP, HTML & bounded-RAM integration suite for the VORTEX-ALFA-4.2.1 Web Observatory.
 
 Verifies:
 - CLI --port 8794 default, --vault-dir, and --offline-klines flags
 - Rich 11-vault x 4-tier (Tier100..Tier2000 = 44 portfolios) live ThreadingHTTPServer endpoints:
   /, /matrix, /legacy, /health, /api/status, /api/audit, /api/audit?format=text,
   /api/vault/<arm>/{trades,events,fifo}, /api/klines, /api/trades
-- V4.2 contracts: M1->M3->M4 ordering, M_cum=329, t_crit=4.1705, goal_100_to_150 (11 arms),
+- V4.2.1 contracts: M1->M3->M4 ordering, M_cum=329, t_crit=4.1705, goal_100_to_150 (11 arms),
   48 differentials (12 pairs x 4 tiers), market_1m.jsonl native OHLC reader + V4.1 retrocompat,
   storm_shield_vetoes, slot_veto_signal discard, % Cap on open positions and /matrix cells,
   anti-double-count E_total_MTM = OpWallet + uPnL + VaultLocked, strict HTTP 400 on ALL/Todos
@@ -89,7 +89,7 @@ def _tier_w0_usd(tier: str) -> int:
 
 
 def _seed_rich_11_vault_fixture(vault_dir: Path) -> None:
-    """Populate realistic 11-vault x 4-tier V4.2 JSONL (with root market_1m.jsonl) + latest_state."""
+    """Populate realistic 11-vault x 4-tier V4.2.1 JSONL (with root market_1m.jsonl) + latest_state."""
     base_ns = 1_770_000_000_000_000_000
     snapshots: list[dict] = []
     open_positions: list[dict] = []
@@ -441,7 +441,7 @@ def _seed_rich_11_vault_fixture(vault_dir: Path) -> None:
             }
         )
 
-        # V4.2 stripped regime_1m.jsonl (NO symbols key!)
+        # V4.2.1 stripped regime_1m.jsonl (NO symbols key!)
         reg_records = [
             json.dumps(
                 {
@@ -462,7 +462,7 @@ def _seed_rich_11_vault_fixture(vault_dir: Path) -> None:
             encoding="utf-8",
         )
 
-    # V4.2 unified root market_1m.jsonl with distinct OHLC 1m wicks
+    # V4.2.1 unified root market_1m.jsonl with distinct OHLC 1m wicks
     mkt_records = []
     for pseq in range(4):
         sol_o = (100 + pseq * 2) * E8
@@ -689,7 +689,7 @@ class TestV4WebObservatory(unittest.TestCase):
                 code, _ct, body = _http_get(base_url, "/api/audit?format=text")
                 self.assertEqual(code, 200)
                 aud_txt = body.decode("utf-8")
-                self.assertIn("=== VORTEX-ALFA-4.2 FORENSIC AUDIT (DIAGNOSTIC_ABLATION_ONLY) ===", aud_txt)
+                self.assertIn("=== VORTEX-ALFA-4.2.1 FORENSIC AUDIT (DIAGNOSTIC_ABLATION_ONLY) ===", aud_txt)
                 self.assertIn("M_cum=329 | t_crit=4.1705", aud_txt)
                 self.assertIn("vortex-alfa4-tg.service", aud_txt)
                 self.assertIn("MATRIZ 44 PORTAFOLIOS (11 BRAZOS x 4 TIERS)", aud_txt)
@@ -815,7 +815,7 @@ class TestV4WebObservatory(unittest.TestCase):
                         'id="timeBarFill"',
                         'role="progressbar"',
                         "AVANCE PILOTO 168H",
-                        "VORTEX-ALFA-4.2 | M_cum=329 | t_crit=4.1705",
+                        "VORTEX-ALFA-4.2.1 | M_cum=329 | t_crit=4.1705",
                         "V1/V3 Fortress",
                         "upnlVsNetInfo",
                         "14.29%",
@@ -1446,7 +1446,7 @@ class TestV4WebObservatory(unittest.TestCase):
 
                 code, _ct, body = _http_get(base_url, "/api/audit?format=text")
                 self.assertEqual(code, 200)
-                self.assertIn("VORTEX-ALFA-4.2 FORENSIC AUDIT", body.decode("utf-8"))
+                self.assertIn("VORTEX-ALFA-4.2.1 FORENSIC AUDIT", body.decode("utf-8"))
 
                 code, _ct, body = _http_get(base_url, "/api/vault/M1FortressV3/trades?tier=Tier100")
                 self.assertEqual(code, 200)

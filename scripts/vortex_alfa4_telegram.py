@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dedicated anti-spam Telegram notifier for VORTEX-ALFA-4.2 (isolated Cycle-Flush & Fortress V3 vaults).
+"""Dedicated anti-spam Telegram notifier for VORTEX-ALFA-4.2.1 (isolated Cycle-Flush & Fortress V3 vaults).
 
 Pure Python 3 stdlib (zero external dependencies).
 Reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID exclusively from process environment
@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterator
 import urllib.error
 import urllib.request
 
-DEFAULT_TAG = "🧬 [VORTEX-ALFA-4.2 | CICLOS $0]"
+DEFAULT_TAG = "🧬 [VORTEX-ALFA-4.2.1 | CICLOS $0]"
 DEFAULT_VAULT_DIR = "data_local/vault_v4_168h"
 DEFAULT_STATE_FILE = "data_local/v4_tg_state.json"
 DEFAULT_HEARTBEAT_SECS = 0.0
@@ -47,6 +47,8 @@ _IGNORED_EVENT_TYPES: frozenset[str] = frozenset(
         "post_close_update",
         "queue_abort",
         "slot_veto_signal",
+        "flight_blackbox_60s",
+        "shield_veto_signal",
         "funding_settlement",
         "feeder_status",
     }
@@ -69,7 +71,6 @@ V4_ARMS: tuple[tuple[str, str, str, bool, str], ...] = (
 ARM_META: dict[str, tuple[str, str, bool, str]] = {
     arm: (vdir, short, is_ref, cv) for arm, vdir, short, is_ref, cv in V4_ARMS
 }
-VAULT_DIR_BY_ARM: dict[str, str] = {arm: vdir for arm, vdir, _, _, _ in V4_ARMS}
 ARM_SHORT: dict[str, str] = {arm: short for arm, _, short, _, _ in V4_ARMS}
 REF_ARMS: frozenset[str] = frozenset(arm for arm, _, _, is_ref, _ in V4_ARMS if is_ref)
 FORTRESS_ARMS: frozenset[str] = frozenset({"M1FortressV3", "M4FortressV3"})
@@ -184,7 +185,7 @@ def _f(val: Any, default: float = 0.0) -> float:
 
 
 def norm_arm(raw: Any) -> str:
-    """Normalize a V4.2 arm identifier into canonical PascalCase (or '' if unknown)."""
+    """Normalize a V4.2.1 arm identifier into canonical PascalCase (or '' if unknown)."""
     s = str(raw or "").strip()
     if not s:
         return ""
@@ -204,7 +205,7 @@ def format_arm_label(raw: Any) -> str:
 
 
 def norm_tier(raw: Any) -> str:
-    """Normalize a V4.2 capital tier name ('Tier100', 'Tier200', 'Tier1000', 'Tier2000', etc.)."""
+    """Normalize a V4.2.1 capital tier name ('Tier100', 'Tier200', 'Tier1000', 'Tier2000', etc.)."""
     s = str(raw or "").strip()
     if not s:
         return ""
@@ -251,7 +252,7 @@ def parse_tier_filter(raw: str) -> set[str]:
 
 
 def parse_arm_set(raw: str) -> set[str]:
-    """Parse CSV arm list, 'ALL'/'*', or 'NONE'/'OFF'/'' into canonical V4.2 arm names."""
+    """Parse CSV arm list, 'ALL'/'*', or 'NONE'/'OFF'/'' into canonical V4.2.1 arm names."""
     s_raw = str(raw or "").strip()
     if not s_raw or s_raw.upper() in ("NONE", "OFF", "0", "FALSE"):
         return set()
@@ -1354,7 +1355,7 @@ def poll_once(
     emit_eof_summary: bool = False,
     now_ts: float | None = None,
 ) -> int:
-    """Poll all isolated V4.2 vaults once, dispatch anti-spam alerts, and return sent count delta."""
+    """Poll all isolated V4.2.1 vaults once, dispatch anti-spam alerts, and return sent count delta."""
     if not vault_dir.is_dir():
         return 0
 
@@ -1564,9 +1565,9 @@ def run_self_test() -> int:
             with (vdir / sub / fname).open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps(obj, separators=(",", ":")) + "\n")
 
-        # Stream noise test: 300 noisy events across arms (must produce 0 alerts & advance offsets)
+        # Stream noise test: 400 noisy events across arms (must produce 0 alerts & advance offsets)
         for idx in range(50):
-            for etype in ("markout_update", "post_close_update", "queue_abort", "slot_veto_signal", "funding_settlement", "feeder_status"):
+            for etype in ("markout_update", "post_close_update", "queue_abort", "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal", "funding_settlement", "feeder_status"):
                 _app("M3_CycleV1", "events.jsonl", {"event_type": etype, "ts_ns": base_ns + idx, "arm": "M3CycleV1", "tier": "Tier100"})
 
         # (1) Tier100 critical + WIN events
@@ -1808,8 +1809,8 @@ def run_self_test() -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Dedicated anti-spam Telegram notifier for VORTEX-ALFA-4.2 (isolated Cycle-Flush & Fortress V3 vaults).")
-    p.add_argument("--vault-dir", default=DEFAULT_VAULT_DIR, help=f"V4.2 vault root directory (default: {DEFAULT_VAULT_DIR})")
+    p = argparse.ArgumentParser(description="Dedicated anti-spam Telegram notifier for VORTEX-ALFA-4.2.1 (isolated Cycle-Flush & Fortress V3 vaults).")
+    p.add_argument("--vault-dir", default=DEFAULT_VAULT_DIR, help=f"V4.2.1 vault root directory (default: {DEFAULT_VAULT_DIR})")
     p.add_argument("--state-file", default=DEFAULT_STATE_FILE, help=f"Atomic state JSON path (default: {DEFAULT_STATE_FILE})")
     p.add_argument("--heartbeat-secs", type=float, default=DEFAULT_HEARTBEAT_SECS, help="Comparative heartbeat interval in seconds (default: 0.0, disabled)")
     p.add_argument("--poll-secs", type=float, default=DEFAULT_POLL_SECS, help="Polling interval in seconds (default: 2.0)")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-deployment E2E, anti-cross-contamination, 4 Leyes D, and Chaos certifier for VORTEX-ALFA-4.2.
+"""Pre-deployment E2E, anti-cross-contamination, 4 Leyes D, and Chaos certifier for VORTEX-ALFA-4.2.1.
 
 Pure Python 3 stdlib (`--full` and `--offline-only`).
 Cleans 100% of temporary directories under %TEMP%/TMPDIR on exit and preserves data_local/audit_v4*.
@@ -44,19 +44,6 @@ EXPECTED_TIERS = ("Tier100", "Tier200", "Tier1000", "Tier2000")
 EXPECTED_ARM_VAULTS = {vdir for _, vdir, *_ in V4_ARMS}
 EXPECTED_REF_ARMS = {arm for arm, _, _, _, tr_on, *_ in V4_ARMS if tr_on}
 EXPECTED_CYCLE_ARMS = {arm for arm, _, _, _, tr_on, *_ in V4_ARMS if not tr_on}
-EXPECTED_UNIVERSE_COUNTS = {
-    "M1_Ref": 12,
-    "M1_CycleV1": 12,
-    "M1_CycleV2": 12,
-    "M1_FortressV3": 12,
-    "M3_Ref": 12,
-    "M3_CycleV1": 12,
-    "M3_CycleV2": 12,
-    "M4_Ref": 18,
-    "M4_CycleV1": 18,
-    "M4_CycleV2": 18,
-    "M4_FortressV3": 18,
-}
 
 
 def _v3_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
@@ -383,7 +370,7 @@ def _validate_vaults(
 
         reg_lines = [json.loads(ln) for ln in (vp / "regime_1m.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
         for rr in reg_lines:
-            assert "symbols" not in rr, f"legacy symbols key found in V4.2 {vdir}/regime_1m.jsonl"
+            assert "symbols" not in rr, f"legacy symbols key found in V4.2.1 {vdir}/regime_1m.jsonl"
         regime_pulses_counts[vdir] = len(reg_lines)
 
     return {
@@ -514,7 +501,7 @@ def run_cert_a() -> dict[str, Any]:
     assert not pycache_dirs, f"__pycache__ directories found: {pycache_dirs}"
 
     dl = REPO_ROOT / "data_local"
-    allowed_dl_prefixes = ("audit_v3_", "audit_v4_", "audit_v41_", "audit_v42_", "vault_v4")
+    allowed_dl_prefixes = ("audit_v3_", "audit_v4_", "audit_v41_", "audit_v42_", "audit_v421_", "vault_v4")
     if dl.exists():
         audit_dirs = sorted(p.name for p in dl.iterdir() if p.is_dir() and p.name.startswith(allowed_dl_prefixes))
         unexpected = [p.name for p in dl.iterdir() if not (p.is_dir() and p.name.startswith(allowed_dl_prefixes))]
@@ -854,7 +841,7 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     btc_spec = {"type": "OracleBbo", "recv_ns": 1_000_000_000, "exch_ns": 1_000_000_000, "symbol": "BTCUSDT", "bid_e8": 50_000 * E8, "ask_e8": 50_001 * E8, "bid_qty_e8": E8, "ask_qty_e8": E8}
     fs_ev = {"type": "feeder_status", "recv_ns": 1_100_000_000, "exch_ns": 1_100_000_000, "status": "HEALTH", "detail": "chaos3_ok"}
 
-    # Chaos 3: Concurrent engine writes + 4 HTTP workers (V4.2 routes) + sequential Telegram dry-run (Tier100, hb=0)
+    # Chaos 3: Concurrent engine writes + 4 HTTP workers (V4.2.1 routes) + sequential Telegram dry-run (Tier100, hb=0)
     with tempfile.TemporaryDirectory(prefix="va4_chaos3_") as tmp:
         tdir = Path(tmp)
         vault_d = tdir / "vault"
@@ -1005,7 +992,7 @@ def run_cert_c() -> dict[str, Any]:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4.2 Pre-Deployment E2E + Chaos Certifier")
+    ap = argparse.ArgumentParser(description="VORTEX-ALFA-4.2.1 Pre-Deployment E2E + Chaos Certifier")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--full", action="store_true", help="Run Cert A + live Cert B (180s) + Cert C (Chaos 1-4)")
     mode.add_argument("--offline-only", action="store_true", help="Run offline Cert A + Cert C (Chaos 1-4) only")

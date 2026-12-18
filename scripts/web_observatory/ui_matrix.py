@@ -215,7 +215,7 @@ function renderMatrix(d) {
   const tiers = getActiveTiers(d);
   const dimTxt = `${arms.length}\u00d7${tiers.length}`;
   if (byId("mxDim")) byId("mxDim").textContent = dimTxt;
-  document.title = `Matriz de Mando ${arms.length}x${tiers.length} // VORTEX-ALFA-4.2`;
+  document.title = `Matriz de Mando ${arms.length}x${tiers.length} // VORTEX-ALFA-4.2.1`;
   const el = Math.max(0, Number(d.elapsed_h || 0));
   const tgt = Math.max(1, Number(d.target_h || 168));
   if (byId("mxClock")) byId("mxClock").textContent = `${el.toFixed(2)}h / ${tgt.toFixed(0)}h`;
@@ -304,7 +304,7 @@ def render_matrix_html() -> str:
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta name="color-scheme" content="dark">\n'
-        '<title>Matriz de Mando 11x4 // VORTEX-ALFA-4.2</title>\n'
+        '<title>Matriz de Mando 11x4 // VORTEX-ALFA-4.2.1</title>\n'
         f'<style>{MATRIX_CSS}</style>\n</head>\n<body>\n'
         '<div class="mx-shell">\n'
         '  <header class="mx-top">\n'
@@ -313,7 +313,7 @@ def render_matrix_html() -> str:
         '      <span id="mxClock" class="mx-clock">0.00h / 168h</span>\n'
         '      <span id="stBadge" class="badge b-warn">WAITING</span>\n'
         '      <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>\n'
-        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2 | M_cum=329 | t_crit=4.1705</span>\n'
+        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2.1 | M_cum=329 | t_crit=4.1705</span>\n'
         '      <span id="metaLine" class="mx-meta">Conectando a /api/status...</span>\n'
         '    </div>\n'
         '    <div class="mx-ctrls">\n'
@@ -326,7 +326,7 @@ def render_matrix_html() -> str:
         '  </header>\n'
         '  <section class="mx-prog" aria-label="Avance piloto 168h">\n'
         '    <div class="mx-prog-hd">\n'
-        '      <span class="mx-prog-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.2 &bull; M1 &rarr; M3 &rarr; M4</span>\n'
+        '      <span class="mx-prog-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.2.1 &bull; M1 &rarr; M3 &rarr; M4</span>\n'
         '      <span id="timeMilestone" class="badge b-warn">LOCKED_24H</span>\n'
         '      <span id="timeBarTxt" class="mx-prog-txt">0.00h / 168.0h (0.00%) | Pulsos: 0</span>\n'
         '    </div>\n'

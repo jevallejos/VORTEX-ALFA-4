@@ -1,0 +1,27 @@
+"""Offline Anti-IsolatedLiquidation Laboratory V4.3 V2 (72.0h DEV -> 168h Blind EOF Gate)."""
+
+from __future__ import annotations
+
+from .common_antiliq import (
+    CLOSED_VARIANT_CATALOG,
+    DEFAULT_OOS_SPLIT_PULSE,
+    E8,
+    EPISTEMIC_TAGS,
+    FRICTION_BPS_X10,
+    M_CUM_LIVE,
+    M_CUM_RESEARCH,
+    M_CUM_RESEARCH_NEW_V2,
+    M_CUM_RESEARCH_PREV,
+    NEAR_LIQ_10PCT_MAE_BPS,
+    PE_BREAKEVEN_PCT,
+    PRIMARY_FRICTION,
+    SCAR_LOCK_FORBIDDEN_RULES,
+)
+
+__version__ = "4.3.2-dev72h"
+__all__ = [
+    "CLOSED_VARIANT_CATALOG", "DEFAULT_OOS_SPLIT_PULSE", "E8", "EPISTEMIC_TAGS",
+    "FRICTION_BPS_X10", "M_CUM_LIVE", "M_CUM_RESEARCH", "M_CUM_RESEARCH_NEW_V2",
+    "M_CUM_RESEARCH_PREV", "NEAR_LIQ_10PCT_MAE_BPS", "PE_BREAKEVEN_PCT",
+    "PRIMARY_FRICTION", "SCAR_LOCK_FORBIDDEN_RULES", "__version__",
+]

@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4.2 168h Cycle-Flush & Fortress V3 Ablation Engine (24 Symbols, 11 Arms, 4 Tiers = 44 Portfolios, 11 Vaults + market_1m.jsonl)
+Description=VORTEX-ALFA-4.2.1 168h Cycle-Flush & Fortress V3 Ablation Engine (24 Symbols, 11 Arms, 4 Tiers = 44 Portfolios, 11 Vaults + market_1m.jsonl)
 After=network-online.target
 Wants=network-online.target
 

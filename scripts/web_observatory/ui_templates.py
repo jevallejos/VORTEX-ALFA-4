@@ -1,4 +1,4 @@
-"""Standalone offline HTML templates for / (5-tab V4.2 Cycle-Flush & Fortress V3 observatory) and /legacy."""
+"""Standalone offline HTML templates for / (5-tab V4.2.1 Cycle-Flush & Fortress V3 observatory) and /legacy."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _time_progress_bar() -> str:
         '<section class="time-panel" aria-label="Avance temporal piloto 168 horas">\n'
         '  <div class="time-head">\n'
         '    <div class="time-title-row">\n'
-        '      <span class="time-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.2</span>\n'
+        '      <span class="time-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.2.1</span>\n'
         '      <span id="timeMilestone" class="badge b-warn" role="status" aria-live="polite">'
         'LOCKED_24H (esperando datos)</span>\n'
         '    </div>\n'
@@ -77,19 +77,19 @@ def _audit_box() -> str:
 
 
 def render_dashboard_html() -> str:
-    """Return full standalone offline HTML for the 5-tab V4.2 Cycle-Flush & Fortress V3 observatory (/)."""
+    """Return full standalone offline HTML for the 5-tab V4.2.1 Cycle-Flush & Fortress V3 observatory (/)."""
     tier_opts = _options(_DEFAULT_TIERS, "Tier100")
     arm_opts = _options(_ARMS, "M1CycleV1")
     n_arms = len(_ARMS)
     n_tiers = len(_DEFAULT_TIERS)
-    body = f"""{_head("VORTEX-ALFA-4.2 // Observatorio Forense de Ciclos (:8794)")}
+    body = f"""{_head("VORTEX-ALFA-4.2.1 // Observatorio Forense de Ciclos (:8794)")}
 <header class="topbar">
   <div class="brand">
-    <h1>VORTEX-ALFA-4.2 // OBSERVATORIO FORENSE DE CICLOS :8794</h1>
+    <h1>VORTEX-ALFA-4.2.1 // OBSERVATORIO FORENSE DE CICLOS :8794</h1>
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2 | M_cum=329 | t_crit=4.1705</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2.1 | M_cum=329 | t_crit=4.1705</span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>
@@ -165,7 +165,7 @@ def render_dashboard_html() -> str:
       </div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">12</span> Pares V4.2)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M1 &rarr; M3 &rarr; M4)</span></div>
+      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">12</span> Pares V4.2.1)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M1 &rarr; M3 &rarr; M4)</span></div>
       <div class="grid-4" id="diffCards"></div>
     </div>
     <div class="card-sec">
@@ -302,14 +302,14 @@ def render_legacy_html() -> str:
     """Return full standalone offline HTML for the compact /legacy classic view."""
     tier_opts = _options(_DEFAULT_TIERS, "Tier100")
     arm_opts = _options(_ARMS, "M1CycleV1")
-    body = f"""{_head("VORTEX-ALFA-4.2 // Vista Clasica /legacy")}
+    body = f"""{_head("VORTEX-ALFA-4.2.1 // Vista Clasica /legacy")}
 <header class="topbar">
   <div class="brand">
-    <h1>VORTEX-ALFA-4.2 // VISTA CLASICA (/legacy)</h1>
+    <h1>VORTEX-ALFA-4.2.1 // VISTA CLASICA (/legacy)</h1>
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2 | M_cum=329 | t_crit=4.1705</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2.1 | M_cum=329 | t_crit=4.1705</span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>

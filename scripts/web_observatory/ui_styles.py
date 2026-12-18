@@ -1,4 +1,4 @@
-"""CSS design tokens and layout styles for the V4.2 5-tab Cycle-Flush & Fortress V3 and legacy UIs."""
+"""CSS design tokens and layout styles for the V4.2.1 5-tab Cycle-Flush & Fortress V3 and legacy UIs."""
 
 from __future__ import annotations
 
