@@ -155,10 +155,11 @@ pub fn run_paper_live_ablation(args: &[String]) -> Result<String, DomainError> {
             recv_ns,
             ref status,
             ref detail,
+            feeder_rss_kib,
             ..
         } = ev
         {
-            runner.record_feeder_status(recv_ns, status, detail)?;
+            runner.record_feeder_status_rss(recv_ns, status, detail, feeder_rss_kib)?;
         } else {
             let mut on_trade = |tr: &ClosedTradeRecord| -> Result<(), DomainError> {
                 if let Some(tw) = trades_writer.as_mut() {

@@ -75,6 +75,8 @@ fn ev_book(t: i64, sym: &str, bid: i64, ask: i64, bq: i64, aq: i64) -> LiveEvent
         symbol: sym.into(),
         bids: vec![[bid, bq], [bid - d, bq]],
         asks: vec![[ask, aq], [ask + d, aq]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     }
 }
 

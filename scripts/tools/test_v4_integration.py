@@ -15,6 +15,7 @@ Pure Python 3 stdlib (`unittest`). Zero network calls.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 from pathlib import Path
@@ -31,8 +32,10 @@ sys.dont_write_bytecode = True
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+TOOLS_DIR = Path(__file__).resolve().parent
+for _path in (SCRIPTS_DIR, TOOLS_DIR):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 import live_feeder_bybit as feeder  # noqa: E402
 import vortex_alfa4_telegram as tg  # noqa: E402
@@ -944,6 +947,373 @@ class TestV4Integration(unittest.TestCase):
                 self.assertEqual(echo_zero, [], msg=f"echo_zero queue_abort found in {vdir_name}")
                 total_post_close += len(pc_ev)
             self.assertEqual(total_post_close, 0, msg="expected 0 post_close_update with --no-post-close-telemetry")
+
+    def test_eng03_orderbook_seq_gap_disorder_and_resync(self) -> None:
+        syms = feeder.resolve_symbols("v4")
+        sym_set = frozenset(syms)
+        books = {s: feeder.OrderBookState() for s in syms}
+        out = CapturingStdout()
+        health = feeder.FeederHealth()
+
+        need_resync = feeder.handle_bybit_orderbook(
+            {
+                "type": "snapshot",
+                "ts": 1000,
+                "data": {
+                    "s": "SOLUSDT",
+                    "u": 1,
+                    "seq": 100,
+                    "b": [["100.00", "10.0"]],
+                    "a": [["100.10", "10.0"]],
+                },
+            },
+            1_000_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertFalse(need_resync)
+        book = books["SOLUSDT"]
+        self.assertTrue(book.initialized)
+        self.assertFalse(book.needs_resync)
+        self.assertEqual(book.last_u, 1)
+        self.assertEqual(book.last_seq, 100)
+        self.assertEqual(len(out.events), 1)
+        self.assertEqual(health.book_resyncs, 0)
+
+        # Delta with u gap (u=3 != 1+1) triggers resync
+        need_resync = feeder.handle_bybit_orderbook(
+            {
+                "type": "delta",
+                "ts": 1100,
+                "data": {
+                    "s": "SOLUSDT",
+                    "u": 3,
+                    "seq": 101,
+                    "b": [["100.00", "15.0"]],
+                    "a": [],
+                },
+            },
+            1_100_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertTrue(need_resync)
+        self.assertTrue(book.needs_resync)
+        self.assertFalse(book.initialized)
+        self.assertEqual(health.book_resyncs, 1)
+        self.assertEqual(len(out.events), 1)
+
+        # Subsequent delta u=4 is ignored until a fresh snapshot restores emission
+        need_resync = feeder.handle_bybit_orderbook(
+            {
+                "type": "delta",
+                "ts": 1200,
+                "data": {
+                    "s": "SOLUSDT",
+                    "u": 4,
+                    "seq": 102,
+                    "b": [["100.00", "20.0"]],
+                    "a": [],
+                },
+            },
+            1_200_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertFalse(need_resync)
+        self.assertTrue(book.needs_resync)
+        self.assertFalse(book.initialized)
+        self.assertEqual(len(out.events), 1)
+
+        # Fresh snapshot restores normal emission
+        need_resync = feeder.handle_bybit_orderbook(
+            {
+                "type": "snapshot",
+                "ts": 1300,
+                "data": {
+                    "s": "SOLUSDT",
+                    "u": 10,
+                    "seq": 200,
+                    "b": [["100.00", "12.0"]],
+                    "a": [["100.10", "12.0"]],
+                },
+            },
+            1_300_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertFalse(need_resync)
+        self.assertTrue(book.initialized)
+        self.assertFalse(book.needs_resync)
+        self.assertEqual(len(out.events), 2)
+
+        # Disordered seq (seq <= last_seq) also triggers resync
+        need_resync = feeder.handle_bybit_orderbook(
+            {
+                "type": "delta",
+                "ts": 1400,
+                "data": {
+                    "s": "SOLUSDT",
+                    "u": 11,
+                    "seq": 200,
+                    "b": [["100.00", "14.0"]],
+                    "a": [],
+                },
+            },
+            1_400_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertTrue(need_resync)
+        self.assertTrue(book.needs_resync)
+        self.assertFalse(book.initialized)
+        self.assertEqual(health.book_resyncs, 2)
+        self.assertEqual(len(out.events), 2)
+
+    def test_eng03_crossed_book_auto_resync_and_outer_pruning(self) -> None:
+        top5_src = inspect.getsource(feeder.OrderBookState.top5)
+        self.assertNotIn("sorted(", top5_src)
+
+        syms = feeder.resolve_symbols("v4")
+        sym_set = frozenset(syms)
+        books = {s: feeder.OrderBookState() for s in syms}
+        out = CapturingStdout()
+        health = feeder.FeederHealth()
+
+        # 80 bid levels (100.01..100.80) & 80 ask levels (101.01..101.80)
+        bids_80 = [[f"{100 + i / 100:.2f}", "1.0"] for i in range(1, 81)]
+        asks_80 = [[f"{101 + i / 100:.2f}", "2.0"] for i in range(1, 81)]
+        need_resync = feeder.handle_bybit_orderbook(
+            {
+                "type": "snapshot",
+                "ts": 2000,
+                "data": {
+                    "s": "SOLUSDT",
+                    "u": 1,
+                    "seq": 100,
+                    "b": bids_80,
+                    "a": asks_80,
+                },
+            },
+            2_000_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertFalse(need_resync)
+        book = books["SOLUSDT"]
+        self.assertEqual(book.top_n, 50)
+        self.assertEqual(len(book.bids), 50)
+        self.assertEqual(len(book.asks), 50)
+        expected_bids = {int(round((100 + i / 100) * E8)) for i in range(31, 81)}
+        expected_asks = {int(round((101 + i / 100) * E8)) for i in range(1, 51)}
+        self.assertEqual(set(book.bids.keys()), expected_bids)
+        self.assertEqual(set(book.asks.keys()), expected_asks)
+
+        ev0 = out.events[0]
+        self.assertEqual(
+            ev0["bids"],
+            [[int(round((100 + i / 100) * E8)), E8] for i in range(80, 75, -1)],
+        )
+        self.assertEqual(
+            ev0["asks"],
+            [[int(round((101 + i / 100) * E8)), 2 * E8] for i in range(1, 6)],
+        )
+
+        # Delta crossing best_bid >= best_ask triggers auto-resync
+        need_resync = feeder.handle_bybit_orderbook(
+            {
+                "type": "delta",
+                "ts": 2100,
+                "data": {
+                    "s": "SOLUSDT",
+                    "u": 2,
+                    "seq": 101,
+                    "b": [["101.05", "5.0"]],
+                    "a": [],
+                },
+            },
+            2_100_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertTrue(need_resync)
+        self.assertTrue(book.needs_resync)
+        self.assertFalse(book.initialized)
+        self.assertEqual(health.book_resyncs, 1)
+        self.assertEqual(len(out.events), 1)
+
+    def test_bv01_l5_notional_sums_and_bv06_feeder_rss_kib(self) -> None:
+        syms = feeder.resolve_symbols("v4")
+        sym_set = frozenset(syms)
+        books = {s: feeder.OrderBookState() for s in syms}
+        out = CapturingStdout()
+        health = feeder.FeederHealth()
+
+        # 7 bid & 7 ask levels (deliberately unsorted)
+        bids_in = [
+            ["99.50", "10.0"],
+            ["100.00", "2.0"],
+            ["99.80", "4.0"],
+            ["99.90", "3.0"],
+            ["99.60", "6.0"],
+            ["99.70", "5.0"],
+            ["99.40", "20.0"],
+        ]
+        asks_in = [
+            ["100.60", "12.0"],
+            ["100.10", "1.5"],
+            ["100.30", "3.5"],
+            ["100.20", "2.5"],
+            ["100.50", "5.5"],
+            ["100.40", "4.5"],
+            ["100.70", "20.0"],
+        ]
+        need_resync = feeder.handle_bybit_orderbook(
+            {
+                "type": "snapshot",
+                "ts": 3000,
+                "data": {"s": "SOLUSDT", "u": 1, "seq": 10, "b": bids_in, "a": asks_in},
+            },
+            3_000_000_000,
+            books,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertFalse(need_resync)
+        self.assertEqual(len(out.events), 1)
+        ev_book = out.events[0]
+        self.assertEqual(ev_book["type"], "BookL2")
+        self.assertEqual(len(ev_book["bids"]), 5)
+        self.assertEqual(len(ev_book["asks"]), 5)
+        expected_bid_l5 = sum((p * q) // E8 for p, q in ev_book["bids"])
+        expected_ask_l5 = sum((p * q) // E8 for p, q in ev_book["asks"])
+        self.assertEqual(ev_book["bid_l5_e8"], expected_bid_l5)
+        self.assertEqual(ev_book["ask_l5_e8"], expected_ask_l5)
+        self.assertGreater(expected_bid_l5, 0)
+        self.assertGreater(expected_ask_l5, 0)
+
+        rss_out = CapturingStdout()
+        for idx, status in enumerate(("STARTUP", "HEALTH", "RSS_15M", "SHUTDOWN")):
+            ok = feeder.emit_feeder_status(rss_out, status, f"probe={status}", recv_ns=(10 + idx) * 1_000_000_000)
+            self.assertTrue(ok)
+        self.assertEqual([e["status"] for e in rss_out.events], ["STARTUP", "HEALTH", "RSS_15M", "SHUTDOWN"])
+        for e in rss_out.events:
+            self.assertIn("feeder_rss_kib", e)
+            self.assertIsInstance(e["feeder_rss_kib"], int)
+            self.assertNotIsInstance(e["feeder_rss_kib"], bool)
+            self.assertGreaterEqual(e["feeder_rss_kib"], 0)
+
+        # Verify feeder BookL2(L5) and feeder_status(feeder_rss_kib) deserialize cleanly in release binary E2E
+        bin_path = _release_binary()
+        with tempfile.TemporaryDirectory(prefix="va4_bv01_bv06_") as tmp:
+            tdir = Path(tmp)
+            tape_p = tdir / "tape_bv01_bv06.ndjson"
+            vault_dir = tdir / "vault"
+            sum_p = tdir / "summary.json"
+            out_p = tdir / "out.jsonl"
+            tape = [
+                {
+                    "type": "Spec",
+                    "recv_ns": 1,
+                    "exch_ns": 1,
+                    "symbol": "BTCUSDT",
+                    "tick_size_e8": 10_000_000,
+                    "qty_step_e8": 100_000,
+                    "min_order_qty_e8": 100_000,
+                    "min_notional_e8": 5 * E8,
+                    "funding_interval_mins": 480,
+                },
+                {
+                    "type": "Spec",
+                    "recv_ns": 2,
+                    "exch_ns": 2,
+                    "symbol": "SOLUSDT",
+                    "tick_size_e8": 100_000,
+                    "qty_step_e8": 10_000_000,
+                    "min_order_qty_e8": 10_000_000,
+                    "min_notional_e8": 5 * E8,
+                    "funding_interval_mins": 480,
+                },
+                ev_book,
+                {**rss_out.events[2], "feeder_rss_kib": 54321},
+                {
+                    "type": "BookL2",
+                    "recv_ns": 65_000_000_000,
+                    "exch_ns": 65_000_000_000,
+                    "symbol": "BTCUSDT",
+                    "bids": [[50_000 * E8, E8]],
+                    "asks": [[50_001 * E8, E8]],
+                    "bid_l5_e8": 50_000 * E8,
+                    "ask_l5_e8": 50_001 * E8,
+                },
+            ]
+            tape_p.write_text(
+                "\n".join(json.dumps(ev, separators=(",", ":"), ensure_ascii=True) for ev in tape) + "\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    str(bin_path),
+                    "paper-live-ablation",
+                    "--input",
+                    str(tape_p),
+                    "--rtt-ms",
+                    "0.0",
+                    "--pulse-secs",
+                    "60",
+                    "--tiers",
+                    "100",
+                    "--vault-dir",
+                    str(vault_dir),
+                    "--out-jsonl",
+                    str(out_p),
+                    "--summary-json",
+                    str(sum_p),
+                    "--no-post-close-telemetry",
+                ],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=f"stderr={proc.stderr}")
+            summary = json.loads(sum_p.read_text(encoding="utf-8"))
+            self.assertEqual(summary["malformed_lines"], 0)
+            mkt_rows = [
+                json.loads(ln)
+                for ln in (vault_dir / "market_1m.jsonl").read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
+            self.assertGreaterEqual(len(mkt_rows), 1)
+            sol_row = next(s for s in mkt_rows[0]["symbols"] if s["symbol"] == "SOLUSDT")
+            self.assertEqual(sol_row["min_bid_l5_e8"], expected_bid_l5)
+            self.assertEqual(sol_row["min_ask_l5_e8"], expected_ask_l5)
+
+            m4_evs = [
+                json.loads(ln)
+                for ln in (vault_dir / "M4_Ref" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
+            rss_evs = [e for e in m4_evs if e.get("event_type") == "feeder_status" and e.get("status") == "RSS_15M"]
+            self.assertEqual(len(rss_evs), 1)
+            self.assertEqual(rss_evs[0]["feeder_rss_kib"], 54321)
+            self.assertIn("engine_rss_kib", rss_evs[0])
 
 
 if __name__ == "__main__":

@@ -8,12 +8,13 @@ pub const BIT_HAS_NON_STUB: u8 = 1 << 0;
 pub const BIT_HAS_30M_SNAP: u8 = 1 << 1;
 pub const BIT_HAS_BE_TOUCH: u8 = 1 << 2;
 pub const BIT_NEAR_LIQ_10PCT: u8 = 1 << 3;
+pub const BIT_FAST_DD_500BP: u8 = 1 << 4;
 pub const THIRTY_MIN_NS: i64 = 1_800_000_000_000;
 pub const LADDER_SEC_UNSET: u32 = u32::MAX;
 pub const LADDER_REC_UNSET: i32 = i32::MIN;
 pub const MAE_STEP_200_BPS: f64 = 200.0;
 pub const MAE_STEP_500_BPS: f64 = 500.0;
-pub const MAE_STEP_945_BPS: f64 = 944.5;
+pub const MAE_STEP_945_BPS: f64 = crate::domain::signals::ablation_types::NEAR_LIQ_10PCT_MAE_BPS;
 pub const MAE_STEP_1500_BPS: f64 = 1500.0;
 
 const fn default_sec_unset() -> u32 {
@@ -23,7 +24,7 @@ const fn default_rec_unset() -> i32 {
     LADDER_REC_UNSET
 }
 
-/// Fixed-size zero-allocation intra-trade trajectory state (48 B `Copy`).
+/// Fixed-size zero-allocation intra-trade trajectory state (64 B `Copy`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TradeTrajectory5 {
@@ -41,6 +42,12 @@ pub struct TradeTrajectory5 {
     pub sec_to_mae_1500_bp: u32,
     #[serde(default = "default_rec_unset")]
     pub best_recovery_after_500bp_bps: i32,
+    #[serde(default = "default_sec_unset")]
+    pub age_at_max_mae_s: u32,
+    #[serde(default = "default_rec_unset")]
+    pub best_upnl_after_200bp_bps: i32,
+    #[serde(skip, default)]
+    max_mae_f32_bits: u32,
     pub open_slots_same_side_at_entry: u16,
     pub flags: u8,
 }
@@ -105,6 +112,9 @@ impl TradeTrajectory5 {
             sec_to_mae_945_bp: LADDER_SEC_UNSET,
             sec_to_mae_1500_bp: LADDER_SEC_UNSET,
             best_recovery_after_500bp_bps: LADDER_REC_UNSET,
+            age_at_max_mae_s: LADDER_SEC_UNSET,
+            best_upnl_after_200bp_bps: LADDER_REC_UNSET,
+            max_mae_f32_bits: 0,
             open_slots_same_side_at_entry: 0,
             flags: 0,
         }
@@ -134,13 +144,15 @@ impl TradeTrajectory5 {
             return;
         }
         let mae = (-ret_f64).max(0.0);
+        let ret_i32 = (diff.saturating_mul(10_000) / i128::from(epx))
+            .clamp(i128::from(i32::MIN + 1), i128::from(i32::MAX)) as i32;
+        let was_crossed_200 = self.sec_to_mae_200_bp != LADDER_SEC_UNSET;
         let was_crossed_500 = self.sec_to_mae_500_bp != LADDER_SEC_UNSET;
-        if was_crossed_500 {
-            let ret_i32 = (diff.saturating_mul(10_000) / i128::from(epx))
-                .clamp(i128::from(i32::MIN + 1), i128::from(i32::MAX))
-                as i32;
-            let cur = &mut self.best_recovery_after_500bp_bps;
-            if *cur == LADDER_REC_UNSET || ret_i32 > *cur {
+        for (crossed, cur) in [
+            (was_crossed_200, &mut self.best_upnl_after_200bp_bps),
+            (was_crossed_500, &mut self.best_recovery_after_500bp_bps),
+        ] {
+            if crossed && (*cur == LADDER_REC_UNSET || ret_i32 > *cur) {
                 *cur = ret_i32;
             }
         }
@@ -149,6 +161,11 @@ impl TradeTrajectory5 {
             .max(0)
             .div_euclid(1_000_000_000)
             .min(i64::from(LADDER_SEC_UNSET - 1)) as u32;
+        let mae_f32 = mae as f32;
+        if mae_f32.is_finite() && mae_f32 > 0.0 && mae_f32 > f32::from_bits(self.max_mae_f32_bits) {
+            self.max_mae_f32_bits = mae_f32.to_bits();
+            self.age_at_max_mae_s = sec;
+        }
         for (slot, thresh) in [
             (&mut self.sec_to_mae_200_bp, MAE_STEP_200_BPS),
             (&mut self.sec_to_mae_500_bp, MAE_STEP_500_BPS),
@@ -245,11 +262,30 @@ impl TradeTrajectory5 {
         }
     }
     #[must_use]
+    pub const fn age_at_max_mae_s(&self) -> Option<u32> {
+        opt_sec(self.age_at_max_mae_s)
+    }
+    #[must_use]
+    pub const fn best_upnl_after_200bp_bps(&self) -> Option<i32> {
+        if self.best_upnl_after_200bp_bps == LADDER_REC_UNSET {
+            None
+        } else {
+            Some(self.best_upnl_after_200bp_bps)
+        }
+    }
+    #[must_use]
     pub const fn near_liq_10pct_fired(&self) -> bool {
         (self.flags & BIT_NEAR_LIQ_10PCT) != 0
     }
     pub fn mark_near_liq_10pct_fired(&mut self) {
         self.flags |= BIT_NEAR_LIQ_10PCT;
+    }
+    #[must_use]
+    pub const fn fast_dd_500bp_fired(&self) -> bool {
+        (self.flags & BIT_FAST_DD_500BP) != 0
+    }
+    pub fn mark_fast_dd_500bp_fired(&mut self) {
+        self.flags |= BIT_FAST_DD_500BP;
     }
 }
 

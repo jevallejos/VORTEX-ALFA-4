@@ -78,6 +78,8 @@ fn ev_book(t: i64, sym: &str, bid: i64, ask: i64, bq: i64, aq: i64) -> LiveEvent
         symbol: sym.into(),
         bids: vec![[bid, bq]],
         asks: vec![[ask, aq]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     }
 }
 fn ev_trade(t: i64, sym: &str, side: Side, px: i64, qty: i64) -> LiveEvent {
@@ -227,8 +229,8 @@ fn read_jsonl<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, Box
 fn test_market_1m_slot_size_le_96_ohlc_min_l1_depth_and_carryover() -> TestResult {
     let slot_sz = std::mem::size_of::<MarketBar1mSlot>();
     check(
-        slot_sz <= 224 && slot_sz == 208,
-        &format!("MarketBar1mSlot size must be <= 224 (208), got {slot_sz}"),
+        slot_sz <= 256 && slot_sz == 240,
+        &format!("MarketBar1mSlot size must be <= 256 (240), got {slot_sz}"),
     )?;
 
     let mut tr = MarketBar1mTracker::new();
@@ -351,8 +353,8 @@ fn test_market_1m_slot_size_le_96_ohlc_min_l1_depth_and_carryover() -> TestResul
 fn test_trade_trajectory_5_size_le_40_stub_to_nonstub_30m_snap_and_be_touch() -> TestResult {
     let sz = std::mem::size_of::<TradeTrajectory5>();
     check(
-        sz <= 64 && sz == 48,
-        &format!("TradeTrajectory5 size must be <= 64 (48), got {sz}"),
+        sz <= 64,
+        &format!("TradeTrajectory5 size must be <= 64, got {sz}"),
     )?;
 
     // (a) Close < 30m leaves 30m snap and BE touch None

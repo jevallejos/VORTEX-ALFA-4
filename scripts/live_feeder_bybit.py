@@ -3,8 +3,9 @@
 
 Emits deterministic UTF-8 LF NDJSON events on stdout:
   1. Spec (24 V4 symbols by default or 13 V1.2 symbols from Bybit REST instruments-info, flushed first)
-  2. BookL2, Trade, FundingTick (Bybit Linear WS v5)
+  2. BookL2 (with top-5 L1-L5 notional sums), Trade, FundingTick (Bybit Linear WS v5)
   3. OracleBbo, OracleTrade (Binance Futures WS)
+  4. feeder_status (STARTUP, HEALTH, RSS_15M, RECONNECT, SHUTDOWN with feeder_rss_kib)
 
 Zero third-party imports. Zero API keys. Strictly read-only public market data.
 """
@@ -17,10 +18,15 @@ import base64
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
+import heapq
 import json
 import math
 import os
 import re
+try:
+    import resource as _resource
+except ImportError:
+    _resource = None
 import signal
 import socket
 import ssl
@@ -78,7 +84,7 @@ SYMBOL_SET: frozenset[str] = frozenset(ALL_SYMBOLS)
 
 E8_SCALE = Decimal("100000000")
 DEFAULT_MIN_NOTIONAL_E8 = 5 * 100_000_000
-USER_AGENT = "VORTEX-ALFA-4/4.2.1-LiveFeeder"
+USER_AGENT = "VORTEX-ALFA-4/4.3-LiveFeeder"
 
 BYBIT_REST_URL = "https://api.bybit.com/v5/market/instruments-info"
 BYBIT_WS_URL = "wss://stream.bybit.com/v5/public/linear"
@@ -93,6 +99,8 @@ WS_READ_TIMEOUT_S = 60.0
 BYBIT_SUBSCRIBE_CHUNK_SIZE = 10
 BYBIT_SUBSCRIBE_DELAY_S = 0.05
 FUNDING_THROTTLE_NS = 1_000_000_000
+ORDERBOOK_MAX_LEVELS = 50
+RSS_STATUS_INTERVAL_S = 900.0
 _SYMBOL_RE = re.compile(r"^[A-Z0-9]+$")
 
 
@@ -224,6 +232,17 @@ def pos_int(value: object) -> int | None:
     return ival if ival > 0 else None
 
 
+def _opt_nonneg_int(value: object) -> int | None:
+    """Parse non-negative integer (ignoring bools and floats)."""
+    if value is None or isinstance(value, (bool, float)):
+        return None
+    try:
+        ival = int(value)
+    except (ValueError, TypeError):
+        return None
+    return ival if ival >= 0 else None
+
+
 @dataclass
 class FeederHealth:
     start_mono: float = field(default_factory=time.monotonic)
@@ -236,6 +255,7 @@ class FeederHealth:
     reconnect_bybit: int = 0
     reconnect_binance_bbo: int = 0
     reconnect_binance_trade: int = 0
+    book_resyncs: int = 0
 
     def format_line(self) -> str:
         elapsed = max(0.0, time.monotonic() - self.start_mono)
@@ -249,7 +269,8 @@ class FeederHealth:
             f"binance_trade={self.binance_trade} "
             f"reconnects=(bybit:{self.reconnect_bybit},"
             f"binance_bbo:{self.reconnect_binance_bbo},"
-            f"binance_trade:{self.reconnect_binance_trade})"
+            f"binance_trade:{self.reconnect_binance_trade}) "
+            f"book_resyncs={self.book_resyncs}"
         )
 
 
@@ -258,11 +279,18 @@ class OrderBookState:
     bids: dict[int, int] = field(default_factory=dict)
     asks: dict[int, int] = field(default_factory=dict)
     initialized: bool = False
+    last_u: int | None = None
+    last_seq: int | None = None
+    top_n: int = ORDERBOOK_MAX_LEVELS
+    needs_resync: bool = False
 
     def reset(self) -> None:
         self.bids.clear()
         self.asks.clear()
         self.initialized = False
+        self.last_u = None
+        self.last_seq = None
+        self.needs_resync = False
 
     def apply_levels(
         self, levels: object, side_map: dict[int, int]
@@ -281,24 +309,32 @@ class OrderBookState:
             else:
                 side_map[price_e8] = qty_e8
 
+    def prune_outer_levels(self) -> None:
+        if len(self.bids) > self.top_n:
+            self.bids = dict(
+                heapq.nlargest(
+                    self.top_n, self.bids.items(), key=lambda kv: kv[0]
+                )
+            )
+        if len(self.asks) > self.top_n:
+            self.asks = dict(
+                heapq.nsmallest(
+                    self.top_n, self.asks.items(), key=lambda kv: kv[0]
+                )
+            )
+
     def top5(self) -> tuple[list[list[int]], list[list[int]]] | None:
         if not self.initialized or not self.bids or not self.asks:
             return None
-        top_bids = [
-            [p, q]
-            for p, q in sorted(
-                self.bids.items(), key=lambda kv: kv[0], reverse=True
-            )[:5]
-        ]
-        top_asks = [
-            [p, q]
-            for p, q in sorted(self.asks.items(), key=lambda kv: kv[0])[:5]
-        ]
+        top_bids = heapq.nlargest(5, self.bids.items(), key=lambda kv: kv[0])
+        top_asks = heapq.nsmallest(5, self.asks.items(), key=lambda kv: kv[0])
         if not top_bids or not top_asks:
             return None
         if top_bids[0][0] >= top_asks[0][0]:
+            self.reset()
+            self.needs_resync = True
             return None
-        return top_bids, top_asks
+        return [[p, q] for p, q in top_bids], [[p, q] for p, q in top_asks]
 
 
 @dataclass
@@ -353,6 +389,28 @@ class NdjsonStdout:
             self._stop_event.set()
 
 
+def read_feeder_rss_kib() -> int:
+    """Return current process resident set size in KiB (0 on Windows or errors)."""
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/self/statm", "r", encoding="ascii") as fh:
+                parts = fh.read().split()
+            if len(parts) >= 2:
+                pages = int(parts[1])
+                page_kib = max(1, os.sysconf("SC_PAGE_SIZE") // 1024)
+                return max(0, pages * page_kib)
+        except (OSError, ValueError, AttributeError):
+            pass
+    if os.name == "posix" and _resource is not None:
+        try:
+            return max(
+                0, int(_resource.getrusage(_resource.RUSAGE_SELF).ru_maxrss)
+            )
+        except (OSError, ValueError, AttributeError):
+            return 0
+    return 0
+
+
 def emit_feeder_status(
     out: NdjsonStdout,
     status: str,
@@ -367,6 +425,7 @@ def emit_feeder_status(
             "exch_ns": ts,
             "status": status,
             "detail": detail,
+            "feeder_rss_kib": read_feeder_rss_kib(),
         }
     )
 
@@ -712,35 +771,64 @@ def handle_bybit_orderbook(
     out: NdjsonStdout,
     health: FeederHealth,
     symbol_set: frozenset[str] | None = None,
-) -> None:
+) -> bool:
     active_set = SYMBOL_SET if symbol_set is None else symbol_set
     data = msg.get("data")
     if not isinstance(data, dict):
-        return
+        return False
     sym = data.get("s")
     if not isinstance(sym, str) or sym not in active_set:
-        return
+        return False
     book = books.get(sym)
     if book is None:
-        return
+        return False
     msg_type = msg.get("type")
-    if msg_type == "snapshot" or data.get("u") == 1:
+    u_val = _opt_nonneg_int(data.get("u"))
+    seq_val = _opt_nonneg_int(data.get("seq"))
+    if msg_type == "snapshot" or u_val == 1:
         book.reset()
         book.apply_levels(data.get("b"), book.bids)
         book.apply_levels(data.get("a"), book.asks)
+        book.prune_outer_levels()
+        book.last_u = u_val
+        book.last_seq = seq_val
         book.initialized = True
+        book.needs_resync = False
     elif msg_type == "delta":
-        if not book.initialized:
-            return
+        if not book.initialized or book.needs_resync:
+            return False
+        if (
+            u_val is not None
+            and book.last_u is not None
+            and u_val != book.last_u + 1
+        ) or (
+            seq_val is not None
+            and book.last_seq is not None
+            and seq_val <= book.last_seq
+        ):
+            book.reset()
+            book.needs_resync = True
+            health.book_resyncs += 1
+            return True
         book.apply_levels(data.get("b"), book.bids)
         book.apply_levels(data.get("a"), book.asks)
+        book.prune_outer_levels()
+        if u_val is not None:
+            book.last_u = u_val
+        if seq_val is not None:
+            book.last_seq = seq_val
     else:
-        return
+        return False
 
     top = book.top5()
     if top is None:
-        return
+        if book.needs_resync:
+            health.book_resyncs += 1
+            return True
+        return False
     top_bids, top_asks = top
+    bid_l5_e8 = sum((p * q) // 100_000_000 for p, q in top_bids)
+    ask_l5_e8 = sum((p * q) // 100_000_000 for p, q in top_asks)
     exch_ns = ms_to_ns(msg.get("cts") or msg.get("ts"), recv_ns)
     ok = out.emit(
         {
@@ -750,10 +838,13 @@ def handle_bybit_orderbook(
             "symbol": sym,
             "bids": top_bids,
             "asks": top_asks,
+            "bid_l5_e8": bid_l5_e8,
+            "ask_l5_e8": ask_l5_e8,
         }
     )
     if ok:
         health.bybit_book += 1
+    return False
 
 
 def handle_bybit_trades(
@@ -1151,9 +1242,39 @@ async def run_bybit_feed(
                 if not isinstance(topic, str):
                     continue
                 if topic.startswith("orderbook.50."):
-                    handle_bybit_orderbook(
+                    if handle_bybit_orderbook(
                         msg, recv_ns, books, out, health, symbol_set=active_set
-                    )
+                    ):
+                        data_obj = msg.get("data")
+                        raw_sym = (
+                            data_obj.get("s")
+                            if isinstance(data_obj, dict)
+                            else None
+                        )
+                        sym = (
+                            raw_sym
+                            if isinstance(raw_sym, str)
+                            else topic[len("orderbook.50.") :]
+                        )
+                        if sym in active_set:
+                            ob_topic = f"orderbook.50.{sym}"
+                            await ws.send_text(
+                                json.dumps(
+                                    {"op": "unsubscribe", "args": [ob_topic]},
+                                    separators=(",", ":"),
+                                )
+                            )
+                            await ws.send_text(
+                                json.dumps(
+                                    {"op": "subscribe", "args": [ob_topic]},
+                                    separators=(",", ":"),
+                                )
+                            )
+                            print(
+                                f"[feeder warn] bybit orderbook resync symbol={sym} resyncs={health.book_resyncs}",
+                                file=sys.stderr,
+                                flush=True,
+                            )
                 elif topic.startswith("publicTrade."):
                     handle_bybit_trades(
                         msg, recv_ns, out, health, symbol_set=active_set
@@ -1312,6 +1433,23 @@ async def run_health_logger(
             emit_feeder_status(out, "HEALTH", line)
 
 
+async def run_rss_logger(
+    stop_event: asyncio.Event,
+    health: FeederHealth,
+    out: NdjsonStdout,
+    emit_status: bool,
+    interval_s: float = RSS_STATUS_INTERVAL_S,
+) -> None:
+    if not emit_status or interval_s <= 0.0:
+        return
+    while not stop_event.is_set():
+        if await wait_stop_or_backoff(stop_event, interval_s):
+            break
+        if out.broken_pipe:
+            break
+        emit_feeder_status(out, "RSS_15M", health.format_line())
+
+
 async def run_deadline(stop_event: asyncio.Event, max_secs: float) -> None:
     if max_secs <= 0.0:
         return
@@ -1342,6 +1480,16 @@ async def async_main(args: argparse.Namespace) -> int:
     if out.broken_pipe:
         return 0
 
+    emit_status = not getattr(args, "no_feeder_status", False)
+    if emit_status:
+        emit_feeder_status(
+            out,
+            "STARTUP",
+            f"specs={health.specs} symbols={len(active_symbols)}",
+        )
+        if out.broken_pipe:
+            return 0
+
     loop = asyncio.get_running_loop()
 
     def _on_sig(_signum: int, _frame: object) -> None:
@@ -1355,7 +1503,6 @@ async def async_main(args: argparse.Namespace) -> int:
             except (ValueError, OSError):
                 pass
 
-    emit_status = not getattr(args, "no_feeder_status", False)
     ssl_ctx = ssl.create_default_context()
     tasks = [
         asyncio.create_task(
@@ -1407,6 +1554,12 @@ async def async_main(args: argparse.Namespace) -> int:
             )
         ),
     ]
+    if emit_status:
+        tasks.append(
+            asyncio.create_task(
+                run_rss_logger(stop_event, health, out, emit_status)
+            )
+        )
     if args.max_secs > 0.0:
         tasks.append(
             asyncio.create_task(run_deadline(stop_event, args.max_secs))
@@ -1419,6 +1572,8 @@ async def async_main(args: argparse.Namespace) -> int:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if emit_status and not out.broken_pipe:
+            emit_feeder_status(out, "SHUTDOWN", health.format_line())
         print(health.format_line(), file=sys.stderr, flush=True)
 
     return 0
@@ -1466,6 +1621,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    if sys.platform == "win32" and hasattr(
+        asyncio, "WindowsSelectorEventLoopPolicy"
+    ):
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     try:
         return asyncio.run(async_main(args))
     except KeyboardInterrupt:

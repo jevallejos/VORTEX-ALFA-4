@@ -1061,7 +1061,8 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 | VaultEventRecord::PostCloseUpdate { .. }
                 | VaultEventRecord::SlotVetoSignal { .. }
                 | VaultEventRecord::FlightBlackbox60s(_)
-                | VaultEventRecord::ShieldVetoSignal(_) => {}
+                | VaultEventRecord::ShieldVetoSignal(_)
+                | VaultEventRecord::PostTpFirstHit60s(_) => {}
             }
         }
         check(

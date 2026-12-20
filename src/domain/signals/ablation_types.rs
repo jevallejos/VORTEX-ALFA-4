@@ -29,7 +29,8 @@ pub const LEVERAGE_X: i128 = 5;
 pub const CLIP_NUM: i128 = 21;
 pub const CLIP_DEN: i128 = 64;
 pub const LIQUIDATION_ADVERSE_BPS: f64 = -1944.5;
-
+pub const NEAR_LIQ_10PCT_MAE_BPS: f64 = 944.5;
+pub const PRUNE_EMERGENCY_MAE_BPS: f64 = NEAR_LIQ_10PCT_MAE_BPS;
 pub fn operable_symbol_index(symbol: &str) -> Option<usize> {
     OPERABLE_SYMBOLS.iter().position(|&s| s == symbol)
 }
@@ -74,12 +75,13 @@ impl CapitalTier {
     pub fn parse_tiers_csv(csv: &str) -> Result<Vec<Self>, DomainError> {
         let mut out = Vec::new();
         for tok in csv.split(',').map(str::trim) {
-            let usd = tok
-                .parse::<u64>()
-                .ok()
-                .filter(|&u| u >= 10)
-                .ok_or_else(|| DomainError::Cli(format!("invalid tier '{tok}' (int >= 10)")))?;
-            let tier = Self::from_usd(usd);
+            let err = || DomainError::Cli(format!("invalid tier '{tok}' (int >= 10)"));
+            let tier = Self::from_usd(
+                tok.parse::<u64>()
+                    .ok()
+                    .filter(|&u| u >= 10)
+                    .ok_or_else(err)?,
+            );
             if out.contains(&tier) {
                 return Err(DomainError::Cli(format!("duplicate tier '{tok}'")));
             }
@@ -110,10 +112,8 @@ impl TryFrom<String> for CapitalTier {
     type Error = String;
     fn try_from(s: String) -> Result<Self, Self::Error> {
         let raw = s.strip_prefix("Tier").unwrap_or(&s);
-        raw.parse::<u64>()
-            .ok()
-            .filter(|&n| n >= 1)
-            .map(Self::from_usd)
+        let u = raw.parse::<u64>().ok().filter(|&n| n >= 1);
+        u.map(Self::from_usd)
             .ok_or_else(|| format!("invalid CapitalTier '{s}'"))
     }
 }
@@ -170,6 +170,10 @@ pub enum LiveEvent {
         symbol: String,
         bids: Vec<[i64; 2]>,
         asks: Vec<[i64; 2]>,
+        #[serde(default, deserialize_with = "de_i128")]
+        bid_l5_e8: i128,
+        #[serde(default, deserialize_with = "de_i128")]
+        ask_l5_e8: i128,
     },
     Trade {
         recv_ns: i64,
@@ -217,6 +221,8 @@ pub enum LiveEvent {
         status: String,
         #[serde(default)]
         detail: String,
+        #[serde(default)]
+        feeder_rss_kib: u64,
     },
 }
 
@@ -233,7 +239,6 @@ impl LiveEvent {
             | Self::FeederStatus { recv_ns, .. } => *recv_ns,
         }
     }
-
     #[must_use]
     pub const fn exch_ns(&self) -> i64 {
         match self {
@@ -244,17 +249,12 @@ impl LiveEvent {
             | Self::OracleBbo { exch_ns, .. }
             | Self::OracleTrade { exch_ns, .. } => *exch_ns,
             Self::FeederStatus {
-                recv_ns, exch_ns, ..
-            } => {
-                if *exch_ns > 0 {
-                    *exch_ns
-                } else {
-                    *recv_ns
-                }
-            }
+                recv_ns: r,
+                exch_ns: e,
+                ..
+            } => [*r, *e][(*e > 0) as usize],
         }
     }
-
     #[must_use]
     pub fn symbol(&self) -> &str {
         match self {
@@ -268,7 +268,6 @@ impl LiveEvent {
         }
     }
 }
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EntrySignal {
     pub symbol: String,
@@ -291,7 +290,6 @@ pub struct EntrySignal {
     pub bid_qty_e8: i64,
     pub ask_qty_e8: i64,
 }
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ArmMetricsSnapshot {
     pub arm: ArmId,

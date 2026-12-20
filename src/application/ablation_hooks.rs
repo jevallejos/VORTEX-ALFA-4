@@ -64,23 +64,29 @@ pub(crate) fn put_order(ff: &mut Fifo, s: &str, o: (Side, i64, i64), ex: ExOpt, 
     };
     ff.submit(WireAction::Place(req), ts.0, ts.1)
 }
-pub(crate) fn tp_set(a: &dyn ArmPolicy, p: &OpenPosition, qe: Qf, rt: Rt<'_>, cx: Cx<'_>) {
-    if let Some(tp) = a.resolve_tp_bps(cx.0, qe.1) {
-        let (fc, q0) = (p.funding_cost_e8, p.qty_e8);
-        let sh = [0, funding_tp_shift_e8(fc, q0)][usize::from(a.funding_indexed_tp())];
-        let tpx = compute_funded_tp_px(p.side, p.entry_px_e8, tp, sh, cx.1, cx.2);
-        let (x, e) = ((opp(p.side), tpx, qe.0), Some((TakeProfitSv, 0)));
-        let oid = put_order(rt.0, &p.symbol, x, e, cx.3);
-        rt.2.on_tp_placed(&p.symbol, cx.3 .0);
-        if a.tp_placement_mode() == Some(UnifiedReplace) {
-            rt.1.insert(p.symbol.clone(), (oid, tp));
-        }
+pub(crate) fn tp_set(
+    a: &dyn ArmPolicy,
+    p: &OpenPosition,
+    qe: Qf,
+    rt: Rt<'_>,
+    cx: Cx<'_>,
+) -> Option<f64> {
+    let tp = a.resolve_tp_bps(cx.0, qe.1)?;
+    let (fc, q0) = (p.funding_cost_e8, p.qty_e8);
+    let sh = [0, funding_tp_shift_e8(fc, q0)][usize::from(a.funding_indexed_tp())];
+    let tpx = compute_funded_tp_px(p.side, p.entry_px_e8, tp, sh, cx.1, cx.2);
+    let (x, e) = ((opp(p.side), tpx, qe.0), Some((TakeProfitSv, 0)));
+    let oid = put_order(rt.0, &p.symbol, x, e, cx.3);
+    rt.2.on_tp_placed(&p.symbol, cx.3 .0);
+    if a.tp_placement_mode() == Some(UnifiedReplace) {
+        rt.1.insert(p.symbol.clone(), (oid, tp));
     }
+    Some(tp)
 }
 fn cancel_and_tp(a: &dyn ArmPolicy, p: &OpenPosition, rt: Rt<'_>, cx: Cx<'_>, ex: Option<f64>) {
     let t = cx.3;
     rt.0.cancel_all_for_symbol(&p.symbol, false, t.0, t.1);
-    tp_set(a, p, (p.qty_e8, ex), rt, cx);
+    let _ = tp_set(a, p, (p.qty_e8, ex), rt, cx);
 }
 pub(crate) fn requote_tp_for_funding(a: &dyn ArmPolicy, p: &OpenPosition, rt: Rt<'_>, cx: Cx<'_>) {
     if let Some(m) = a.tp_placement_mode().filter(|_| a.funding_indexed_tp()) {
@@ -100,7 +106,13 @@ pub(crate) fn on_closed_hardened(policy: &dyn ArmPolicy, fifo: &mut Fifo, sym: &
         fifo.cancel_exits_for_symbol(sym, ts.0, ts.1);
     }
 }
-pub(crate) fn place_entry_tp(a: &dyn ArmPolicy, p: &OpenPosition, fq: i64, rt: Rt<'_>, cx: Cx<'_>) {
+pub(crate) fn place_entry_tp(
+    a: &dyn ArmPolicy,
+    p: &OpenPosition,
+    fq: i64,
+    rt: Rt<'_>,
+    cx: Cx<'_>,
+) -> Option<f64> {
     let (m, t) = (a.tp_placement_mode(), cx.3);
     if m == Some(UnifiedReplace) {
         let prev = rt.1.get(&p.symbol).copied();
@@ -109,9 +121,11 @@ pub(crate) fn place_entry_tp(a: &dyn ArmPolicy, p: &OpenPosition, fq: i64, rt: R
         } else if let Some((id, _)) = prev {
             rt.0.submit(WireAction::Cancel { order_id: id }, t.0, t.1);
         }
-        tp_set(a, p, (p.qty_e8, prev.map(|x| x.1)), rt, cx);
+        tp_set(a, p, (p.qty_e8, prev.map(|x| x.1)), rt, cx)
     } else if m == Some(PerFill) {
-        tp_set(a, p, (fq, None), rt, cx);
+        tp_set(a, p, (fq, None), rt, cx)
+    } else {
+        None
     }
 }
 pub(crate) fn sync_unified_tp_after_partial_exit(

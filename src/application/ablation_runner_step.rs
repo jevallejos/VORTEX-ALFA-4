@@ -24,9 +24,20 @@ impl AblationRunner {
         let st = self.sig_eng.symbol_state(sym);
         let (sg, rho) = st.map_or((0.0, 0.0), |s| (s.sigma_60s_bps(), s.hawkes_rho_at(r)));
         match ev {
-            LiveEvent::BookL2 { bids, asks, .. } => {
+            LiveEvent::BookL2 {
+                bids,
+                asks,
+                bid_l5_e8,
+                ask_l5_e8,
+                ..
+            } => {
                 if let (Some(&[bp, bq]), Some(&[ap, aq])) = (bids.first(), asks.first()) {
-                    v.on_book_l2_sensor(si, r, (bp, bq), (ap, aq), sg, rho);
+                    v.on_book_l2_sensor_l5(
+                        si,
+                        r,
+                        ((bp, bq), (ap, aq), (*bid_l5_e8, *ask_l5_e8)),
+                        (sg, rho),
+                    );
                 }
             }
             LiveEvent::Trade {
@@ -158,15 +169,22 @@ impl AblationRunner {
                 &mut closed,
             )?;
             if let Some(lp) = lpx {
+                let open_tid = arm.forensics.open_trade_id(sym);
                 if let Some(p) = arm.ledger.positions.get_mut(sym) {
                     if !matches!(ev, LiveEvent::BookL2 { .. }) {
                         update_pos_traj_on_mark(p, lp, ts.0);
                     }
                     if let Some(v) = self.vaults.as_mut() {
-                        v.on_near_liq_check(arm_idx, arm.ledger.tier, si, p, lp, ts.0)?;
+                        v.on_near_liq_check((arm_idx, arm.ledger.tier, si, open_tid), p, lp, ts.0)?;
+                        v.on_fast_dd_500bp_check(
+                            (arm_idx, arm.ledger.tier, si, open_tid),
+                            p,
+                            lp,
+                            ts.0,
+                        )?;
                     }
                 }
-                if let Some(rec) = arm.check_isolated_liquidation(sym, lp, ts.0)? {
+                if let Some(rec) = arm.check_isolated_liquidation(sym, lp, ts.0, st)? {
                     arm.on_closed(sym, rec, ts, &mut closed);
                     if arm.policy.cycle_flush_variant().is_some() {
                         arm.pruning.arm_emergency_cooldown(si, ts.0);

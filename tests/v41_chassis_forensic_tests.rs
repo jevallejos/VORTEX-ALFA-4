@@ -92,6 +92,8 @@ fn ev_book(t: i64, sym: &str, bid: i64, ask: i64, bq: i64, aq: i64) -> LiveEvent
         symbol: sym.into(),
         bids: vec![[bid, bq]],
         asks: vec![[ask, aq]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     }
 }
 
@@ -552,6 +554,13 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
             sec_to_mae_945_bp: None,
             sec_to_mae_1500_bp: None,
             best_recovery_after_500bp_bps: None,
+            entry_snap: Default::default(),
+            queue_realism: Default::default(),
+            vetoes_caused_while_open: 0,
+            age_at_max_mae_s: None,
+            best_upnl_after_200bp_bps: None,
+            exit_snap: Default::default(),
+            tp_diag: Default::default(),
         },
         forensics: ClosedTradeForensics {
             close_ts_ns: 1_000 * SEC,

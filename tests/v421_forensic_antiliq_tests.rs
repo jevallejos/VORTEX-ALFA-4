@@ -81,6 +81,8 @@ fn ev_book(t: i64, sym: &str, bid: i64, ask: i64, bq: i64, aq: i64) -> LiveEvent
         symbol: sym.into(),
         bids: vec![[bid, bq]],
         asks: vec![[ask, aq]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     }
 }
 
@@ -1239,16 +1241,24 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
         .iter()
         .filter(|b| b.trigger == FlightTrigger::NearLiq10pct)
         .collect();
+    let fast_dd_bbs: Vec<&&FlightBlackboxRecord> = bbs
+        .iter()
+        .filter(|b| b.trigger == FlightTrigger::FastDd500bp)
+        .collect();
     let liq_bbs: Vec<&&FlightBlackboxRecord> = bbs
         .iter()
         .filter(|b| b.trigger == FlightTrigger::IsolatedLiquidation)
         .collect();
 
     check(
-        near_bbs.len() == 1 && liq_bbs.len() == 1,
+        near_bbs.len() == 4
+            && fast_dd_bbs.len() == 4
+            && liq_bbs.len() == 4
+            && bbs.iter().all(|b| b.trade_id > 0),
         &format!(
-            "expected exactly 1 near_liq_10pct and 1 isolated_liquidation across 4 tiers, got near={} liq={}",
+            "expected 4 near_liq_10pct, 4 fast_dd_500bp, and 4 isolated_liquidation across 4 tiers with trade_id > 0, got near={} fast_dd={} liq={}",
             near_bbs.len(),
+            fast_dd_bbs.len(),
             liq_bbs.len()
         ),
     )?;
@@ -1286,14 +1296,26 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
         .filter(|v| v["event_type"].as_str() == Some("flight_blackbox_60s"))
         .collect();
     check(
-        raw_bbs.len() == 2
+        raw_bbs.len() == 12
             && raw_bbs
                 .iter()
-                .any(|v| v["trigger"].as_str() == Some("near_liq_10pct"))
+                .filter(|v| v["trigger"].as_str() == Some("near_liq_10pct"))
+                .count()
+                == 4
             && raw_bbs
                 .iter()
-                .any(|v| v["trigger"].as_str() == Some("isolated_liquidation")),
-        &format!("raw JSON trigger/event_type mismatch: {raw_bbs:?}"),
+                .filter(|v| v["trigger"].as_str() == Some("fast_dd_500bp"))
+                .count()
+                == 4
+            && raw_bbs
+                .iter()
+                .filter(|v| v["trigger"].as_str() == Some("isolated_liquidation"))
+                .count()
+                == 4
+            && raw_bbs
+                .iter()
+                .all(|v| v["trade_id"].as_u64().is_some_and(|id| id > 0)),
+        &format!("raw JSON trigger/event_type/trade_id mismatch: {raw_bbs:?}"),
     )?;
     Ok(())
 }
@@ -1320,7 +1342,15 @@ fn flight_recorder_out_of_order_ts_and_i128_overflow_zero_panics() -> TestResult
         fr.on_trade(0, bad_ts, Side::Long, (100 * E8, E8), (10.0, 0.5));
         fr.on_funding_tick(0, bad_ts, 100 * E8);
         check(
-            !fr.should_emit(0, 0, Side::Long, FlightTrigger::NearLiq10pct, bad_ts),
+            !fr.should_emit(0, 0, Side::Long, FlightTrigger::NearLiq10pct, bad_ts)
+                && !fr.should_emit_tier(
+                    0,
+                    CapitalTier::tier100(),
+                    0,
+                    Side::Long,
+                    FlightTrigger::NearLiq10pct,
+                    bad_ts,
+                ),
             "bad ts should not emit",
         )?;
     }
@@ -1669,7 +1699,7 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
 
 #[test]
 fn struct_sizes_zero_alloc_compile_and_runtime_assertions() -> TestResult {
-    const _: () = assert!(size_of::<MarketBar1mSlot>() <= 224);
+    const _: () = assert!(size_of::<MarketBar1mSlot>() <= 256);
     const _: () = assert!(size_of::<TradeTrajectory5>() <= 64);
     const _: () = assert!(size_of::<FlightSample1s>() <= 96);
 
@@ -1677,11 +1707,11 @@ fn struct_sizes_zero_alloc_compile_and_runtime_assertions() -> TestResult {
     let sz_traj = size_of::<TradeTrajectory5>();
     let sz_flt = size_of::<FlightSample1s>();
     check(
-        sz_mkt <= 224 && sz_mkt == 208,
+        sz_mkt <= 256 && sz_mkt == 240,
         &format!("MarketBar1mSlot size mismatch: {sz_mkt}"),
     )?;
     check(
-        sz_traj <= 64 && sz_traj == 48,
+        sz_traj <= 64 && sz_traj == 64,
         &format!("TradeTrajectory5 size mismatch: {sz_traj}"),
     )?;
     check(

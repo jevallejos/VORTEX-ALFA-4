@@ -80,6 +80,8 @@ fn ev_book(t: i64, sym: &str, bid: i64, ask: i64, bq: i64, aq: i64) -> LiveEvent
         symbol: sym.into(),
         bids: vec![[bid, bq]],
         asks: vec![[ask, aq]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     }
 }
 
@@ -162,6 +164,8 @@ fn probe_entry_signal_no_trade(
             symbol: sym.into(),
             bids: bids_sig,
             asks: asks_sig,
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         },
         ev_obbo(t_sig + 20 * MS, sym, px, px + tick),
         ev_book(t_sig + 30 * MS, sym, px, px + tick, bq0, bq0),
@@ -217,6 +221,8 @@ fn submit_entry_at_exact_sig(
             symbol: sym.into(),
             bids: bids_sig,
             asks: asks_sig,
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         },
         ev_trade(t_sig + 10 * MS, sym, fill_side, fill_px, bq1 + fill_qty),
         ev_obbo(t_sig + 20 * MS, sym, px, px + tick),

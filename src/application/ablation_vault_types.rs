@@ -4,6 +4,9 @@ use crate::application::ablation_hooks::ClosedTradeBundle;
 pub use crate::application::ablation_market_1m_types::build_open_snap_pos;
 use crate::application::ablation_metrics::extract_tier_vault_fields;
 pub use crate::application::ablation_shield_veto::{classify_slot_veto, SlotVetoInfo};
+use crate::application::ablation_v43_sensors::{
+    EntryMicroSnap, ExitMicroSnap, QueueFillRealism, TpCeilingDiag,
+};
 pub use crate::application::ablation_vault_events::*;
 pub use crate::application::ablation_vault_summary::*;
 use crate::domain::cycle_flush::CycleFlushTelemetry;
@@ -87,6 +90,20 @@ pub struct VaultTradeRecord {
     pub sec_to_mae_1500_bp: Option<u32>,
     #[serde(default)]
     pub best_recovery_after_500bp_bps: Option<i32>,
+    #[serde(flatten, default)]
+    pub entry_snap: EntryMicroSnap,
+    #[serde(flatten, default)]
+    pub queue_realism: QueueFillRealism,
+    #[serde(default)]
+    pub vetoes_caused_while_open: u32,
+    #[serde(default)]
+    pub age_at_max_mae_s: Option<u32>,
+    #[serde(default)]
+    pub best_upnl_after_200bp_bps: Option<i32>,
+    #[serde(flatten, default)]
+    pub exit_snap: ExitMicroSnap,
+    #[serde(flatten, default)]
+    pub tp_diag: TpCeilingDiag,
 }
 
 impl VaultTradeRecord {
@@ -163,6 +180,13 @@ impl VaultTradeRecord {
             sec_to_mae_945_bp: r.sec_to_mae_945_bp,
             sec_to_mae_1500_bp: r.sec_to_mae_1500_bp,
             best_recovery_after_500bp_bps: r.best_recovery_after_500bp_bps,
+            entry_snap: r.entry_snap,
+            queue_realism: r.queue_realism,
+            vetoes_caused_while_open: r.vetoes_caused_while_open,
+            age_at_max_mae_s: r.age_at_max_mae_s,
+            best_upnl_after_200bp_bps: r.best_upnl_after_200bp_bps,
+            exit_snap: r.exit_snap,
+            tp_diag: r.tp_diag,
         }
     }
 }

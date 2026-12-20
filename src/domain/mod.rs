@@ -9,6 +9,7 @@ pub mod portfolio_metrics;
 pub mod ports;
 pub mod signals;
 pub mod stats;
+pub mod stats_batch;
 pub mod treasury;
 pub mod types;
 pub mod volatility;

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::application::ablation_ledger::PortfolioLedger;
 use crate::application::ablation_telemetry::OpenPosition;
 use crate::domain::arms::SymbolMask;
+pub use crate::domain::signals::ablation_types::PRUNE_EMERGENCY_MAE_BPS;
 use crate::domain::signals::ablation_types::{
     ExitReason, InstrumentSpecE8, LIQUIDATION_ADVERSE_BPS,
 };

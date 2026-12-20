@@ -539,6 +539,8 @@ fn t7_binance_fair_value_ewma60_early_queue_abort_and_pfqi_2s() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: b.to_vec(),
         asks: a.to_vec(),
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     });
     eng.on_event(&LiveEvent::OracleBbo {
         recv_ns: 0,
@@ -821,6 +823,8 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: b0.to_vec(),
         asks: a0.to_vec(),
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?;
     run.process_event(&LiveEvent::BookL2 {
         recv_ns: 59_000_000_000,
@@ -828,6 +832,8 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: b0.to_vec(),
         asks: a0.to_vec(),
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?;
     let b1 = [[100 * E8 + 15_000_000, 10 * E8]];
     let a1 = [[100 * E8 + 16_000_000, E8]];
@@ -837,6 +843,8 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: b1.to_vec(),
         asks: a1.to_vec(),
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?;
     run.process_event(&LiveEvent::Trade {
         recv_ns: 60_010_000_000,
@@ -862,6 +870,8 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: b_drop.to_vec(),
         asks: a_drop.to_vec(),
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?;
     let esc_t = 60_030_000_000 + ESCAPE_MAKER_TIMEOUT_NS;
     run.process_event(&LiveEvent::BookL2 {
@@ -870,6 +880,8 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: b_drop.to_vec(),
         asks: a_drop.to_vec(),
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?;
     run.process_event(&LiveEvent::BookL2 {
         recv_ns: esc_t + 1_000_000,
@@ -877,6 +889,8 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: b_drop.to_vec(),
         asks: a_drop.to_vec(),
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?;
     let sum = run.finish(0)?;
     let m3_2k = sum
@@ -910,6 +924,8 @@ fn t9_bit_for_bit_zero_lookahead() -> TestResult {
             symbol: "SOLUSDT".into(),
             bids: vec![[100 * E8, 10 * E8]],
             asks: vec![[100 * E8 + 1_000_000, 10 * E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         },
         LiveEvent::Trade {
             recv_ns: 2_000_000_000,
@@ -935,6 +951,8 @@ fn t9_bit_for_bit_zero_lookahead() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: vec![[50 * E8, E8]],
         asks: vec![[51 * E8, E8]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     });
 
     let (mut ra, mut rb) = (AblationRunner::new(4.0, 1), AblationRunner::new(4.0, 1));
@@ -1025,6 +1043,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             symbol: "SOLUSDT".into(),
             bids: vec![[150 * E8, 10 * E8]],
             asks: vec![[150 * E8 + 1_000_000, 10 * E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?,
         serde_json::to_string(&LiveEvent::BookL2 {
             recv_ns: 2_020_000_000,
@@ -1032,6 +1052,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             symbol: "SOLUSDT".into(),
             bids: vec![[150 * E8 + 25_000_000, 10 * E8]],
             asks: vec![[150 * E8 + 26_000_000, 10 * E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?,
         serde_json::to_string(&LiveEvent::BookL2 {
             recv_ns: 3_020_000_000,
@@ -1039,6 +1061,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             symbol: "SOLUSDT".into(),
             bids: vec![[150 * E8, 10 * E8]],
             asks: vec![[150 * E8 + 1_000_000, 10 * E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?,
         serde_json::to_string(&LiveEvent::Trade {
             recv_ns: 3_030_000_000,
@@ -1054,6 +1078,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             symbol: "SOLUSDT".into(),
             bids: vec![[150 * E8, 100 * E8]],
             asks: vec![[150 * E8 + 1_000_000, E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?,
         serde_json::to_string(&LiveEvent::Trade {
             recv_ns: 3_050_000_000,
@@ -1088,6 +1114,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             symbol: "SUIUSDT".into(),
             bids: vec![[100_000_000, 50 * E8]],
             asks: vec![[100_100_000, E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?,
         serde_json::to_string(&LiveEvent::BookL2 {
             recv_ns: 4_200_000_000,
@@ -1095,6 +1123,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             symbol: "SUIUSDT".into(),
             bids: vec![[100_200_000, 50 * E8]],
             asks: vec![[100_300_000, E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?,
         serde_json::to_string(&LiveEvent::Trade {
             recv_ns: 4_250_000_000,
@@ -1111,6 +1141,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             symbol: "SOLUSDT".into(),
             bids: vec![[150 * E8 + 2_000_000, 10 * E8]],
             asks: vec![[150 * E8 + 3_000_000, 10 * E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?,
     ];
     fs::write(&tape_p, format!("{}\n", evs.join("\n")))?;
@@ -1394,6 +1426,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
             symbol: sym.into(),
             bids: vec![[px, bq0]],
             asks: vec![[px + tick, bq0]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?);
         evs.push(serde_json::to_string(&LiveEvent::BookL2 {
             recv_ns: 2_000_000_000,
@@ -1401,6 +1435,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
             symbol: sym.into(),
             bids: vec![[px + ora_delta, bq0]],
             asks: vec![[px + ora_delta + tick, bq0]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?);
         evs.push(serde_json::to_string(&LiveEvent::BookL2 {
             recv_ns: 3_000_000_000,
@@ -1408,6 +1444,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
             symbol: sym.into(),
             bids: vec![[px, bq0]],
             asks: vec![[px + tick, bq0]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?);
         evs.push(serde_json::to_string(&LiveEvent::OracleBbo {
             recv_ns: 3_000_000_000,
@@ -1441,6 +1479,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
             symbol: sym.into(),
             bids: vec![[px, bq1]],
             asks: vec![[px + tick, E8]],
+            bid_l5_e8: 0,
+            ask_l5_e8: 0,
         })?);
         evs.push(serde_json::to_string(&LiveEvent::Trade {
             recv_ns: 5_030_000_000,
@@ -1458,6 +1498,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: vec![[100 * E8 + 2_000_000, 10 * E8]],
         asks: vec![[100 * E8 + 3_000_000, 10 * E8]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?);
     // Partial fill #1 then full completion fill #2 on SOLUSDT TP (clears 10-16 bps UnifiedReplace TP).
     evs.push(serde_json::to_string(&LiveEvent::Trade {
@@ -1483,6 +1525,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
         symbol: "AVAXUSDT".into(),
         bids: vec![[8 * E8, 10 * E8]],
         asks: vec![[8 * E8 + 100_000, 10 * E8]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?);
     // Re-open SOLUSDT before EOF (>5s after prior trades so TFI_5S window is clean) so EOF MTM close also emits a ClosedTradeRecord.
     evs.push(serde_json::to_string(&LiveEvent::BookL2 {
@@ -1491,6 +1535,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: vec![[100 * E8, 100 * E8]],
         asks: vec![[100 * E8 + 1_000_000, 100 * E8]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?);
     evs.push(serde_json::to_string(&LiveEvent::BookL2 {
         recv_ns: 13_170_000_000,
@@ -1498,6 +1544,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: vec![[100 * E8, 100 * E8]],
         asks: vec![[100 * E8 + 1_000_000, 100 * E8]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?);
     evs.push(serde_json::to_string(&LiveEvent::OracleBbo {
         recv_ns: 13_180_000_000,
@@ -1522,6 +1570,8 @@ fn t12_v12_open_positions_and_closed_trades_jsonl() -> TestResult {
         symbol: "SOLUSDT".into(),
         bids: vec![[100 * E8, 200 * E8]],
         asks: vec![[100 * E8 + 1_000_000, E8]],
+        bid_l5_e8: 0,
+        ask_l5_e8: 0,
     })?);
     evs.push(serde_json::to_string(&LiveEvent::Trade {
         recv_ns: 13_220_000_000,

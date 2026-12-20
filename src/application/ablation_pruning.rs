@@ -1,13 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use crate::application::ablation_cycle_flush::submit_taker_close;
-use crate::application::ablation_fifo::{FifoDualClockEngine, OrderIntent, WireAction};
-use crate::application::ablation_forensics::SpecRegistry;
-use crate::application::ablation_hooks::{
-    compute_funded_tp_px, funding_tp_shift_e8, lim_exit_px, opp, put_order, ForensicTracker,
-};
-use crate::application::ablation_ledger::{OpenPosition, PortfolioLedger};
-use crate::application::ablation_pruning_state::{calc_pos_risk, mk_ev, pos_total_fill_ratio};
 pub use crate::application::ablation_pruning_state::{
     compute_max_stub_cost_e8, PositionPruneState, PruneEvent, PruneRule, PruningTracker,
     BREAKEVEN_MIN_AGE_NS, BREAKEVEN_MIN_MAE_BPS, BREAKEVEN_TP_BPS, EMERGENCY_COOLDOWN_NS,
@@ -15,141 +7,17 @@ pub use crate::application::ablation_pruning_state::{
     EMERGENCY_SYMBOL_COOLDOWN_NS, HYPER_WOP_CAP_DENOM, STUB_FILL_RATIO_MAX,
     STUB_MAKER_EVICT_TIMEOUT_NS, STUB_MIN_AGE_NS,
 };
-use crate::domain::arms::ArmPolicy;
-use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_types::{ExitReason, InstrumentSpecE8};
-use crate::domain::types::Side;
-
-type BboMap = BTreeMap<String, (i64, i64)>;
-type SpecMap = BTreeMap<String, InstrumentSpecE8>;
-type Fifo = FifoDualClockEngine;
-type Bbo = Option<(i64, i64)>;
-type SpecOpt<'a> = Option<&'a InstrumentSpecE8>;
-type PruneVals = (i128, f64, f64, f64, f64, i128);
-type EmgCand = (f64, String, Side, i64, PruneVals);
-pub(crate) type PruneRt<'a> = (
-    &'a mut Fifo,
-    &'a mut BTreeMap<String, (u64, f64)>,
-    &'a mut BTreeSet<String>,
-    &'a mut ForensicTracker,
-    &'a mut PruningTracker,
-);
-
-pub(crate) struct PruneCtx<'a> {
-    pub policy: &'static dyn ArmPolicy,
-    pub ledger: &'a PortfolioLedger,
-    pub fifo: &'a mut Fifo,
-    pub green_tp: &'a mut BTreeMap<String, (u64, f64)>,
-    pub taker_sent: &'a mut BTreeSet<String>,
-    pub forensics: &'a mut ForensicTracker,
-    pub pruning: &'a mut PruningTracker,
-    pub spec_reg: &'a SpecRegistry,
-    pub cycle_flushing_syms: &'a BTreeSet<String>,
-}
-
-fn current_tp_px(
-    p: &OpenPosition,
-    fifo: &Fifo,
-    green_tp: &BTreeMap<String, (u64, f64)>,
-    bbo: Bbo,
-    sp: SpecOpt<'_>,
-) -> Option<i64> {
-    let is_tp = |i: OrderIntent| {
-        matches!(
-            i,
-            OrderIntent::Exit {
-                reason: ExitReason::TakeProfitSv,
-                ..
-            }
-        )
-    };
-    if let Some(o) = fifo
-        .resting_orders()
-        .find(|o| o.symbol == p.symbol && is_tp(o.intent))
-    {
-        return Some(o.price_e8);
-    }
-    if let Some(px) = fifo.in_flight().iter().find_map(|c| match &c.action {
-        WireAction::Place(r) if r.symbol == p.symbol && is_tp(r.intent) => Some(r.price_e8),
-        _ => None,
-    }) {
-        return Some(px);
-    }
-    green_tp.get(&p.symbol).map(|&(_, tp_bps)| {
-        let sh = funding_tp_shift_e8(p.funding_cost_e8, p.qty_e8);
-        compute_funded_tp_px(p.side, p.entry_px_e8, tp_bps, sh, bbo, sp)
-    })
-}
-
-fn cancel_evict(fifo: &mut Fifo, sym: &str, ts: (i64, i64)) {
-    let _ = fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
-    let _ = fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
-}
-
-fn eval_pos_metrics(
-    ledger: &PortfolioLedger,
-    p: &OpenPosition,
-    books: &BboMap,
-    ts_ns: i64,
-    eff_clip: i128,
-    sf_e8: i128,
-) -> Result<(i64, i64, PruneVals), DomainError> {
-    let (mark_px, upnl_e8) = ledger.position_mtm_e8(p, books)?;
-    let cost_e8 = (-upnl_e8).max(0);
-    let age_ns = ts_ns.saturating_sub(p.entry_ts_ns).max(0);
-    let fr = pos_total_fill_ratio(p, eff_clip);
-    let (_, mae_bps, dist_liq) = calc_pos_risk(p, mark_px);
-    let vals = (
-        cost_e8,
-        fr,
-        (age_ns as f64) * 1e-9,
-        mae_bps,
-        dist_liq,
-        sf_e8,
-    );
-    Ok((mark_px, age_ns, vals))
-}
-
-fn send_stub_maker(
-    fifo: &mut Fifo,
-    p: &OpenPosition,
-    mpx: i64,
-    mkt: (Bbo, SpecOpt<'_>),
-    ts: (i64, i64),
-) {
-    let px = lim_exit_px(p.side, mpx, None, mkt.0, mkt.1);
-    let _ = put_order(
-        fifo,
-        &p.symbol,
-        (opp(p.side), px, p.qty_e8),
-        Some((ExitReason::PruneAntiStub, 2)),
-        ts,
-    );
-}
-
-fn trigger_emergency_close(
-    ctx: &mut PruneCtx<'_>,
-    ts: (i64, i64),
-    cand: EmgCand,
-    action: &'static str,
-    arm_symbol_cooldown: bool,
-    events: &mut Vec<PruneEvent>,
-) {
-    let (_, sym, side, qty_e8, vals) = cand;
-    let st = ctx.pruning.positions.entry(sym.clone()).or_default();
-    st.emergency_sent = true;
-    st.stub_evict_start_ns = None;
-    ctx.pruning.last_emergency_prune_ns = Some(ts.0);
-    if arm_symbol_cooldown {
-        if let Some(si) = ctx.spec_reg.index_of(&sym) {
-            ctx.pruning.arm_emergency_cooldown(si, ts.0);
-        }
-    }
-    cancel_evict(ctx.fifo, &sym, ts);
-    let ord = (opp(side), qty_e8, ExitReason::PruneEmergency);
-    submit_taker_close(ctx.fifo, ctx.taker_sent, &sym, ord, ts);
-    events.push(mk_ev(ts.0, sym, side, PruneRule::Emergency, action, vals));
-}
+use crate::application::{
+    ablation_cycle_flush::submit_taker_close,
+    ablation_forensics::SpecRegistry,
+    ablation_hooks::{compute_funded_tp_px, funding_tp_shift_e8, opp, put_order},
+    ablation_ledger::PortfolioLedger,
+    ablation_pruning_ops::*,
+    ablation_pruning_state::mk_ev,
+};
+use crate::domain::{
+    arms::ArmPolicy, error::DomainError, signals::ablation_types::ExitReason, types::Side,
+};
 
 pub(crate) fn evaluate_surgical_pruning(
     ctx: &mut PruneCtx<'_>,

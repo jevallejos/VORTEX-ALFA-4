@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::application::ablation_bg01_tracker::PostTpFirstHit60sRecord;
 use crate::application::ablation_flight_recorder::FlightBlackboxRecord;
 use crate::application::ablation_market_1m::SlotVetoInfo;
 use crate::application::ablation_post_close::HitFirst;
@@ -86,6 +87,10 @@ pub enum VaultEventRecord {
         arm: ArmId,
         status: String,
         detail: String,
+        #[serde(default)]
+        engine_rss_kib: u64,
+        #[serde(default)]
+        feeder_rss_kib: u64,
     },
     VaultSweep {
         ts_ns: i64,
@@ -157,6 +162,8 @@ pub enum VaultEventRecord {
     FlightBlackbox60s(FlightBlackboxRecord),
     #[serde(rename = "shield_veto_signal")]
     ShieldVetoSignal(ShieldVetoRecord),
+    #[serde(rename = "post_tp_first_hit_60s")]
+    PostTpFirstHit60s(PostTpFirstHit60sRecord),
 }
 
 impl VaultEventRecord {
@@ -200,11 +207,25 @@ impl VaultEventRecord {
     }
     #[must_use]
     pub fn feeder(ts_ns: i64, arm: ArmId, status: &str, detail: &str) -> Self {
+        Self::feeder_rss(ts_ns, arm, status, detail, 0, 0)
+    }
+
+    #[must_use]
+    pub fn feeder_rss(
+        ts_ns: i64,
+        arm: ArmId,
+        status: &str,
+        detail: &str,
+        engine_rss_kib: u64,
+        feeder_rss_kib: u64,
+    ) -> Self {
         Self::FeederStatus {
             ts_ns,
             arm,
             status: status.to_owned(),
             detail: detail.to_owned(),
+            engine_rss_kib,
+            feeder_rss_kib,
         }
     }
 

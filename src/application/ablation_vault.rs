@@ -4,9 +4,10 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use crate::application::{
-    ablation_flight_recorder::FlightRecorder, ablation_hooks::ClosedTradeBundle, ablation_io::*,
-    ablation_market_1m::*, ablation_markout_queue::TradeMarkoutQueue, ablation_metrics::*,
-    ablation_post_close::*, ablation_shield_veto::ShieldVetoDedup, ablation_vault_types::*,
+    ablation_bg01_tracker::*, ablation_flight_recorder::FlightRecorder,
+    ablation_hooks::ClosedTradeBundle, ablation_io::*, ablation_market_1m::*,
+    ablation_markout_queue::TradeMarkoutQueue, ablation_metrics::*, ablation_post_close::*,
+    ablation_shield_veto::ShieldVetoDedup, ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy, SymbolMask};
 use crate::domain::error::DomainError;
@@ -35,6 +36,7 @@ pub struct AblationVaultHub {
     spec_syms: Vec<String>,
     pub(super) arm_vaults: Vec<ArmVault>,
     post_close: Option<PostCloseTracker>,
+    bg01: Bg01Tracker,
     pub(super) market_1m: MarketBar1mTracker,
     market_writer: BufWriter<File>,
     pub(super) flight_recorder: FlightRecorder,
@@ -50,6 +52,12 @@ fn write_slot(avs: &mut [ArmVault], syms: &[String], s: &PostCloseSlot, ts: i64,
     let av = avs.get_mut(s.arm_idx as usize).ok_or(BAD_IDX)?;
     let sym = syms.get(s.sym_idx as usize).map_or("", String::as_str);
     write_post_close_slot(&mut av.writers[1], av.arm_id, sym, s, ts, ok)
+}
+fn write_bg01_slot(avs: &mut [ArmVault], syms: &[String], s: &Bg01Slot, ts: i64, eof: bool) -> Res {
+    let av = avs.get_mut(s.arm_idx as usize).ok_or(BAD_IDX)?;
+    let sym = syms.get(s.sym_idx as usize).map_or("", String::as_str);
+    let ev = VaultEventRecord::PostTpFirstHit60s(build_bg01_record(av.arm_id, sym, s, ts, eof));
+    write_jsonl_buffered(&mut av.writers[1], &ev, "bg01")
 }
 
 impl AblationVaultHub {
@@ -83,6 +91,7 @@ impl AblationVaultHub {
             spec_syms: Vec::new(),
             arm_vaults,
             post_close: pc.then(PostCloseTracker::new),
+            bg01: Bg01Tracker::new(),
             market_1m: MarketBar1mTracker::new(),
             market_writer,
             flight_recorder: FlightRecorder::new(),
@@ -141,7 +150,7 @@ impl AblationVaultHub {
         if r.exit_reason == ExitReason::IsolatedLiquidation {
             let liq = build_liq_event(tid, bundle, liq_px);
             write_jsonl_buffered(&mut v.writers[1], &liq, "liq")?;
-            self.emit_liq_blackbox(ai, rsi, r, f.close_ts_ns, liq_px, f.mae_bps)?;
+            self.emit_liq_blackbox((ai, rsi, tid), r, f.close_ts_ns, liq_px, f.mae_bps)?;
         }
         let v = self.vmut(ai)?;
         if let Some(ev) = v.markouts.push_closed(rsi, tid, r, f.close_ts_ns) {
@@ -162,6 +171,19 @@ impl AblationVaultHub {
                     write_slot(avs, syms, &ev, ts.max(ev.close_ts_ns), false)?;
                 }
             }
+            if r.arm == ArmId::M4FortressV3 && r.tier == CapitalTier::tier100() {
+                if let Some(si) = rsi {
+                    let a8 = u8::try_from(ai).map_err(|_| BAD_IDX)?;
+                    let (ts, px) = (f.close_ts_ns, r.markout_ref_px_e8());
+                    if let Some(ev) =
+                        self.bg01
+                            .push_tp((a8, si), tid, r.side, ts, px, r.tp_diag.tp_target_bps)
+                    {
+                        let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
+                        write_bg01_slot(avs, syms, &ev, ts.max(ev.close_ts_ns), true)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -176,12 +198,15 @@ impl AblationVaultHub {
                 }
             }
         }
+        let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
         if let Some(pc) = self.post_close.as_mut() {
-            let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
             pc.on_book_mid(si, mid_e8, now_ns, |s, ts, ok| {
                 write_slot(avs, syms, s, ts, ok)
             })?;
         }
+        self.bg01.on_book_mid(si, mid_e8, now_ns, |s, ts, eof| {
+            write_bg01_slot(avs, syms, s, ts, eof)
+        })?;
         Ok(())
     }
     pub(super) fn log_ev(&mut self, ai: usize, ts: i64, ev: &VaultEventRecord, ctx: &str) -> Res {
@@ -244,10 +269,12 @@ impl AblationVaultHub {
         eof_ns: i64,
         trs: &BTreeMap<(ArmId, CapitalTier), TreasurySnapshot>,
     ) -> Res {
+        let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
         if let Some(pc) = self.post_close.as_mut() {
-            let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
             pc.drain_eof(eof_ns, |s, ts, ok| write_slot(avs, syms, s, ts, ok))?;
         }
+        self.bg01
+            .drain_eof(eof_ns, |s, ts, eof| write_bg01_slot(avs, syms, s, ts, eof))?;
         flush_writers(std::slice::from_mut(&mut self.market_writer))?;
         let (run_id, sp) = (self.run_id_str().to_string(), &sum.portfolios);
         let mut arm_vaults = Vec::with_capacity(self.arm_vaults.len());

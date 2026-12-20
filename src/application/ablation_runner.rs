@@ -7,8 +7,8 @@ pub use crate::application::ablation_metrics::{
 pub use crate::application::ablation_telemetry::{ClosedTradeRecord, OpenPositionView};
 use crate::application::{
     ablation_forensics::SpecRegistry, ablation_hooks::*, ablation_metrics::*, ablation_policy::*,
-    ablation_storm_shield::StormShieldTracker, ablation_vault::AblationVaultHub,
-    ablation_vault_summary::*,
+    ablation_storm_shield::StormShieldTracker, ablation_v43_sensors::read_engine_rss_kib,
+    ablation_vault::AblationVaultHub, ablation_vault_summary::*,
 };
 use crate::domain::arms::{active_arm_registry, universes::ORACLE_SYMBOL, ArmPolicy};
 use crate::domain::error::DomainError;
@@ -76,7 +76,9 @@ impl AblationRunner {
         );
         Self {
             rtt_ms: rtt,
-            pulse_ns: (pulse_secs as i64).saturating_mul(1_000_000_000),
+            pulse_ns: i64::try_from(pulse_secs)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1_000_000_000),
             next_pulse_ns,
             last_recv_ns,
             last_bybit_clk,
@@ -129,10 +131,21 @@ impl AblationRunner {
     }
 
     pub fn record_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Result<(), DomainError> {
+        self.record_feeder_status_rss(ts, st, dt, 0)
+    }
+
+    pub fn record_feeder_status_rss(
+        &mut self,
+        ts: i64,
+        st: &str,
+        dt: &str,
+        feeder_rss_kib: u64,
+    ) -> Result<(), DomainError> {
         self.last_recv_ns = self.last_recv_ns.max(ts);
-        self.vaults
-            .as_mut()
-            .map_or(Ok(()), |v| v.on_feeder_status(ts, st, dt))
+        let eng_rss = read_engine_rss_kib();
+        self.vaults.as_mut().map_or(Ok(()), |v| {
+            v.on_feeder_status_rss(ts, st, dt, eng_rss, feeder_rss_kib)
+        })
     }
 
     pub fn process_event(&mut self, ev: &LiveEvent) -> Result<Option<AblationPulse>, DomainError> {
@@ -151,10 +164,13 @@ impl AblationRunner {
             recv_ns: r,
             status: st,
             detail: dt,
+            feeder_rss_kib: rss,
             ..
         } = ev
         {
-            return self.record_feeder_status(*r, st, dt).map(|()| None);
+            return self
+                .record_feeder_status_rss(*r, st, dt, *rss)
+                .map(|()| None);
         }
         self.events_total += 1;
         let r = ev.recv_ns();
@@ -261,7 +277,7 @@ impl AblationRunner {
         for (idx, arm) in self.arms.iter_mut().enumerate() {
             let arm_idx = idx / n_tiers;
             let z = arm.ledger.positions.len();
-            let eof_c = arm.close_eof_all(&self.books, self.last_recv_ns)?;
+            let eof_c = arm.close_eof_all(&self.books, &self.sig_eng, self.last_recv_ns)?;
             Self::log_closed(
                 &mut self.vaults,
                 &self.spec_reg,
