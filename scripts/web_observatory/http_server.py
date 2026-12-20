@@ -1,4 +1,4 @@
-"""Strict V4.2.1 HTTP API router, status cache, and offline HTML server for the Cycle-Flush & Fortress V3 observatory."""
+"""Strict V4.3 HTTP API router, status cache, and offline HTML server for the Cycle-Flush & Fortress V3 observatory."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler
@@ -59,7 +59,7 @@ def _status_disk_sig(store: Any) -> tuple[tuple[int, int], ...]:
 
 
 def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
-    """Return status payload enriched with V4.2.1 UI/API aliases and dynamic NxT heatmap without mutating input."""
+    """Return status payload enriched with V4.2.1/V4.3 UI/API aliases and dynamic NxT heatmap without mutating input."""
     out = dict(raw)
     ports: list[dict[str, Any]] = []
     for p in raw.get("portfolios") or ():
@@ -185,6 +185,11 @@ def _build_audit_json(raw: dict[str, Any]) -> dict[str, Any]:
         "feeder_health": raw.get("feeder_health"),
         "post_close_summary": raw.get("post_close_summary"),
         "mid_e8_coverage": raw.get("mid_e8_coverage"),
+        "l5_bv01_present": raw.get("l5_bv01_present"),
+        "l5_bv01_total": raw.get("l5_bv01_total"),
+        "rss_kib": raw.get("rss_kib"),
+        "bg01_events": raw.get("bg01_events"),
+        "flight_bb": raw.get("flight_bb"),
         "summary_meta": {
             "mode": raw.get("mode"),
             "status": raw.get("status"),
@@ -225,6 +230,16 @@ def make_observatory_handler(
             status_cache["sig"] = _status_disk_sig(store)
             status_cache["body"] = body
             return body
+
+    def _query_trades(arm_raw: str, qs: dict[str, list[str]], lim: int, off: int) -> dict[str, Any]:
+        return store.get_arm_trades(
+            arm_raw, _qstr(qs, "tier"),
+            limit=lim, offset=off,
+            symbol=_qstr(qs, "symbol"), reason=_qstr(qs, "reason"),
+            exit_reason=_qstr(qs, "exit_reason"), side=_qstr(qs, "side"),
+            pnl=_qstr(qs, "pnl"), stub=_qstr(qs, "stub"),
+            sort_by=_qstr(qs, "sort_by", "ts"), sort_dir=_qstr(qs, "sort_dir", "desc"),
+        )
 
     class ObservatoryHandler(BaseHTTPRequestHandler):
         def _send(self, code: int, ctype: str, body: bytes) -> None:
@@ -272,11 +287,7 @@ def make_observatory_handler(
                     if len(parts) == 2:
                         arm_raw, sub = parts
                         if sub == "trades":
-                            res = store.get_arm_trades(
-                                arm_raw, _qstr(qs, "tier"),
-                                limit=_qint(qs, "limit", 100), offset=_qint(qs, "offset", 0),
-                                symbol=_qstr(qs, "symbol"), reason=_qstr(qs, "reason"),
-                            )
+                            res = _query_trades(arm_raw, qs, _qint(qs, "limit", 100), _qint(qs, "offset", 0))
                             res["vault_dir"] = vault_dir_for_arm(res["arm"])
                             res["total"] = res["total_matched"]
                             self._send_json(200, res)
@@ -300,11 +311,8 @@ def make_observatory_handler(
                     return
                 if path == "/api/klines":
                     res = klines_cache.get_klines(
-                        symbol=_qstr(qs, "symbol"),
-                        interval=_qstr(qs, "interval", "5m"),
-                        arm=_qstr(qs, "arm"),
-                        tier=_qstr(qs, "tier"),
-                        limit=_qint(qs, "limit", 120),
+                        symbol=_qstr(qs, "symbol"), interval=_qstr(qs, "interval", "5m"),
+                        arm=_qstr(qs, "arm"), tier=_qstr(qs, "tier"), limit=_qint(qs, "limit", 120),
                     )
                     self._send_json(200, res)
                     return
@@ -313,11 +321,7 @@ def make_observatory_handler(
                     page_sz = _qint(qs, "page_size", _qint(qs, "limit", 100))
                     lim = min(max(1, page_sz), 1000)
                     off = max(0, _qint(qs, "offset", (page - 1) * lim))
-                    res = store.get_arm_trades(
-                        _qstr(qs, "arm"), _qstr(qs, "tier"),
-                        limit=lim, offset=off,
-                        symbol=_qstr(qs, "symbol"), reason=_qstr(qs, "reason"),
-                    )
+                    res = _query_trades(_qstr(qs, "arm"), qs, lim, off)
                     tot = res["total_matched"]
                     items = res["items"]
                     res["vault_dir"] = vault_dir_for_arm(res["arm"])

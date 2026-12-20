@@ -1,4 +1,4 @@
-"""CSS design tokens and layout styles for the V4.2.1 5-tab Cycle-Flush & Fortress V3 and legacy UIs."""
+"""CSS design tokens and layout styles for the V4.3 5-tab Cycle-Flush & Fortress V3 and legacy UIs."""
 
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-ok { background: #065f46; border-color: #10b981; color: #ecfdf5; font-weight: 700; }
 .btn-alt { background: #312e81; border-color: #4f46e5; color: #eef2ff; font-weight: 700; }
 .btn-alt:hover:not(:disabled) { background: #3730a3; }
+.btn-clear { background: #1e293b; border-color: rgba(148, 163, 184, 0.4); color: #e2e8f0; }
 .btn-matrix { background: linear-gradient(90deg, #0369a1, #0f766e); border-color: #38bdf8; color: #f0f9ff; font-weight: 800; }
 .btn-matrix:hover:not(:disabled) { filter: brightness(1.12); }
 .matrix-cta { border-color: rgba(56, 189, 248, 0.35); background: linear-gradient(90deg, rgba(14, 165, 233, 0.08), rgba(16, 185, 129, 0.06)); }
@@ -130,6 +131,18 @@ thead th {
   position: sticky; inset-block-start: 0; z-index: 3; background: #0b1426; color: var(--mut);
   font-weight: 600; padding: 7px 8px; border-bottom: 1px solid var(--bd2); text-align: right; white-space: nowrap;
 }
+thead th.th-sort { padding: 0; }
+.sort-btn {
+  width: 100%; background: transparent; border: 0; border-radius: 0; padding: 7px 8px; min-block-size: 30px;
+  color: inherit; font-weight: 600; font-size: inherit; justify-content: flex-end; gap: 4px;
+}
+thead th.l .sort-btn { justify-content: flex-start; }
+.sort-btn:hover:not(:disabled) { background: rgba(56, 189, 248, 0.1); color: var(--txt); }
+thead th[aria-sort="ascending"] .sort-btn,
+thead th[aria-sort="descending"] .sort-btn { color: var(--acc); background: rgba(56, 189, 248, 0.08); }
+.sort-ind { font-size: 10px; opacity: 0.7; }
+thead th[aria-sort="ascending"] .sort-ind,
+thead th[aria-sort="descending"] .sort-ind { opacity: 1; color: var(--acc); }
 thead th.l { z-index: 4; inset-inline-start: 0; }
 th.l, td.l { text-align: left; }
 tbody td, tbody th[scope="row"] { padding: 6px 8px; border-bottom: 1px solid rgba(30, 41, 59, 0.72); text-align: right; white-space: nowrap; }
@@ -156,8 +169,6 @@ tbody tr.row-zombie { background: rgba(245, 158, 11, 0.08); }
 .hm-arm-code { font-size: 12.5px; font-weight: 700; color: #f8fafc; }
 .hm-arm-canon { font-size: 10.5px; font-weight: 500; color: var(--mut); }
 .hm-arm-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.hm-table tbody tr.hm-fam-sep > th,
-.hm-table tbody tr.hm-fam-sep > td { border-top: 2px solid rgba(56, 189, 248, 0.42); }
 .hm-table tbody td.hm-cell {
   min-width: 195px; padding: 7px 9px; text-align: left; vertical-align: top; white-space: normal;
   cursor: pointer; border-left: 1px solid rgba(148, 163, 184, 0.14); border-bottom: 1px solid rgba(148, 163, 184, 0.12);

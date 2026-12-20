@@ -1619,6 +1619,436 @@ class TestV4WebObservatory(unittest.TestCase):
         self.assertEqual(out.events[5]["index_price_e8"], 0)
         self.assertEqual(health.bybit_funding, 6)
 
+    def test_ui01_full_history_filters_sorting_and_http400(self) -> None:
+        """Verify UI-01 full-history filtering, 13-column global sorting across pages & >2000 trades, and HTTP 400 guards."""
+        base_ns = 1_770_000_000_000_000_000
+        reasons = (
+            "TakeProfitSv", "BreakevenDecay", "CycleFlush", "IsolatedLiquidation",
+            "PruneAntiStub", "PruneEmergency", "EofMtm",
+        )
+        syms = ("SOLUSDT", "ZETAUSDT", "DOGEUSDT", "1000PEPEUSDT")
+        with tempfile.TemporaryDirectory(prefix="va43_ui01_") as tmp:
+            vdir = Path(tmp) / "vault_ui01"
+            for _, vd, *_ in V4_ARMS:
+                (vdir / vd).mkdir(parents=True, exist_ok=True)
+            ap = vdir / "M1_CycleV1"
+            rows: list[dict] = []
+            for idx in range(120):
+                tid = idx + 1
+                ts_ns = base_ns + (idx // 3) * 10_000_000_000
+                sym = syms[idx % len(syms)]
+                side = "Long" if idx % 2 == 0 else "Short"
+                rsn = reasons[idx % len(reasons)]
+                if idx % 15 == 0:
+                    net_e8 = 0
+                elif idx % 3 == 0:
+                    net_e8 = -(idx + 1) * 1_000_000
+                else:
+                    net_e8 = (idx + 1) * 1_500_000
+                is_stub = (idx % 5 == 0)
+                fill_r = 0.08 + (idx % 4) * 0.01 if is_stub else 0.35 + (idx % 65) * 0.01
+                q_wait = None if idx in (7, 42) else ((120 - idx) * 15)
+                rows.append({
+                    "trade_id": tid, "arm": "M1CycleV1", "tier": "Tier100",
+                    "symbol": sym, "side": side,
+                    "qty_e8": 100_000_000, "entry_px_e8": 100 * E8, "exit_px_e8": 100 * E8 + 500_000,
+                    "first_fill_ts_ns": ts_ns - 5_000_000_000, "close_ts_ns": ts_ns,
+                    "hold_ns": (5 + ((119 - idx) * 2)) * 1_000_000_000,
+                    "fill_ratio": round(fill_r, 4), "is_stub_fill": is_stub,
+                    "gross_e8": net_e8 + 500_000, "fee_in_e8": ((idx % 9) + 1) * 50_000,
+                    "fee_out_e8": ((idx % 7) + 1) * 50_000, "funding_e8": 0,
+                    "net_e8": net_e8, "net_bps": round((net_e8 / E8) * 12.0, 2),
+                    "mfe_bps": round(5.0 + ((idx * 17) % 120), 2),
+                    "mae_bps": round(1.0 + ((idx * 13) % 95), 2),
+                    "exit_reason": rsn, "wallet_after_e8": 100 * E8 + net_e8, "drift_e8": 0,
+                    "queue_wait_ms": q_wait, "l1_ratio_at_fill": 0.42,
+                    "vetoes_caused_while_open": idx % 4, "tp_clamped_16": 1 if idx % 3 == 0 else 0,
+                    "age_at_max_mae_s": 10 + (idx % 30),
+                })
+            # Guarantee one extreme net outlier buried on early pages in default ts-desc order
+            rows[5]["net_e8"] = -900_000_000
+            rows[5]["net_bps"] = -250.0
+            rows[5]["mae_bps"] = 890.0
+            rows[5]["mfe_bps"] = 199.5
+            rows[5]["gross_e8"] = -899_500_000
+            (ap / "trades.jsonl").write_text(
+                "\n".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\n",
+                encoding="utf-8",
+            )
+            (vdir / "latest_state.json").write_text(
+                json.dumps({
+                    "run_id": "v43_ui01", "pulse_seq": 1, "ts_ns": base_ns + 500_000_000_000,
+                    "events_processed": 120, "global_max_abs_drift_e8": 0,
+                    "snapshots": [{"arm": "M1CycleV1", "tier": "Tier100", "wallet_e8": 100 * E8, "equity_mtm_e8": 100 * E8, "unrealized_pnl_e8": 0, "realized_net_e8": 0, "max_abs_drift_e8": 0}],
+                }),
+                encoding="utf-8",
+            )
+
+            store = web.VaultObservatoryStore(vault_dir=vdir)
+            kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_observatory_handler(store, kcache))
+            base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                # 1. Combined filters over >1 page
+                c, _, b = _http_get(base_url, "/api/vault/M1CycleV1/trades?tier=Tier100&side=long&pnl=pos&stub=exclude&limit=10&offset=0")
+                self.assertEqual(c, 200)
+                d = json.loads(b)
+                self.assertEqual(d["unfiltered_total"], 120)
+                self.assertLess(d["filtered_total"], 120)
+                self.assertEqual(d["total"], d["filtered_total"])
+                self.assertEqual(len(d["items"]), min(10, d["filtered_total"]))
+                self.assertEqual(d["applied_filters"], {"symbol": "", "side": "Long", "reason": "", "pnl": "pos", "stub": "exclude"})
+                self.assertEqual(set(d["available_reasons"]), set(reasons))
+                for s in syms:
+                    self.assertIn(s, d["available_symbols"])
+                for it in d["items"]:
+                    self.assertEqual(it["side"], "Long")
+                    self.assertGreater(it["net_e8"], 0)
+                    self.assertFalse(it["is_stub_fill"])
+                    for k in ("queue_wait_ms", "l1_ratio_at_fill", "vetoes_caused_while_open", "tp_clamped_16", "age_at_max_mae_s"):
+                        self.assertIn(k, it)
+
+                for pnl_f, pred in (("neg", lambda x: x["net_e8"] < 0), ("zero", lambda x: x["net_e8"] == 0)):
+                    c, _, b = _http_get(base_url, f"/api/vault/M1CycleV1/trades?tier=Tier100&pnl={pnl_f}&limit=200")
+                    self.assertEqual(c, 200)
+                    res = json.loads(b)
+                    self.assertGreater(res["filtered_total"], 0)
+                    self.assertTrue(all(pred(x) for x in res["items"]))
+
+                c, _, b = _http_get(base_url, "/api/vault/M1CycleV1/trades?tier=Tier100&stub=only&exit_reason=TakeProfitSv")
+                self.assertEqual(c, 200)
+                res_s = json.loads(b)
+                self.assertTrue(all(x["is_stub_fill"] and x["exit_reason"] == "TakeProfitSv" for x in res_s["items"]))
+
+                # 2. Global sort across all 13 whitelist columns (both asc & desc)
+                sort_extractors = {
+                    "ts": lambda x: x["ts_ns"],
+                    "symbol": lambda x: x["symbol"],
+                    "side": lambda x: x["side"],
+                    "fill_ratio": lambda x: x["fill_ratio"],
+                    "gross": lambda x: x["gross_usd"],
+                    "fees": lambda x: x["fees_usd"],
+                    "net_bps": lambda x: x["net_bps"],
+                    "net": lambda x: x["net_e8"],
+                    "hold_s": lambda x: x["hold_secs"],
+                    "reason": lambda x: x["exit_reason"],
+                    "mae_bps": lambda x: x["mae_bps"],
+                    "mfe_bps": lambda x: x["mfe_bps"],
+                    "queue_wait_ms": lambda x: x["queue_wait_ms"],
+                }
+                for col, ext in sort_extractors.items():
+                    c_d, _, b_d = _http_get(base_url, f"/api/vault/M1CycleV1/trades?tier=Tier100&sort_by={col}&sort_dir=desc&limit=10&offset=0")
+                    c_a, _, b_a = _http_get(base_url, f"/api/vault/M1CycleV1/trades?tier=Tier100&sort_by={col}&sort_dir=asc&limit=10&offset=0")
+                    self.assertEqual(c_d, 200, msg=col)
+                    self.assertEqual(c_a, 200, msg=col)
+                    dd, da = json.loads(b_d), json.loads(b_a)
+                    vals_d = [ext(it) for it in dd["items"] if ext(it) is not None]
+                    vals_a = [ext(it) for it in da["items"] if ext(it) is not None]
+                    self.assertEqual(vals_d, sorted(vals_d, reverse=True), msg=f"desc order failed for {col}")
+                    self.assertEqual(vals_a, sorted(vals_a), msg=f"asc order failed for {col}")
+
+                # Confirm extreme row from early history (page 12 in default ts desc) moves to row 0 on sort_by=net&sort_dir=asc
+                default_p0 = json.loads(_http_get(base_url, "/api/vault/M1CycleV1/trades?tier=Tier100&limit=10&offset=0")[2])
+                self.assertNotIn(6, [it["trade_id"] for it in default_p0["items"]])
+                net_asc_p0 = json.loads(_http_get(base_url, "/api/vault/M1CycleV1/trades?tier=Tier100&sort_by=net&sort_dir=asc&limit=10&offset=0")[2])
+                self.assertEqual(net_asc_p0["items"][0]["trade_id"], 6)
+                mae_desc_p0 = json.loads(_http_get(base_url, "/api/vault/M1CycleV1/trades?tier=Tier100&sort_by=mae_bps&sort_dir=desc&limit=10&offset=0")[2])
+                self.assertEqual(mae_desc_p0["items"][0]["trade_id"], 6)
+                # Deterministic tie-break on equal ts_ns: trade_id desc vs asc
+                ts_desc_0 = default_p0["items"][:3]
+                self.assertEqual([it["trade_id"] for it in ts_desc_0], [120, 119, 118])
+                # queue_wait_ms None safety: 2 rows with None must trail at end in both asc and desc
+                q_all_a = json.loads(_http_get(base_url, "/api/vault/M1CycleV1/trades?tier=Tier100&sort_by=queue_wait_ms&sort_dir=asc&limit=120")[2])
+                self.assertIsNone(q_all_a["items"][-1]["queue_wait_ms"])
+                self.assertIsNone(q_all_a["items"][-2]["queue_wait_ms"])
+
+                # 3. HTTP 400 validation errors
+                for bad in (
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&side=ALL",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&side=Buy",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&pnl=all",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&pnl=invalid",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&stub=yes",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&sort_by=unknown_col",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&sort_dir=up",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&reason=Todos",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&exit_reason=ALL",
+                    "/api/vault/M1CycleV1/trades?tier=Tier100&reason=TakeProfitSv&exit_reason=CycleFlush",
+                    "/api/trades?arm=M1CycleV1&tier=Tier100&sort_by=bad",
+                ):
+                    b_code, _, _ = _http_get(base_url, bad)
+                    self.assertEqual(b_code, 400, msg=f"expected HTTP 400 on {bad}, got {b_code}")
+
+                # 4. Full-history disk fallback when trades_total > _TRADES_MAXLEN (2400 > 2000)
+                ap_ref = vdir / "M1_Ref"
+                with (ap_ref / "trades.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+                    for i in range(1, 2401):
+                        ts_i = base_ns + i * 1_000_000_000
+                        is_early_liq = (i == 1)
+                        fh.write(json.dumps({
+                            "trade_id": i, "arm": "M1Ref", "tier": "Tier100",
+                            "symbol": "SOLUSDT", "side": "Short" if is_early_liq else "Long",
+                            "qty_e8": 100_000_000, "entry_px_e8": 100 * E8, "exit_px_e8": 100 * E8,
+                            "first_fill_ts_ns": ts_i - 5_000_000_000, "close_ts_ns": ts_i, "hold_ns": 5_000_000_000,
+                            "fill_ratio": 1.0, "is_stub_fill": False,
+                            "gross_e8": -999_000_000 if is_early_liq else 10_000_000,
+                            "fee_in_e8": 0, "fee_out_e8": 0, "funding_e8": 0,
+                            "net_e8": -999_000_000 if is_early_liq else 10_000_000,
+                            "net_bps": -900.0 if is_early_liq else 10.0,
+                            "exit_reason": "IsolatedLiquidation" if is_early_liq else "TakeProfitSv",
+                            "wallet_after_e8": 100 * E8, "drift_e8": 0,
+                        }, separators=(",", ":")) + "\n")
+                res_liq = json.loads(_http_get(base_url, "/api/vault/M1Ref/trades?tier=Tier100&reason=IsolatedLiquidation")[2])
+                self.assertEqual(len(store._arms["M1Ref"].trades), 2000)
+                self.assertEqual(store._arms["M1Ref"].trades_total, 2400)
+                self.assertEqual(res_liq["unfiltered_total"], 2400)
+                self.assertEqual(res_liq["filtered_total"], 1)
+                self.assertEqual(res_liq["items"][0]["trade_id"], 1)
+                res_net_asc = json.loads(_http_get(base_url, "/api/vault/M1Ref/trades?tier=Tier100&sort_by=net&sort_dir=asc&limit=5")[2])
+                self.assertEqual(res_net_asc["items"][0]["trade_id"], 1)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_ui01_html_controls_aria_sort_tab4_and_legacy(self) -> None:
+        """Verify UI-01 filter controls, Limpiar filtros, aria-sort headers, 0 CDNs, and 0 ALL/Todos on / and /legacy."""
+        with tempfile.TemporaryDirectory(prefix="va43_ui01_html_") as tmp:
+            vdir = Path(tmp) / "vault_html"
+            _seed_rich_11_vault_fixture(vdir)
+            store = web.VaultObservatoryStore(vault_dir=vdir)
+            kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_observatory_handler(store, kcache))
+            base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                for route, ids, clear_id, head_id in (
+                    ("/", ("trSym", "trSide", "trReason", "trPnl", "trStub", "trSize"), "btnTrClear", "trHead"),
+                    ("/legacy", ("fSym", "fSide", "fReason", "fPnl", "fStub", "fSize"), "btnLegClear", "legTrHead"),
+                ):
+                    code, _, body = _http_get(base_url, route)
+                    self.assertEqual(code, 200)
+                    html = body.decode("utf-8")
+                    self.assertNotRegex(html, r"https?://", msg=f"external URL found in {route}")
+                    for cid in ids:
+                        self.assertIn(f'id="{cid}"', html, msg=f"missing filter control {cid} in {route}")
+                    self.assertIn(f'id="{clear_id}"', html)
+                    self.assertIn(">Limpiar filtros</button>", html)
+                    self.assertIn(f'<tr id="{head_id}">', html)
+                    self.assertIn('data-sort="ts" aria-sort="descending"', html)
+                    self.assertIn('data-sort="net" aria-sort="none"', html)
+                    self.assertIn('data-sort="reason" aria-sort="none"', html)
+                    self.assertIn("filtrados (de", html)
+                    for bad_opt in ('value="ALL"', 'value="Todos"', 'value="todas"', 'value="*"'):
+                        self.assertNotIn(bad_opt, html)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_v43_telemetry_bv01_bv06_bg01_bv04_and_ram_under_25_mib(self) -> None:
+        """Verify BV-01 L5, BV-06 RSS, BG-01 [1T], BV-04 fast-skip & tracemalloc peak < 25 MiB."""
+        base_ns = 1_770_000_000_000_000_000
+        syms_24 = list(feeder.resolve_symbols("v4"))
+        with tempfile.TemporaryDirectory(prefix="va43_tel_ram_") as tmp:
+            vdir = Path(tmp) / "vault_v43"
+            for _, vd, *_ in V4_ARMS:
+                (vdir / vd).mkdir(parents=True, exist_ok=True)
+            ap_f3 = vdir / "M4_FortressV3"
+            ap_v1 = vdir / "M1_CycleV1"
+
+            # 1. market_1m.jsonl with 600 non-null L5 rows and 400 null carryover rows (total 1000)
+            with (vdir / "market_1m.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+                for p in range(1, 51):
+                    ts_ns = base_ns + p * 60_000_000_000
+                    sym_rows = []
+                    for idx, s in enumerate(syms_24[:20]):
+                        has_l5 = (idx < 12)
+                        sym_rows.append({
+                            "symbol": s, "mid_e8": (100 + idx) * E8,
+                            "open_mid_e8": (100 + idx) * E8, "high_mid_e8": (100 + idx) * E8,
+                            "low_mid_e8": (100 + idx) * E8, "close_mid_e8": (100 + idx) * E8,
+                            "min_bid_l5_e8": 5_000 * E8 if has_l5 else None,
+                            "min_ask_l5_e8": 4_900 * E8 if has_l5 else None,
+                            "ticks_1m": 5 if has_l5 else 0,
+                        })
+                    fh.write(json.dumps({"pulse_seq": p, "ts_ns": ts_ns, "btc_u_bps": 0.2, "symbols": sym_rows}, separators=(",", ":")) + "\n")
+
+            # 2. Heavy BG-01 (3,000) + flight_blackbox_60s (1,000 x 60 samples) + feeder_status BV-06
+            bb_samples = [
+                {
+                    "sec_epoch": 1_770_000_000 + si, "mid_e8": 100 * E8, "mark_e8": 100 * E8,
+                    "bid_l1_e8": 500 * E8, "ask_l1_e8": 500 * E8,
+                    "buy_vol_1s_e8": 10 * E8, "sell_vol_1s_e8": 10 * E8,
+                    "spread_bps": 1.0, "sigma_60s_bps": 15.0, "hawkes_rho": 0.3,
+                }
+                for si in range(60)
+            ]
+            hits = ("Plus20", "Minus10", "Timeout")
+            trigs = ("fast_dd_500bp", "near_liq_10pct", "isolated_liquidation")
+            with (ap_f3 / "events.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+                for idx, st_nm in enumerate(("STARTUP", "HEALTH", "RSS_15M", "SHUTDOWN")):
+                    fh.write(json.dumps({
+                        "event_type": "feeder_status", "ts_ns": base_ns + (idx + 1) * 1_000_000_000,
+                        "arm": "M4FortressV3", "status": st_nm, "detail": "ok",
+                        "engine_rss_kib": 40_000 + idx * 2_000 + 2_128,
+                        "feeder_rss_kib": 25_000 + idx * 2_000 + 240,
+                    }, separators=(",", ":")) + "\n")
+                for i in range(3000):
+                    fh.write(json.dumps({
+                        "event_type": "post_tp_first_hit_60s", "ts_ns": base_ns + 10_000_000_000 + i,
+                        "arm": "M4FortressV3", "tier": "Tier100", "trade_id": i + 1,
+                        "symbol": syms_24[i % 24], "side": "Long", "tp_target_bps": 12.0,
+                        "mo_5s_bps": 2.0, "mo_15s_bps": 4.0, "mo_60s_bps": 6.0,
+                        "post_mfe_60s_bps": 21.0, "post_mae_60s_bps": -3.0,
+                        "first_hit_10_20": hits[i % 3], "first_hit_ms": 1200 + (i % 500), "eof_truncated": False,
+                    }, separators=(",", ":")) + "\n")
+            with (ap_v1 / "events.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+                for i in range(1000):
+                    fh.write(json.dumps({
+                        "event_type": "flight_blackbox_60s", "ts_ns": base_ns + 20_000_000_000 + i,
+                        "arm": "M1CycleV1", "tier": V4_DEFAULT_TIERS[i % 4], "trade_id": i + 1,
+                        "symbol": syms_24[i % 24], "side": "Short", "trigger": trigs[i % 3],
+                        "entry_px_e8": 100 * E8, "mark_px_e8": 95 * E8, "mae_bps": 520.0,
+                        "dist_liq_pct": 12.0, "samples": bb_samples,
+                    }, separators=(",", ":")) + "\n")
+
+            snaps = [
+                {
+                    "arm": arm, "tier": tier, "wallet_e8": _tier_w0_usd(tier) * E8,
+                    "equity_mtm_e8": _tier_w0_usd(tier) * E8, "unrealized_pnl_e8": 0,
+                    "realized_net_e8": 0, "max_abs_drift_e8": 0,
+                }
+                for arm, *_ in V4_ARMS for tier in V4_DEFAULT_TIERS
+            ]
+            (vdir / "latest_state.json").write_text(json.dumps({
+                "run_id": "v43_tel", "pulse_seq": 50, "ts_ns": base_ns + 3_000_000_000_000,
+                "events_processed": 4004, "global_max_abs_drift_e8": 0, "snapshots": snaps,
+            }), encoding="utf-8")
+
+            tracemalloc.start()
+            try:
+                store = web.VaultObservatoryStore(vault_dir=vdir)
+                payload = store.get_audit_payload(force_health=True)
+                cur_b, peak_b = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            cur_mib = cur_b / (1024.0 * 1024.0)
+            peak_mib = peak_b / (1024.0 * 1024.0)
+            print(f"[RAM_BOUNDS_V43] cur_mib={cur_mib:.3f} MiB peak_mib={peak_mib:.3f} MiB")
+            self.assertLess(cur_mib, 25.0)
+            self.assertLess(peak_mib, 25.0)
+
+            self.assertEqual(payload["l5_bv01_present"], 600)
+            self.assertEqual(payload["l5_bv01_total"], 1000)
+            self.assertEqual(payload["rss_kib"], {"engine_rss_kib": 48128, "feeder_rss_kib": 31240})
+            self.assertEqual(payload["bg01_events"], {"total": 3000, "plus20": 1000, "minus10": 1000, "timeout": 1000})
+            self.assertEqual(payload["flight_bb"], {"total": 1000, "fast_dd_500bp": 334, "near_liq_10pct": 333, "isolated_liquidation": 333})
+
+            # Fast-skip invariants
+            c_f3 = store._arms["M4FortressV3"]
+            c_v1 = store._arms["M1CycleV1"]
+            self.assertEqual(c_f3.bg01_post_tp_count, 3000)
+            self.assertLessEqual(len(c_f3.bg01_recent), 25)
+            self.assertEqual([e for e in c_f3.events if e.event_type == "post_tp_first_hit_60s"], [])
+            self.assertEqual([e for e in c_v1.events if e.event_type == "flight_blackbox_60s"], [])
+
+            kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_observatory_handler(store, kcache))
+            base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                st = json.loads(_http_get(base_url, "/api/status")[2])
+                aud = json.loads(_http_get(base_url, "/api/audit")[2])
+                aud_txt = _http_get(base_url, "/api/audit?format=text")[2].decode("utf-8")
+                for obj in (st, aud):
+                    self.assertEqual(obj["l5_bv01_present"], 600)
+                    self.assertEqual(obj["l5_bv01_total"], 1000)
+                    self.assertEqual(obj["rss_kib"], {"engine_rss_kib": 48128, "feeder_rss_kib": 31240})
+                    self.assertEqual(obj["bg01_events"]["total"], 3000)
+                    self.assertEqual(obj["flight_bb"]["fast_dd_500bp"], 334)
+                self.assertIn("L5_BV01=600/1000", aud_txt)
+                self.assertIn("rss_kib(eng=48128,feed=31240)", aud_txt)
+                self.assertIn("BG01_1T=3000 (+20=1000/-10=1000/to=1000)", aud_txt)
+                self.assertIn("flight_bb(fast500=334,near10=333,liq=333)", aud_txt)
+                ev_bg = json.loads(_http_get(base_url, "/api/vault/M4FortressV3/events?tier=Tier100&event_type=post_tp_first_hit_60s")[2])
+                self.assertEqual(ev_bg["total_matched"], 3000)
+                self.assertEqual(ev_bg["items"], [])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_retrocompat_v41_v421_zero_errors_and_sort_none_safe(self) -> None:
+        """Verify V4.2.1 legacy vault without V4.3 fields loads cleanly and sorts safely on None fields."""
+        base_ns = 1_770_000_000_000_000_000
+        with tempfile.TemporaryDirectory(prefix="va43_retro_v421_") as tmp:
+            vdir = Path(tmp) / "vault_v421"
+            for arm, vd, *_ in V4_ARMS:
+                ap = vdir / vd
+                ap.mkdir(parents=True, exist_ok=True)
+                (ap / "events.jsonl").write_text(
+                    json.dumps({"event_type": "feeder_status", "ts_ns": base_ns, "arm": arm, "status": "HEALTH", "detail": "v421"}) + "\n",
+                    encoding="utf-8",
+                )
+            (vdir / "M1_Ref" / "trades.jsonl").write_text(
+                "\n".join([
+                    json.dumps({
+                        "trade_id": 1, "arm": "M1Ref", "tier": "Tier100", "symbol": "SOLUSDT", "side": "Long",
+                        "qty_e8": E8, "entry_px_e8": 100 * E8, "exit_px_e8": 101 * E8,
+                        "close_ts_ns": base_ns + 1_000_000_000, "hold_ns": 10_000_000_000,
+                        "fill_ratio": 1.0, "gross_e8": 10_000_000, "fee_in_e8": 100_000, "fee_out_e8": 100_000,
+                        "funding_e8": 0, "net_e8": 9_800_000, "net_bps": 9.8, "exit_reason": "TakeProfitSv",
+                        "wallet_after_e8": 100 * E8, "drift_e8": 0,
+                    }),
+                    json.dumps({
+                        "trade_id": 2, "arm": "M1Ref", "tier": "Tier100", "symbol": "DOGEUSDT", "side": "Short",
+                        "qty_e8": E8, "entry_px_e8": 20_000_000, "exit_px_e8": 19_000_000,
+                        "close_ts_ns": base_ns + 2_000_000_000, "hold_ns": 15_000_000_000,
+                        "fill_ratio": 0.5, "gross_e8": 5_000_000, "fee_in_e8": 50_000, "fee_out_e8": 50_000,
+                        "funding_e8": 0, "net_e8": 4_900_000, "net_bps": 4.9, "exit_reason": "CycleFlush",
+                        "wallet_after_e8": 100 * E8, "drift_e8": 0,
+                    }),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (vdir / "market_1m.jsonl").write_text(
+                json.dumps({
+                    "pulse_seq": 1, "ts_ns": base_ns + 60_000_000_000, "btc_u_bps": 0.1,
+                    "symbols": [{"symbol": "SOLUSDT", "mid_e8": 100 * E8, "open_mid_e8": 100 * E8, "high_mid_e8": 100 * E8, "low_mid_e8": 100 * E8, "close_mid_e8": 100 * E8, "ticks_1m": 3}],
+                }) + "\n",
+                encoding="utf-8",
+            )
+            snaps = [{"arm": a, "tier": t, "wallet_e8": _tier_w0_usd(t) * E8, "equity_mtm_e8": _tier_w0_usd(t) * E8, "unrealized_pnl_e8": 0, "realized_net_e8": 0, "max_abs_drift_e8": 0} for a, *_ in V4_ARMS for t in V4_DEFAULT_TIERS]
+            (vdir / "latest_state.json").write_text(json.dumps({"run_id": "v421_retro", "pulse_seq": 1, "ts_ns": base_ns + 60_000_000_000, "events_processed": 10, "global_max_abs_drift_e8": 0, "snapshots": snaps}), encoding="utf-8")
+
+            store = web.VaultObservatoryStore(vault_dir=vdir)
+            kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_observatory_handler(store, kcache))
+            base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                st = json.loads(_http_get(base_url, "/api/status")[2])
+                self.assertEqual(st["l5_bv01_present"], 0)
+                self.assertEqual(st["l5_bv01_total"], 1)
+                self.assertEqual(st["rss_kib"], {"engine_rss_kib": 0, "feeder_rss_kib": 0})
+                self.assertEqual(st["bg01_events"], {"total": 0, "plus20": 0, "minus10": 0, "timeout": 0})
+                aud_txt = _http_get(base_url, "/api/audit?format=text")[2].decode("utf-8")
+                self.assertIn("L5_BV01=0/1", aud_txt)
+                self.assertIn("rss_kib(eng=0,feed=0)", aud_txt)
+                self.assertIn("BG01_1T=0", aud_txt)
+                for sd in ("asc", "desc"):
+                    c_tr, _, b_tr = _http_get(base_url, f"/api/vault/M1Ref/trades?tier=Tier100&sort_by=queue_wait_ms&sort_dir={sd}")
+                    self.assertEqual(c_tr, 200)
+                    tr_d = json.loads(b_tr)
+                    self.assertEqual(tr_d["filtered_total"], 2)
+                    self.assertIsNone(tr_d["items"][0]["queue_wait_ms"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
