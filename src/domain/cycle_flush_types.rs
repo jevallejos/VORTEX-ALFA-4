@@ -14,6 +14,7 @@ pub const BABY_IMMUNITY_MIN_UPNL_BPS: f64 = -250.0;
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CycleFlushVariant {
     V2,
+    TargetMtmAll,
 }
 
 impl CycleFlushVariant {
@@ -22,6 +23,7 @@ impl CycleFlushVariant {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::V2 => "V2",
+            Self::TargetMtmAll => "TargetMtmAll",
         }
     }
 
@@ -30,6 +32,7 @@ impl CycleFlushVariant {
     pub const fn exit_reason(self) -> ExitReason {
         match self {
             Self::V2 => ExitReason::CycleFlushV2,
+            Self::TargetMtmAll => ExitReason::CycleTargetFlush,
         }
     }
 }
@@ -41,6 +44,8 @@ pub enum CyclePhase {
     Locked24h,
     #[serde(rename = "WATCHING")]
     Watching,
+    #[serde(rename = "TARGET_ARMED")]
+    TargetArmed,
 }
 
 impl CyclePhase {
@@ -50,6 +55,7 @@ impl CyclePhase {
         match self {
             Self::Locked24h => "LOCKED_24H",
             Self::Watching => "WATCHING",
+            Self::TargetArmed => "TARGET_ARMED",
         }
     }
 }
@@ -110,6 +116,14 @@ pub struct CycleFlushTelemetry {
     pub limbo_hours: f64,
     pub vault_locked_e8: i128,
     pub w_op_e8: i128,
+    #[serde(default)]
+    pub target_bps: i64,
+    #[serde(default)]
+    pub cycle_start_w_op_e8: i128,
+    #[serde(default)]
+    pub target_e8: i128,
+    #[serde(default)]
+    pub realizable_equity_e8: i128,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,6 +152,12 @@ pub struct CycleFlushEvent {
     pub theta_pct: f64,
     pub ratio_pct: f64,
     pub drift_e8: i128,
+    #[serde(default)]
+    pub target_bps: i64,
+    #[serde(default)]
+    pub cycle_start_w_op_e8: i128,
+    #[serde(default)]
+    pub realizable_equity_e8: i128,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

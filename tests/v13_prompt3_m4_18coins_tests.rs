@@ -469,17 +469,17 @@ fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
         serde_json::from_str(&fs::read_to_string(v_dir.join("summary_all.json"))?)?;
     check(
         sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.m_cum_ref == 334
+            && sum_all.summary.m_cum_ref == 338
             && sum_all.summary.specs_loaded == all_syms.len()
-            && sum_all.summary.portfolios.len() == 30
-            && sum_all.arm_vaults.len() == 6,
-        "5-tier multi-universe run must yield 30 portfolios, 6 vaults, m_cum_ref=334, 0 drift",
+            && sum_all.summary.portfolios.len() == 50
+            && sum_all.arm_vaults.len() == 10,
+        "5-tier multi-universe run must yield 50 portfolios, 10 vaults, m_cum_ref=338, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 30 && latest.global_max_abs_drift_e8 == 0,
-        "latest_state must hold 30 snapshots with 0 drift",
+        latest.snapshots.len() == 50 && latest.global_max_abs_drift_e8 == 0,
+        "latest_state must hold 50 snapshots with 0 drift",
     )?;
 
     let mut opt_a_plus_verified = 0usize;
@@ -1503,9 +1503,9 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_p)?)?;
     check(
         summary.global_max_abs_drift_e8 == 0
-            && summary.portfolios.len() == 24
-            && summary.m_cum_ref == 334,
-        "default mode must yield 24 portfolios (6 arms x 4 tiers), m_cum_ref=334, and 0 drift",
+            && summary.portfolios.len() == 40
+            && summary.m_cum_ref == 338,
+        "default mode must yield 40 portfolios (10 arms x 4 tiers), m_cum_ref=338, and 0 drift",
     )?;
     for arm in ArmId::ALL {
         for tier in CapitalTier::ALL {
@@ -1620,9 +1620,9 @@ fn frozen_parity_m0_m1_m2_m3_on_golden_tape() -> TestResult {
     let summary_64: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_64)?)?;
     check(
         summary_64.global_max_abs_drift_e8 == 0
-            && summary_64.portfolios.len() == 12
-            && summary_64.m_cum_ref == 334,
-        "2-tier mode must yield 12 portfolios, m_cum_ref=334, and 0 drift",
+            && summary_64.portfolios.len() == 20
+            && summary_64.m_cum_ref == 338,
+        "2-tier mode must yield 20 portfolios, m_cum_ref=338, and 0 drift",
     )?;
     let expected = [
         (

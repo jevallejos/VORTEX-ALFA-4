@@ -12,23 +12,25 @@ use crate::domain::types::Side;
 
 pub const SHIELD_MAX_ARMS: usize = 16;
 pub const SHIELD_DEDUP_WINDOW_NS: i64 = 60_000_000_000;
-const SHIELD_DEDUP_LEN: usize = SHIELD_MAX_ARMS * MAX_TRACKED_SYMS * 2 * 2;
+const SHIELD_DEDUP_LAYERS: usize = 3;
 
-/// Volatility/storm shield layer that blocked an entry signal.
+/// Volatility, storm, or directional-drift shield layer that blocked an entry signal.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShieldVetoLayer {
     StormShield,
     VolCap,
+    DirDrift,
 }
 
-/// Telemetry payload for an entry vetoed by StormShield or VolCap.
+/// Telemetry payload for an entry vetoed by StormShield, VolCap, or DirDrift.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ShieldVetoInfo {
     pub layer: ShieldVetoLayer,
     pub mid_e8: i64,
     pub sigma_60s_bps: f64,
     pub spread_bps: f64,
+    pub dir_drift_6h_bps: f64,
 }
 
 /// Telemetry payload for an entry vetoed by slot or side capacity limits.
@@ -106,12 +108,17 @@ pub fn classify_slot_veto(
     })
 }
 
-/// Classifies a `StormShield` or `VolCap` veto layer into `ShieldVetoInfo`.
+/// Classifies a `StormShield`, `VolCap`, or `DirDrift` veto layer with 6h drift into `ShieldVetoInfo`.
 #[must_use]
-pub fn classify_shield_veto(vl: VetoLayer, s: &EntrySignal) -> Option<ShieldVetoInfo> {
+pub fn classify_shield_veto_with_drift(
+    vl: VetoLayer,
+    s: &EntrySignal,
+    dir_drift_6h_bps: f64,
+) -> Option<ShieldVetoInfo> {
     let layer = match vl {
         VetoLayer::StormShield => ShieldVetoLayer::StormShield,
         VetoLayer::VolCap => ShieldVetoLayer::VolCap,
+        VetoLayer::DirDrift => ShieldVetoLayer::DirDrift,
         _ => return None,
     };
     Some(ShieldVetoInfo {
@@ -119,7 +126,14 @@ pub fn classify_shield_veto(vl: VetoLayer, s: &EntrySignal) -> Option<ShieldVeto
         mid_e8: mid_e8(s),
         sigma_60s_bps: fin(s.sigma_60s_bps),
         spread_bps: fin(s.spread_bps),
+        dir_drift_6h_bps: fin(dir_drift_6h_bps),
     })
+}
+
+/// Classifies a `StormShield`, `VolCap`, or `DirDrift` veto layer into `ShieldVetoInfo`.
+#[must_use]
+pub fn classify_shield_veto(vl: VetoLayer, s: &EntrySignal) -> Option<ShieldVetoInfo> {
+    classify_shield_veto_with_drift(vl, s, 0.0)
 }
 
 /// Classifies a policy `check_entry` error into slot-veto or shield-veto telemetry.
@@ -153,20 +167,26 @@ pub struct ShieldVetoRecord {
     pub spread_bps: f64,
     pub min_bid_l1_e8: i128,
     pub min_ask_l1_e8: i128,
+    #[serde(default)]
+    pub dir_drift_6h_bps: f64,
 }
 
 /// Zero-alloc per-(arm, symbol, side, layer) 60s emission deduplicator for shield vetoes.
 #[derive(Clone, Debug)]
 pub struct ShieldVetoDedup {
-    last_ns: [i64; SHIELD_DEDUP_LEN],
+    last_ns: [[[[i64; SHIELD_DEDUP_LAYERS]; 2]; MAX_TRACKED_SYMS]; SHIELD_MAX_ARMS],
 }
+const _: () = assert!(
+    std::mem::size_of::<ShieldVetoDedup>()
+        == SHIELD_MAX_ARMS * MAX_TRACKED_SYMS * 2 * SHIELD_DEDUP_LAYERS * 8
+);
 
 impl ShieldVetoDedup {
     /// Creates an empty deduplicator with all slots uninitialized (`0`).
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            last_ns: [0; SHIELD_DEDUP_LEN],
+            last_ns: [[[[0; SHIELD_DEDUP_LAYERS]; 2]; MAX_TRACKED_SYMS]; SHIELD_MAX_ARMS],
         }
     }
 
@@ -183,12 +203,15 @@ impl ShieldVetoDedup {
             return false;
         }
         let sd = usize::from(side != Side::Long);
-        let ly = usize::from(layer == ShieldVetoLayer::VolCap);
-        let idx = (((arm_idx * MAX_TRACKED_SYMS + sym_idx) * 2 + sd) * 2) + ly;
-        let prev = self.last_ns[idx];
+        let ly = match layer {
+            ShieldVetoLayer::StormShield => 0,
+            ShieldVetoLayer::VolCap => 1,
+            ShieldVetoLayer::DirDrift => 2,
+        };
+        let prev = self.last_ns[arm_idx][sym_idx][sd][ly];
         let ok = prev == 0 || ts_ns.saturating_sub(prev) >= SHIELD_DEDUP_WINDOW_NS;
         if ok {
-            self.last_ns[idx] = ts_ns;
+            self.last_ns[arm_idx][sym_idx][sd][ly] = ts_ns;
         }
         ok
     }

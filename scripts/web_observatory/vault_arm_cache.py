@@ -42,6 +42,7 @@ class _ArmVaultCache:
         self.event_counts: dict[tuple[str, str], int] = defaultdict(int)
         self.sweep_counts: dict[str, int] = defaultdict(int)
         self.cycle_flush_counts: dict[str, int] = defaultdict(int)
+        self.target_flush_counts: dict[str, int] = defaultdict(int)
         self.prune_counts: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
         self.prune_by_pos: dict[tuple[str, str, str], tuple[int, str]] = {}
         self.latest_regime: dict[str, Any] | None = None
@@ -54,6 +55,8 @@ class _ArmVaultCache:
         self.bg01_1t: Bg01Tracker = Bg01Tracker()
         self.seen_symbols: set[str] = set()
         self.flight_bb_total = self.flight_bb_fast500 = self.flight_bb_near10 = self.flight_bb_liq = 0
+        self.shield_storm_count = self.shield_vol_cap_count = self.shield_dir_drift_count = 0
+        self.last_dir_drift_6h_bps: float | None = None
         self.mid_e8_present_total = self.mid_e8_slots_total = 0
 
     def _note_ts(self, ts_ns: int) -> None:
@@ -69,8 +72,8 @@ class _ArmVaultCache:
     def _reset_events(self) -> None:
         for c in (
             self.events, self.markouts_by_tid, self.event_counts, self.sweep_counts,
-            self.cycle_flush_counts, self.prune_counts, self.prune_by_pos,
-            self.feeder_events, self.bg01_recent,
+            self.cycle_flush_counts, self.target_flush_counts, self.prune_counts,
+            self.prune_by_pos, self.feeder_events, self.bg01_recent,
         ):
             c.clear()
         self.bg01_1t.reset()
@@ -86,6 +89,8 @@ class _ArmVaultCache:
         self.post_close_sum_mfe = self.post_close_sum_mae = 0.0
         self.bg01_post_tp_count = self.bg01_plus20 = self.bg01_minus10 = self.bg01_timeout = 0
         self.flight_bb_total = self.flight_bb_fast500 = self.flight_bb_near10 = self.flight_bb_liq = 0
+        self.shield_storm_count = self.shield_vol_cap_count = self.shield_dir_drift_count = 0
+        self.last_dir_drift_6h_bps = None
 
     def _reset_regime(self) -> None:
         self.latest_regime = None
@@ -158,7 +163,19 @@ class _ArmVaultCache:
             })
             return
 
-        if et in ("queue_abort", "slot_veto_signal", "shield_veto_signal"):
+        if et == "shield_veto_signal":
+            layer = str(row.get("layer") or "").strip().lower().replace("_", "")
+            if layer == "stormshield":
+                self.shield_storm_count += 1
+            elif layer == "volcap":
+                self.shield_vol_cap_count += 1
+            elif layer == "dirdrift":
+                self.shield_dir_drift_count += 1
+                if (dd_bps := _opt_f(row.get("dir_drift_6h_bps"))) is not None:
+                    self.last_dir_drift_6h_bps = dd_bps
+            return
+
+        if et in ("queue_abort", "slot_veto_signal"):
             return
 
         if et == "post_close_update":
@@ -214,6 +231,8 @@ class _ArmVaultCache:
             self.sweep_counts[tier] += 1
         elif et == "cycle_flush" and tier:
             self.cycle_flush_counts[tier] += 1
+            if str(ev.variant or "").strip().lower().replace("_", "") == "targetmtmall" or ev.target_bps is not None:
+                self.target_flush_counts[tier] += 1
         elif et == "prune_action" and tier:
             if (idx := {"AntiStub": 0, "BreakevenDecay": 1, "Emergency": 2}.get(ev.rule or "")) is not None:
                 self.prune_counts[tier][idx] += 1

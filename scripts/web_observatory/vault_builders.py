@@ -8,7 +8,10 @@ from . import (
 )
 from .bg01_metrics import format_bg01_audit_lines
 from .vault_arm_cache import _ArmVaultCache
-from .vault_history import arm_badge_any, is_fortress_any, synth_arm_meta
+from .vault_history import (
+    arm_badge_any, is_fortress_any, is_target_any, synth_arm_meta,
+    target_bps_any, uses_dir_drift_any, uses_storm_shield_any,
+)
 from .vault_records import _PRUNE_LVL, _VETO_KEYS, _f, _i
 
 
@@ -27,6 +30,9 @@ def _build_portfolio_row(
     )
     raw_cf = r.get("cycle_flush") or (reg_tr or {}).get("cycle_flush") or (sum_tr or {}).get("cycle_flush")
     cf: dict[str, Any] = raw_cf if isinstance(raw_cf, dict) else {}
+    is_target = is_target_any(arm)
+    uses_ss = uses_storm_shield_any(arm)
+    uses_dd = uses_dir_drift_any(arm)
     if tr_on:
         vl = _i(vr) if (vr := pick("vault_locked_e8")) is not None else (max(0, eq_snap - op_w - upnl) if has_data else 0)
         sf, vp, comp = _i(pick("sinking_fund_e8", "sinking_fund_after_e8")), _i(pick("vault_pending_e8")), _i(pick("compound_e8"))
@@ -42,7 +48,7 @@ def _build_portfolio_row(
         w_op = _i(cf["w_op_e8"]) if cf.get("w_op_e8") is not None else (w0_e8 + _i(pick("compound_e8")))
         comp = _i(pick("compound_e8")) if pick("compound_e8") is not None else max(0, w_op - w0_e8)
         eff_clip = ec if (ec := _i(pick("effective_clip_e8"))) > 0 else (w_op * 21) // 64
-        phase = str(cf.get("cycle_state") or "LOCKED_24H")
+        phase = str(cf.get("cycle_state") or ("TARGET_ARMED" if is_target else "LOCKED_24H"))
     else:
         vl = sf = vp = comp = deficit = sweeps = 0
         w_op, eff_clip, phase = w0_e8, (w0_e8 * 21) // 64, "None"
@@ -59,6 +65,11 @@ def _build_portfolio_row(
         ss_raw = pick("storm_shield_vetoes")
     storm_shield_vetoes = _i(ss_raw)
     vetoes_dict["storm_shield"] = storm_shield_vetoes
+    dd_raw = vb.get("dir_drift")
+    if dd_raw is None:
+        dd_raw = pick("dir_drift_vetoes")
+    dir_drift_vetoes = _i(dd_raw)
+    vetoes_dict["dir_drift"] = dir_drift_vetoes
     vc_raw = vb.get("vol_cap")
     if vc_raw is None:
         vc_raw = pick("vol_cap_vetoes")
@@ -70,9 +81,17 @@ def _build_portfolio_row(
 
     cyc_op_e8 = _i(cf["cycle_op_gain_e8"]) if cf.get("cycle_op_gain_e8") is not None else _i(cf.get("cycle_realized_net_e8"))
     liq_debt_e8 = _i(cf.get("liq_debt_e8"))
-    debt_paid_e8 = _i(cf.get("debt_paid_e8"))
+    debt_paid_e8 = _i(cf["debt_paid_e8"]) if cf.get("debt_paid_e8") is not None else _i(cf.get("liq_debt_paid_e8"))
     g_min_e8 = _i(cf.get("g_min_e8"))
     red_cost_e8 = _i(cf.get("red_close_cost_e8"))
+    target_bps = _i(cf["target_bps"]) if cf.get("target_bps") is not None else (target_bps_any(arm, tier) or 0)
+    target_pct = round(target_bps / 100.0, 2) if target_bps > 0 else 0.0
+    target_e8 = _i(cf["target_e8"]) if cf.get("target_e8") is not None else ((w_op * target_bps) // 10_000 if target_bps > 0 else 0)
+    cycle_start_w_op_e8 = _i(cf["cycle_start_w_op_e8"]) if cf.get("cycle_start_w_op_e8") is not None else w_op
+    realizable_equity_e8 = _i(cf["realizable_equity_e8"]) if cf.get("realizable_equity_e8") is not None else (op_w + upnl)
+    vault_swept_e8 = _i(cf["vault_swept_e8"]) if cf.get("vault_swept_e8") is not None else _i(cf.get("vault_transfer_e8"))
+    closed_positions = _i(cf["closed_positions"]) if cf.get("closed_positions") is not None else _i(cf.get("reds_closed"))
+    cycles_target_flush = _i(cf["cycles_target_flush"]) if cf.get("cycles_target_flush") is not None else cache.target_flush_counts.get(tier, 0)
 
     out: dict[str, Any] = {
         "arm": arm, "short": short, "label": label, "tier": tier, "tier_label": format_tier_label(tier),
@@ -90,11 +109,20 @@ def _build_portfolio_row(
         "funding_usd": fund_e8 / E8_F, "gross_usd": (net_e8 + fees_e8 + fund_e8) / E8_F,
         "active_long": act_l, "active_short": act_s, "vetoes": vetoes_dict,
         "vol_cap_vetoes": vol_cap_vetoes, "storm_shield_vetoes": storm_shield_vetoes,
-        "is_fortress": is_fortress, "arm_badge": arm_badge,
+        "dir_drift_vetoes": dir_drift_vetoes,
+        "is_fortress": is_fortress, "is_target": is_target,
+        "uses_storm_shield": uses_ss, "uses_dir_drift": uses_dd, "arm_badge": arm_badge,
         "cycle_variant": cyc_var or str(cf.get("variant") or ""),
         "cycle_engine_variant": str(cf.get("variant") or cyc_var),
-        "cycle_state": str(cf.get("cycle_state") or ("N/A (Ref)" if not cyc_var else "LOCKED_24H")),
+        "cycle_state": str(cf.get("cycle_state") or ("N/A (Ref)" if not cyc_var else ("TARGET_ARMED" if is_target else "LOCKED_24H"))),
         "cycle_elapsed_h": round(_f(cf.get("cycle_elapsed_h")), 2),
+        "target_bps": target_bps, "target_pct": target_pct,
+        "target_e8": target_e8, "target_usd": target_e8 / E8_F,
+        "cycle_start_w_op_e8": cycle_start_w_op_e8, "cycle_start_w_op_usd": cycle_start_w_op_e8 / E8_F,
+        "realizable_equity_e8": realizable_equity_e8, "realizable_equity_usd": realizable_equity_e8 / E8_F,
+        "liq_debt_paid_e8": debt_paid_e8, "liq_debt_paid_usd": debt_paid_e8 / E8_F,
+        "vault_swept_e8": vault_swept_e8, "vault_swept_usd": vault_swept_e8 / E8_F,
+        "closed_positions": closed_positions, "cycles_target_flush": cycles_target_flush,
         "cycle_op_gain_e8": cyc_op_e8,
         "cycle_op_gain_usd": cyc_op_e8 / E8_F,
         "liq_debt_e8": liq_debt_e8,
@@ -204,7 +232,7 @@ def build_audit_text(d: dict[str, Any]) -> str:
     ]
     lines += ["", f"=== [2/4] MATRIZ {len(d['portfolios'])} PORTAFOLIOS ({n_a} BRAZOS x {n_t} TIERS) ==="]
     lines += [
-        f"{p['short']:5s} {p['tier']:10s} | Op=${p['op_wallet_usd']:9.4f} VL=${p['vault_locked_usd']:8.4f} E_MTM=${p['e_total_mtm_usd']:9.4f} ({p['mtm_pct']:+6.2f}%) | uPnL={p['upnl_usd']:+8.4f} ({p['upnl_pct_cap']:+5.2f}%Cap) | Net={p['net_usd']:+8.4f} | {p['cycle_state']:10s} Cyc={p['cycles_completed']} Gc=${p['cycle_op_gain_usd']:+7.2f} Debt=${p['liq_debt_usd']:6.2f}/Paid=${p['debt_paid_usd']:6.2f} Spared={p['babies_spared']} r={p['ratio_pct']:.2f}%/th={p['theta_pct']:.2f}% VolCap={p['vol_cap_vetoes']} StormShield={p['storm_shield_vetoes']} T={p['trades_closed']} {p['wins']}/{p['losses']} L={p['liquidations_count']} D={p['max_abs_drift_e8']}"
+        f"{p['short']:5s} {p['tier']:10s} | Op=${p['op_wallet_usd']:9.4f} VL=${p['vault_locked_usd']:8.4f} E_MTM=${p['e_total_mtm_usd']:9.4f} ({p['mtm_pct']:+6.2f}%) | uPnL={p['upnl_usd']:+8.4f} ({p['upnl_pct_cap']:+5.2f}%Cap) | Net={p['net_usd']:+8.4f} | {p['cycle_state']:12s} Cyc={p['cycles_completed']} Tgt={p['target_bps']}bp Gc=${p['cycle_op_gain_usd']:+7.2f} Debt=${p['liq_debt_usd']:6.2f}/Paid=${p['debt_paid_usd']:6.2f} Spared={p['babies_spared']} r={p['ratio_pct']:.2f}%/th={p['theta_pct']:.2f}% VolCap={p['vol_cap_vetoes']} StormShield={p['storm_shield_vetoes']} DirDrift={p['dir_drift_vetoes']} T={p['trades_closed']} {p['wins']}/{p['losses']} L={p['liquidations_count']} D={p['max_abs_drift_e8']}"
         for p in d["portfolios"]
     ]
     lines += ["", "=== [3/4] DIFERENCIALES CAUSALES V4.3 ==="]
@@ -218,7 +246,7 @@ def build_audit_text(d: dict[str, Any]) -> str:
         for op in d["open_positions"][:30]
     ]
     lines += [
-        f"VAULT {vh['short']:5s} ({vh['vault_dir']:13s}): trades={vh['trades_count']} events={vh['events_count']} reg={vh['regime_pulses']} pc={vh['post_close_count']} qa={vh['queue_abort_count']} sv={vh['slot_veto_count']} ss={vh['storm_shield_vetoes']} btc_u={vh['latest_btc_u_bps']:+.2f}bp mb={vh['files_mb']}"
+        f"VAULT {vh['short']:5s} ({vh['vault_dir']:17s}): trades={vh['trades_count']} events={vh['events_count']} reg={vh['regime_pulses']} pc={vh['post_close_count']} qa={vh['queue_abort_count']} sv={vh['slot_veto_count']} ss={vh['storm_shield_vetoes']} dd={vh['dir_drift_vetoes']} btc_u={vh['latest_btc_u_bps']:+.2f}bp mb={vh['files_mb']}"
         for vh in d["vaults_health"]
     ]
     return "\n".join(lines) + "\n"

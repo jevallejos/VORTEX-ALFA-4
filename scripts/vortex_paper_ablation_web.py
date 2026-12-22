@@ -31,7 +31,7 @@ ACTIVE_ARMS_SET = set(ACTIVE_ARMS)
 TIERS = ("Tier100", "Tier200", "Tier1000", "Tier2000")
 _TIER_INIT_USD = {"Tier100": 100.0, "Tier200": 200.0, "Tier1000": 1000.0, "Tier2000": 2000.0}
 TARGET_HOURS, MAX_STORED_TRADES, HEALTH_TTL_SECS = 168.0, 2000, 10.0
-_VETO_KEYS = ("oracle", "hawkes", "friction", "vol_cap", "storm_shield", "btc_guard", "slot_cap", "imbalance_penalty")
+_VETO_KEYS = ("oracle", "hawkes", "friction", "vol_cap", "storm_shield", "dir_drift", "btc_guard", "slot_cap", "imbalance_penalty")
 
 
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):

@@ -2,10 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::{
     ablation_cycle_flush::*, ablation_fifo::*, ablation_hooks::*, ablation_ledger::*,
-    ablation_metrics::*, ablation_pruning::*, ablation_telemetry::*, ablation_trade_traj::*,
-    ablation_v43_sensors::*,
+    ablation_metrics::*, ablation_pruning::*, ablation_target_cycle::TargetCycleController,
+    ablation_telemetry::*, ablation_trade_traj::*, ablation_v43_sensors::*,
 };
 use crate::domain::arms::{ArmPolicy, SymbolMask};
+use crate::domain::cycle_flush::CycleFlushEvent;
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals::{SignalEngine, SymbolMicroState};
 use crate::domain::signals::ablation_types::*;
@@ -32,6 +33,7 @@ pub(crate) struct ArmRuntime {
     pub(crate) forensics: ForensicTracker,
     pub(crate) pruning: PruningTracker,
     pub(crate) cycle_flush: Option<CycleFlushController>,
+    pub(crate) target_cycle: Option<TargetCycleController>,
     pub(crate) last_ts_ns: i64,
 }
 
@@ -41,6 +43,11 @@ impl ArmRuntime {
         if policy.uses_treasury_option_a_plus() {
             ledger.enable_treasury(None);
         }
+        let cycle_flush = policy.cycle_flush_variant().map(CycleFlushController::new);
+        let target_cycle = policy
+            .target_cycle_bps_for_tier(tier)
+            .filter(|_| cycle_flush.is_none())
+            .map(|bps| TargetCycleController::new(tier.initial_wallet_e8(), bps, 0));
         Self {
             policy,
             active_mask: SymbolMask::EMPTY,
@@ -53,13 +60,17 @@ impl ArmRuntime {
             taker_sent: BTreeSet::new(),
             forensics: ForensicTracker::default(),
             pruning: PruningTracker::default(),
-            cycle_flush: policy.cycle_flush_variant().map(CycleFlushController::new),
+            cycle_flush,
+            target_cycle,
             last_ts_ns: 0,
         }
     }
 
     pub(crate) fn note_ts(&mut self, ts_ns: i64) {
         self.last_ts_ns = self.last_ts_ns.max(ts_ns);
+        if let Some(tc) = self.target_cycle.as_mut() {
+            tc.ensure_started(ts_ns);
+        }
     }
 
     pub(crate) fn is_flushing(&self, sym: &str) -> bool {
@@ -69,28 +80,14 @@ impl ArmRuntime {
     }
 
     pub(crate) fn build_bundle(&mut self, rec: &mut LedgerClose) -> ClosedTradeBundle {
-        self.mae.push(rec.mae_bps);
-        self.hold.push(rec.hold_secs);
-        let rule = self
-            .pruning
-            .resolve_close_rule(&rec.record.symbol, rec.reason);
-        if rule == PruneRule::BreakevenDecay {
-            rec.record.tp_diag.tp_target_bps = BREAKEVEN_TP_BPS as f32;
-            rec.record.tp_diag.tp_clamped_16 = 0;
-            finalize_tp_diag(
-                &mut rec.record.tp_diag,
-                rec.reason,
-                rec.record.side,
-                rec.record.entry_px_e8,
-                rec.record.exit_px_e8,
-            );
-        }
-        let tr = self.ledger.treasury_snapshot();
-        let mut b = self.forensics.finalize_close(rec, tr, rule);
-        let l = &self.ledger;
-        (b.vault_locked_e8, b.effective_clip_e8) = (l.vault_locked_e8(), l.effective_clip_e8());
-        b.compound_e8 = l.w_op_e8().saturating_sub(l.initial_wallet_e8).max(0);
-        b
+        finalize_trade_bundle(
+            &mut self.mae,
+            &mut self.hold,
+            &mut self.pruning,
+            &mut self.forensics,
+            &self.ledger,
+            rec,
+        )
     }
 
     pub(crate) fn on_closed(
@@ -100,12 +97,50 @@ impl ArmRuntime {
         ts: Ts,
         out: &mut Vec<ClosedTradeBundle>,
     ) {
+        if let Some(tc) = self.target_cycle.as_mut() {
+            tc.on_trade_closed(r.net_pnl_e8, r.reason);
+        }
         out.push(self.build_bundle(&mut r));
         if !self.ledger.positions.contains_key(s) {
             self.green_tp.remove(s);
             self.taker_sent.remove(s);
             on_closed_hardened(self.policy, &mut self.fifo, s, ts);
         }
+    }
+
+    pub(crate) fn run_target_cycle(
+        &mut self,
+        ts: Ts,
+        books: &BboMap,
+        _specs: &SpecMap,
+        sig_eng: &SignalEngine,
+        closed_out: &mut Vec<ClosedTradeBundle>,
+    ) -> Res<Option<CycleFlushEvent>> {
+        let Some(mut tc) = self.target_cycle.take() else {
+            return Ok(None);
+        };
+        let res = tc.step(
+            ts,
+            &mut self.ledger,
+            books,
+            &mut self.fifo,
+            &mut self.green_tp,
+            &mut self.taker_sent,
+            sig_eng,
+            |ledger, mut rec| {
+                closed_out.push(finalize_trade_bundle(
+                    &mut self.mae,
+                    &mut self.hold,
+                    &mut self.pruning,
+                    &mut self.forensics,
+                    ledger,
+                    &mut rec,
+                ));
+                Ok(())
+            },
+        );
+        self.target_cycle = Some(tc);
+        res
     }
 
     pub(crate) fn check_isolated_liquidation(
@@ -221,4 +256,37 @@ impl ArmRuntime {
         }
         Ok(Some((fc.saturating_sub(pf), fc)))
     }
+}
+
+fn finalize_trade_bundle(
+    mae: &mut RingQuantileBuffer,
+    hold: &mut RingQuantileBuffer,
+    pruning: &mut PruningTracker,
+    forensics: &mut ForensicTracker,
+    ledger: &PortfolioLedger,
+    rec: &mut LedgerClose,
+) -> ClosedTradeBundle {
+    mae.push(rec.mae_bps);
+    hold.push(rec.hold_secs);
+    let rule = pruning.resolve_close_rule(&rec.record.symbol, rec.reason);
+    if rule == PruneRule::BreakevenDecay {
+        rec.record.tp_diag.tp_target_bps = BREAKEVEN_TP_BPS as f32;
+        rec.record.tp_diag.tp_clamped_16 = 0;
+        finalize_tp_diag(
+            &mut rec.record.tp_diag,
+            rec.reason,
+            rec.record.side,
+            rec.record.entry_px_e8,
+            rec.record.exit_px_e8,
+        );
+    }
+    let tr = ledger.treasury_snapshot();
+    let mut b = forensics.finalize_close(rec, tr, rule);
+    (b.vault_locked_e8, b.effective_clip_e8) =
+        (ledger.vault_locked_e8(), ledger.effective_clip_e8());
+    b.compound_e8 = ledger
+        .w_op_e8()
+        .saturating_sub(ledger.initial_wallet_e8)
+        .max(0);
+    b
 }

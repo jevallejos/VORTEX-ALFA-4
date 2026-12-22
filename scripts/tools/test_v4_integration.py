@@ -5,10 +5,10 @@ Verifies:
 - 24-symbol live_feeder_bybit.py parity (--universe v43 / --universe v4 == union + BTCUSDT)
 - 10-topic Bybit subscription chunking, 1000PEPEUSDT sub-cent E8 precision, reconnect rollover
 - deploy/v4/ scripts & systemd hardening (bash -n, --dry-run --skip-build, :8794, /matrix, Tier100 tg,
-  100,200,1000,2000, VORTEX_POST_CLOSE_TELEMETRY=0 -> --no-post-close-telemetry, 24 Portfolios / 6 Vaults)
-- Zero hardcoded secrets, legacy -tg tokens, 9x4/11x4 hardcodes, or purged M1/CycleV1/V4.0 tokens
+  100,200,1000,2000, VORTEX_POST_CLOSE_TELEMETRY=0 -> --no-post-close-telemetry, 40 Portfolios / 10 Vaults)
+- Zero hardcoded secrets, legacy -tg tokens, hardcoded 9/11 legacy counts, or purged M1/CycleV1/V4.0 tokens
 - Release binary E2E (target/release/vortex-alfa(.exe) --tiers 100,200,1000,2000 --vault-dir <tmp>)
-  including BG-01/04/05/06 telemetry across all 6 arms
+  including BG-01/04/05/06 & TargetV3/V4/EXP_05 telemetry across all 10 arms
 
 Pure Python 3 stdlib (`unittest`). Zero network calls.
 """
@@ -386,7 +386,10 @@ class TestV4Integration(unittest.TestCase):
         self.assertEqual(rust_syms, set(feeder.V43_OPERABLE_SYMBOLS))
         self.assertEqual(rust_syms | {"BTCUSDT"}, set(syms_v4))
 
-        self.assertEqual(tg.DEFAULT_INCLUDE_TP_ARMS, "M3CycleV2,M5HeavyCycleV2,M4FortressV3")
+        self.assertEqual(
+            tg.DEFAULT_INCLUDE_TP_ARMS,
+            "M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4",
+        )
         self.assertEqual(tg.REF_ARMS, frozenset({"M3Ref", "M5HeavyRef", "M4Ref"}))
 
     def test_bybit_10_topic_chunking_and_binance_urls(self) -> None:
@@ -591,7 +594,7 @@ class TestV4Integration(unittest.TestCase):
 
         svc_168 = contents["vortex-alfa4-168h.service"]
         for req in (
-            "24 Portfolios, 6 Vaults",
+            "40 Portfolios, 10 Vaults",
             "market_1m.jsonl",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "MemoryHigh=640M",
@@ -606,7 +609,7 @@ class TestV4Integration(unittest.TestCase):
 
         svc_web = contents["vortex-alfa4-web.service"]
         for req in (
-            "/matrix 6x4",
+            "/matrix 10x4",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "VORTEX_WEB_PORT=8794",
             "VORTEX_VAULT_DIR=data_local/vault_v4_168h",
@@ -619,7 +622,7 @@ class TestV4Integration(unittest.TestCase):
 
         svc_tg = contents["vortex-alfa4-tg.service"]
         for req in (
-            "6 Vaults",
+            "10 Vaults",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env",
             "MemoryHigh=96M",
@@ -633,7 +636,7 @@ class TestV4Integration(unittest.TestCase):
             "--vault-dir data_local/vault_v4_168h",
             "--tiers Tier100",
             "--heartbeat-secs 0",
-            "--include-tp-arm M3CycleV2,M5HeavyCycleV2,M4FortressV3",
+            "--include-tp-arm M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4",
             "--state-file data_local/v4_tg_state.json",
             "SyslogIdentifier=vortex-alfa4-tg",
         ):
@@ -646,14 +649,17 @@ class TestV4Integration(unittest.TestCase):
         tg_idx = next(i for i, tok in enumerate(tg_tokens) if tok.endswith("vortex_alfa4_telegram.py"))
         tg_args = tg.parse_args(tg_tokens[tg_idx + 1:])
         tg_tp_arms = tg.parse_arm_set(tg_args.include_tp_arm)
-        self.assertEqual(tg_tp_arms, {"M3CycleV2", "M5HeavyCycleV2", "M4FortressV3"})
+        self.assertEqual(
+            tg_tp_arms,
+            {"M3CycleV2", "M3TargetV3", "M5HeavyCycleV2", "M5HeavyTargetV3", "M4FortressV3", "M4TargetV3", "M4TargetV4"},
+        )
         self.assertTrue(tg_tp_arms.isdisjoint(tg.REF_ARMS))
 
         inst_sh = contents["install_v4_tokio.sh"]
         for req in (
             "sniper-tokio-4",
-            "24 Portfolios",
-            "6 Vaults",
+            "40 Portfolios",
+            "10 Vaults",
             "market_1m.jsonl",
             "/matrix",
             "vortex-alfa4-168h.service",
@@ -688,7 +694,7 @@ class TestV4Integration(unittest.TestCase):
 
         run_web = contents["run_v4_web.sh"]
         self.assertIn("8794", run_web)
-        self.assertIn("24 Portfolios", run_web)
+        self.assertIn("40 Portfolios", run_web)
         self.assertIn("data_local/vault_v4_168h", run_web)
         self.assertIn("--vault-dir", run_web)
         self.assertIn('EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-}"', run_web)
@@ -840,7 +846,7 @@ class TestV4Integration(unittest.TestCase):
         vault_hist_txt = (REPO_ROOT / "scripts" / "web_observatory" / "vault_history.py").read_text(encoding="utf-8")
         self.assertIn("vortex-alfa4-tg.service", vault_hist_txt)
 
-    def test_release_binary_24_sym_6_arm_6_vault_24_portfolio_e2e(self) -> None:
+    def test_release_binary_24_sym_10_arm_10_vault_40_portfolio_e2e(self) -> None:
         bin_path = _release_binary()
         tape_events = _make_24_symbol_tape()
 
@@ -887,16 +893,16 @@ class TestV4Integration(unittest.TestCase):
             self.assertEqual(summary["malformed_lines"], 0)
             self.assertEqual(summary["specs_loaded"], 24)
             self.assertEqual(summary["m_cum_ref"], M_CUM_V4)
-            self.assertEqual(M_CUM_V4, 334)
+            self.assertEqual(M_CUM_V4, 338)
             self.assertEqual(summary["global_max_abs_drift_e8"], 0)
 
             ports = summary["portfolios"]
-            self.assertEqual(len(ports), 24)
+            self.assertEqual(len(ports), 40)
             expected_arms = {arm for arm, *_ in V4_ARMS}
             expected_tiers = {"Tier100", "Tier200", "Tier1000", "Tier2000"}
             self.assertEqual({p["arm"] for p in ports}, expected_arms)
             self.assertEqual({p["tier"] for p in ports}, expected_tiers)
-            self.assertEqual(len(CAUSAL_DIFF_SPECS), 7)
+            self.assertEqual(len(CAUSAL_DIFF_SPECS), 17)
             for dk, *_ in CAUSAL_DIFF_SPECS:
                 self.assertIn(dk, summary)
                 self.assertEqual(len(summary[dk]), 4, msg=f"expected 4 tiers in {dk}")
@@ -909,7 +915,7 @@ class TestV4Integration(unittest.TestCase):
             self.assertTrue(market_p.is_file())
             sum_all = json.loads(sum_all_p.read_text(encoding="utf-8"))
             self.assertEqual(sum_all["global_max_abs_drift_e8"], 0)
-            self.assertEqual(len(sum_all["arm_vaults"]), 6)
+            self.assertEqual(len(sum_all["arm_vaults"]), 10)
 
             mkt_rows = [json.loads(ln) for ln in market_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
             self.assertGreater(len(mkt_rows), 0, msg="expected non-empty root market_1m.jsonl")
@@ -932,6 +938,7 @@ class TestV4Integration(unittest.TestCase):
                 self.assertEqual(len(arm_sum["tiers"]), 4)
                 self.assertIn("storm_shield_vetoes", arm_sum)
                 self.assertIn("vol_cap_vetoes", arm_sum)
+                self.assertIn("dir_drift_vetoes", arm_sum)
 
                 reg_rows = [
                     json.loads(ln)
@@ -944,6 +951,7 @@ class TestV4Integration(unittest.TestCase):
                     for tr_row in rr.get("tiers") or ():
                         self.assertIn("storm_shield_vetoes", tr_row)
                         self.assertIn("vol_cap_vetoes", tr_row)
+                        self.assertIn("dir_drift_vetoes", tr_row)
 
                 ev_rows = [
                     json.loads(ln)

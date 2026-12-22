@@ -16,12 +16,16 @@ pub struct CycleFlushState {
 }
 
 impl CycleFlushState {
-    /// Initializes a fresh cycle-flush state machine in `Locked24h`.
+    /// Initializes a fresh cycle-flush state machine (`Locked24h` for V2, `TargetArmed` for target mode).
     #[must_use]
     pub const fn new(variant: CycleFlushVariant) -> Self {
+        let phase = match variant {
+            CycleFlushVariant::V2 => CyclePhase::Locked24h,
+            CycleFlushVariant::TargetMtmAll => CyclePhase::TargetArmed,
+        };
         Self {
             variant,
-            phase: CyclePhase::Locked24h,
+            phase,
             cycle_start_ts_ns: None,
             last_eval_ts_ns: None,
             cycle_op_gain_e8: 0,
@@ -42,11 +46,12 @@ impl CycleFlushState {
         }
     }
 
-    /// Returns active threshold `theta` in bps for `elapsed_ns`, or `None` while locked.
+    /// Returns active threshold `theta` in bps for `elapsed_ns`, or `None` while locked/target-mode.
     #[must_use]
     pub const fn active_theta_bps(&self, elapsed_ns: i64) -> Option<i64> {
         match self.variant {
             CycleFlushVariant::V2 => theta_v2_bps(elapsed_ns),
+            CycleFlushVariant::TargetMtmAll => None,
         }
     }
 
@@ -80,6 +85,10 @@ impl CycleFlushState {
             self.accumulate_limbo(start_ts, prev_eval, ts_ns, l_mat_e8);
         }
         self.last_eval_ts_ns = Some(prev_eval.map_or(ts_ns, |pe| ts_ns.max(pe)));
+        if matches!(self.variant, CycleFlushVariant::TargetMtmAll) {
+            self.phase = CyclePhase::TargetArmed;
+            return CycleEvalAction::None;
+        }
         if flush_in_progress {
             return CycleEvalAction::None;
         }
@@ -128,7 +137,10 @@ impl CycleFlushState {
     pub fn complete_cycle(&mut self, ts_ns: i64) {
         self.cycle_start_ts_ns = Some(ts_ns);
         self.last_eval_ts_ns = Some(ts_ns);
-        self.phase = CyclePhase::Locked24h;
+        self.phase = match self.variant {
+            CycleFlushVariant::V2 => CyclePhase::Locked24h,
+            CycleFlushVariant::TargetMtmAll => CyclePhase::TargetArmed,
+        };
         self.cycle_op_gain_e8 = 0;
         self.cycles_completed = self.cycles_completed.saturating_add(1);
     }
@@ -169,15 +181,23 @@ impl CycleFlushState {
             limbo_hours: (self.limbo_ns as f64) / (NS_PER_HOUR as f64),
             vault_locked_e8,
             w_op_e8,
+            target_bps: 0,
+            cycle_start_w_op_e8: 0,
+            target_e8: 0,
+            realizable_equity_e8: 0,
         }
     }
 
     fn accumulate_limbo(&mut self, start_ts: i64, prev: Option<i64>, ts_ns: i64, l_mat_e8: i128) {
-        if l_mat_e8 <= 0 || ratio_within_theta_bps(l_mat_e8, self.cycle_op_gain_e8, THETA_CAP_BPS) {
+        if matches!(self.variant, CycleFlushVariant::TargetMtmAll)
+            || l_mat_e8 <= 0
+            || ratio_within_theta_bps(l_mat_e8, self.cycle_op_gain_e8, THETA_CAP_BPS)
+        {
             return;
         }
         let cap_ts = match self.variant {
             CycleFlushVariant::V2 => start_ts.saturating_add(49 * NS_PER_HOUR),
+            CycleFlushVariant::TargetMtmAll => return,
         };
         if let Some(pe) = prev {
             if ts_ns >= cap_ts {

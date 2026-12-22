@@ -1,4 +1,4 @@
-//! Fixed-memory 6-arm 60s post-TP first-hit, BG-04/06, and markout tracker (BG-01).
+//! Fixed-memory 10-arm 60s post-TP first-hit, BG-04/06, and markout tracker (BG-01).
 
 pub use crate::application::ablation_bg01_eval::*;
 use crate::application::ablation_post_close::MAX_TRACKED_SYMS;
@@ -16,7 +16,7 @@ pub struct Bg01ArmTray {
 }
 
 const _: () = assert!(std::mem::size_of::<Bg01ArmTray>() <= 20_480);
-const _: () = assert!(std::mem::size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 122_880);
+const _: () = assert!(std::mem::size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 204_800);
 
 impl Bg01ArmTray {
     const NEW: Self = Self {
@@ -109,14 +109,14 @@ impl Bg01ArmTray {
     }
 }
 
-/// Bounded 6-arm BG-01/04/06 post-TP tracker with a single startup `Box` allocation.
+/// Bounded multi-arm BG-01/04/06 post-TP tracker with a single startup `Box` allocation.
 #[derive(Clone, Debug)]
 pub struct Bg01Tracker {
     trays: Box<[Bg01ArmTray; ArmId::COUNT]>,
 }
 
 impl Bg01Tracker {
-    /// Creates an empty 6-arm BG-01 tracker with a single startup heap allocation.
+    /// Creates an empty multi-arm BG-01 tracker with a single startup heap allocation.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -141,7 +141,7 @@ impl Bg01Tracker {
         self.trays[ai].push_tp((arm_idx, si), tid, sd, ts, (entry_px_e8, exit_px_e8), tp)
     }
 
-    /// Advances active slots across all 6 arms on a new L2 BBO/mid/L5 snapshot.
+    /// Advances active slots across all arms on a new L2 BBO/mid/L5 snapshot.
     pub fn on_book_bbo_l5<F>(
         &mut self,
         si: usize,
@@ -171,7 +171,7 @@ impl Bg01Tracker {
         self.on_book_bbo_l5(si, (0, 0), mid_e8, (0, 0), now, emit)
     }
 
-    /// Drains all remaining active slots across all 6 arm trays at EOF with `eof_truncated = true`.
+    /// Drains all remaining active slots across all arm trays at EOF with `eof_truncated = true`.
     pub fn drain_eof<F: FnMut(&Bg01Slot, i64, bool) -> Res>(
         &mut self,
         eof_ns: i64,

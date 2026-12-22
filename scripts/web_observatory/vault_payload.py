@@ -16,7 +16,8 @@ from .vault_arm_cache import _ArmVaultCache
 from .vault_builders import _build_open_position, _build_portfolio_row
 from .vault_history import (
     arm_badge_any, build_historical_diffs, canon_from_token,
-    is_fortress_any, sort_arms_canonical, synth_arm_meta, universe_any,
+    is_fortress_any, is_target_any, sort_arms_canonical, synth_arm_meta,
+    universe_any, uses_dir_drift_any, uses_storm_shield_any,
 )
 from .vault_records import MIB, TARGET_HOURS, _MarketBar1m, _f, _i
 
@@ -202,7 +203,9 @@ def assemble_audit_payload(
         {
             "arm": arm, "vault_dir": vdir, "short": short, "label": label,
             "treasury_enabled": tr_on, "cycle_variant": cyc_var,
-            "is_fortress": is_fortress_any(arm), "arm_badge": arm_badge_any(arm),
+            "is_fortress": is_fortress_any(arm), "is_target": is_target_any(arm),
+            "uses_storm_shield": uses_storm_shield_any(arm), "uses_dir_drift": uses_dir_drift_any(arm),
+            "arm_badge": arm_badge_any(arm),
             "universe_name": univ, "universe_size": len(universe_any(arm)),
             "dir_exists": bool(vp and vp.is_dir()),
             "files_mb": {
@@ -218,6 +221,10 @@ def assemble_audit_payload(
             "queue_abort_count": sum(cnt for (_, et), cnt in c.event_counts.items() if et == "queue_abort"),
             "slot_veto_count": sum(cnt for (_, et), cnt in c.event_counts.items() if et == "slot_veto_signal"),
             "storm_shield_vetoes": sum(by_key[(arm, t)]["storm_shield_vetoes"] for t in active_tiers if (arm, t) in by_key),
+            "dir_drift_vetoes": sum(by_key[(arm, t)]["dir_drift_vetoes"] for t in active_tiers if (arm, t) in by_key) or _i((av_map.get(arm) or {}).get("dir_drift_vetoes")),
+            "cycles_target_flush": sum(c.target_flush_counts.values()) or _i((av_map.get(arm) or {}).get("cycles_target_flush")),
+            "shield_dir_drift_signals": c.shield_dir_drift_count,
+            "last_dir_drift_6h_bps": c.last_dir_drift_6h_bps,
             "bg01_post_tp_count": c.bg01_post_tp_count,
             "flight_bb_count": c.flight_bb_total, "flight_bb_fast500": c.flight_bb_fast500,
             "flight_bb_near10": c.flight_bb_near10, "flight_bb_liq": c.flight_bb_liq,

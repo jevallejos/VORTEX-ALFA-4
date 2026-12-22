@@ -85,6 +85,7 @@ def make_snapshot_row(arm: str, tier: str, wallet_e8: int, net_e8: int, funding_
             "friction": 2,
             "vol_cap": 3,
             "storm_shield": 0,
+            "dir_drift": 0,
             "btc_guard": 1,
             "slot_cap": 0,
             "imbalance_penalty": 0,
@@ -97,10 +98,14 @@ def make_all_arm_rows() -> list[dict]:
     for arm in (
         "M3Ref",
         "M3CycleV2",
+        "M3TargetV3",
         "M5HeavyRef",
         "M5HeavyCycleV2",
+        "M5HeavyTargetV3",
         "M4Ref",
         "M4FortressV3",
+        "M4TargetV3",
+        "M4TargetV4",
     ):
         rows.append(make_snapshot_row(arm, "Tier100", 10_050_000_000, 50_000_000, 100_000))
         rows.append(make_snapshot_row(arm, "Tier200", 20_100_000_000, 100_000_000, 200_000))
@@ -137,7 +142,7 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             tr_p.write_text("", encoding="utf-8")
             summary_payload = {
                 "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                "m_cum_ref": 334,
+                "m_cum_ref": 338,
                 "rtt_ms": 4.0,
                 "events_total": 12345,
                 "specs_loaded": 24,
@@ -149,8 +154,8 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             store = web.PilotStateStore(sum_p, ev_p, tr_p)
             snap = store.snapshot(force_health=True)
             self.assertEqual(snap["status"], "FINAL_SUMMARY")
-            self.assertEqual(snap["m_cum_ref"], 334)
-            self.assertAlmostEqual(snap["t_crit_ref"], 4.1739, places=4)
+            self.assertEqual(snap["m_cum_ref"], 338)
+            self.assertAlmostEqual(snap["t_crit_ref"], 4.1766, places=4)
             self.assertEqual(snap["events_processed"], 12345)
             self.assertEqual(len(snap["portfolios"]), 12)
             self.assertEqual({p["tier"] for p in snap["portfolios"]}, {"Tier100", "Tier200", "Tier1000", "Tier2000"})
@@ -158,8 +163,12 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             self.assertEqual(arms_seen, {"M3Ref", "M5HeavyRef", "M4Ref"})
             for non_ref_arm in (
                 "M3CycleV2",
+                "M3TargetV3",
                 "M5HeavyCycleV2",
+                "M5HeavyTargetV3",
                 "M4FortressV3",
+                "M4TargetV3",
+                "M4TargetV4",
             ):
                 self.assertNotIn(non_ref_arm, arms_seen)
             self.assertEqual(len(snap["differentials"]), 8)
@@ -167,12 +176,22 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             self.assertEqual(snap["portfolios"][0]["vetoes"]["vol_cap"], 3)
             self.assertIn("storm_shield", snap["portfolios"][0]["vetoes"])
             self.assertEqual(snap["portfolios"][0]["vetoes"]["storm_shield"], 0)
+            self.assertIn("dir_drift", snap["portfolios"][0]["vetoes"])
+            self.assertEqual(snap["portfolios"][0]["vetoes"]["dir_drift"], 0)
 
             audit_txt = store.build_audit_text()
             for arm in ("M3Ref", "M5HeavyRef", "M4Ref"):
                 self.assertIn(arm, audit_txt)
             self.assertIn("Tier100", audit_txt)
-            for non_ref_arm in ("M3CycleV2", "M5HeavyCycleV2", "M4FortressV3"):
+            for non_ref_arm in (
+                "M3CycleV2",
+                "M3TargetV3",
+                "M5HeavyCycleV2",
+                "M5HeavyTargetV3",
+                "M4FortressV3",
+                "M4TargetV3",
+                "M4TargetV4",
+            ):
                 self.assertNotIn(non_ref_arm, audit_txt)
 
     def test_c02_final_summary_retrocompat_snapshots_key(self) -> None:
@@ -626,7 +645,7 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
 
             summary = json.loads(summary_p.read_text(encoding="utf-8"))
             self.assertEqual(summary["malformed_lines"], 0)
-            self.assertEqual(summary["m_cum_ref"], 334)
+            self.assertEqual(summary["m_cum_ref"], 338)
             self.assertEqual(summary["global_max_abs_drift_e8"], 0)
             self.assertEqual(summary["bybit_funding_events"], len(feeder_out.lines))
 
@@ -639,17 +658,21 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
                     msg=f"expected positive pre-rollover funding debit (+0.00010), got {row['funding_e8']}",
                 )
 
-            self.assertEqual(len(summary["portfolios"]), 24)
+            self.assertEqual(len(summary["portfolios"]), 40)
             arms_in_summary = {p["arm"] for p in summary["portfolios"]}
             self.assertEqual(
                 arms_in_summary,
                 {
                     "M3Ref",
                     "M3CycleV2",
+                    "M3TargetV3",
                     "M5HeavyRef",
                     "M5HeavyCycleV2",
+                    "M5HeavyTargetV3",
                     "M4Ref",
                     "M4FortressV3",
+                    "M4TargetV3",
+                    "M4TargetV4",
                 },
             )
             self.assertEqual(
@@ -659,17 +682,17 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             store = web.PilotStateStore(summary_p, pulses_p, trades_p)
             snap = store.snapshot(force_health=True)
             self.assertEqual(snap["status"], "FINAL_SUMMARY")
-            self.assertEqual(snap["m_cum_ref"], 334)
-            self.assertAlmostEqual(snap["t_crit_ref"], 4.1739, places=4)
+            self.assertEqual(snap["m_cum_ref"], 338)
+            self.assertAlmostEqual(snap["t_crit_ref"], 4.1766, places=4)
             self.assertEqual(len(snap["portfolios"]), 12)
             self.assertEqual(len(snap["differentials"]), 8)
             snap_arms = {p["arm"] for p in snap["portfolios"]}
             self.assertEqual(snap_arms, {"M3Ref", "M5HeavyRef", "M4Ref"})
-            self.assertNotIn("M3CycleV2", snap_arms)
-            self.assertNotIn("M5HeavyCycleV2", snap_arms)
-            self.assertNotIn("M4FortressV3", snap_arms)
+            for non_ref_arm in ("M3CycleV2", "M3TargetV3", "M5HeavyCycleV2", "M5HeavyTargetV3", "M4FortressV3", "M4TargetV3", "M4TargetV4"):
+                self.assertNotIn(non_ref_arm, snap_arms)
             self.assertIn("vol_cap", snap["portfolios"][0]["vetoes"])
             self.assertIn("storm_shield", snap["portfolios"][0]["vetoes"])
+            self.assertIn("dir_drift", snap["portfolios"][0]["vetoes"])
             self.assertIn("M3Ref", store.build_audit_text())
 
 

@@ -3,15 +3,15 @@
 
 Verifies:
 - Default V4.3 contract (--tiers Tier100, --heartbeat-secs 0, --eof-summary False,
-  --include-tp-arm M3CycleV2,M5HeavyCycleV2,M4FortressV3):
-  all Tier100 alerts delivered across 6 vaults (M3->M5->M4 incl. CycleV2 & M4FortressV3),
+  --include-tp-arm M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4):
+  all Tier100 alerts delivered across 10 vaults (M3->M5->M4 incl. CycleV2, TargetV3/V4 & M4FortressV3),
   0 Tier200/1000/2000 leaks, 0 Ref TP leaks, 0 periodic/EOF summaries
-- CycleFlushV2 alerts (G_c, debt_paid, liq_debt, to_vault, babies_spared, taker)
-- IsolatedLiquidation (-19.45% 5x, LiqDebt acum) across any of the 6 arms with cross-file dedup
+- CycleFlushV2 & TargetMtmAll (+1.0% / +3.0% / 0-pos TakeProfitSv / Carve-Out & NET_50_50) across ALL tiers
+- IsolatedLiquidation (-19.45% 5x, LiqDebt acum) across any of the 10 arms with cross-file dedup
 - PruneEmergency (Level 2A / 2B) restricted to M3Ref / M5HeavyRef / M4Ref with cross-file dedup
 - VaultSweep on Ref + M4FortressV3 arms & Meta $100 -> $150 anti-double-count E_total_MTM (single trigger)
-- TakeProfitSv (WIN) / BreakevenDecay (LOSS) / PruneAntiStub & slot_veto_signal silence + --include-tp-arm
-- Explicit opt-in heartbeat & EOF summary (M_cum=334, 6 arms M3/M5/M4, dM3/dM5/dM4/dRef differentials)
+- TakeProfitSv (WIN) / BreakevenDecay (LOSS) / PruneAntiStub & slot_veto_signal/shield_veto_signal silence + dir_drift
+- Explicit opt-in heartbeat & EOF summary (M_cum=338, 10 arms M3/M5/M4, dM3/dM5/dM4/dRef differentials)
 - Atomic state persistence, zero restart duplicates, secret redaction, HTTP 429 retry, and --self-test
 
 Pure Python 3 stdlib (`unittest`). Zero network calls.
@@ -100,18 +100,35 @@ class TestV4Telegram(unittest.TestCase):
         self.assertEqual(tg.DEFAULT_TAG, "🧬 [VORTEX-ALFA-4.3 | CICLOS $0]")
         self.assertEqual(tg.DEFAULT_TIERS, "Tier100")
         self.assertEqual(tg.DEFAULT_HEARTBEAT_SECS, 0.0)
-        self.assertEqual(tg.DEFAULT_INCLUDE_TP_ARMS, "M3CycleV2,M5HeavyCycleV2,M4FortressV3")
+        self.assertEqual(
+            tg.DEFAULT_INCLUDE_TP_ARMS,
+            "M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4",
+        )
         self.assertEqual(tg.DEFAULT_TP_TIER, "Tier100")
-        self.assertEqual(len(tg.V4_ARMS), 6)
+        self.assertEqual(len(tg.V4_ARMS), 10)
         self.assertEqual(
             [a for a, *_ in tg.V4_ARMS],
-            ["M3Ref", "M3CycleV2", "M5HeavyRef", "M5HeavyCycleV2", "M4Ref", "M4FortressV3"],
+            [
+                "M3Ref",
+                "M3CycleV2",
+                "M3TargetV3",
+                "M5HeavyRef",
+                "M5HeavyCycleV2",
+                "M5HeavyTargetV3",
+                "M4Ref",
+                "M4FortressV3",
+                "M4TargetV3",
+                "M4TargetV4",
+            ],
         )
 
         args_def = tg.parse_args([])
         self.assertEqual(args_def.tiers, "Tier100")
         self.assertEqual(args_def.heartbeat_secs, 0.0)
-        self.assertEqual(args_def.include_tp_arm, "M3CycleV2,M5HeavyCycleV2,M4FortressV3")
+        self.assertEqual(
+            args_def.include_tp_arm,
+            "M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4",
+        )
         self.assertEqual(args_def.tp_tier, "Tier100")
         self.assertFalse(args_def.eof_summary)
 
@@ -443,7 +460,7 @@ class TestV4Telegram(unittest.TestCase):
                         "arm_vaults": [],
                         "summary": {
                             "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                            "m_cum_ref": 334,
+                            "m_cum_ref": 338,
                             "events_total": 1300,
                             "global_max_abs_drift_e8": 0,
                             "portfolios": snaps,
@@ -924,8 +941,8 @@ class TestV4Telegram(unittest.TestCase):
             self.assertEqual(n3, 0)
 
     def test_include_tp_arm_all_and_none_plus_tp_tier_decoupled_from_criticals(self) -> None:
-        all_6 = {arm for arm, *_ in tg.V4_ARMS}
-        self.assertEqual(tg.parse_arm_set("ALL"), all_6)
+        all_10 = {arm for arm, *_ in tg.V4_ARMS}
+        self.assertEqual(tg.parse_arm_set("ALL"), all_10)
         self.assertEqual(tg.parse_arm_set("NONE"), set())
         args_a = tg.parse_args(["--include-tp-arm", "ALL", "--tp-tier", "Tier100"])
         args_b = tg.parse_args(["--include-tp-arms", "NONE", "--tp-tier", "Tier100"])
@@ -935,10 +952,14 @@ class TestV4Telegram(unittest.TestCase):
         expected_short = {
             "M3Ref": "M3R",
             "M3CycleV2": "M3V2",
+            "M3TargetV3": "M3V3",
             "M5HeavyRef": "M5R",
             "M5HeavyCycleV2": "M5V2",
+            "M5HeavyTargetV3": "M5V3",
             "M4Ref": "M4R",
             "M4FortressV3": "M4F3",
+            "M4TargetV3": "M4V3",
+            "M4TargetV4": "M4V4",
         }
 
         with tempfile.TemporaryDirectory(prefix="v43_tg_all100_") as tmp:
@@ -1107,11 +1128,11 @@ class TestV4Telegram(unittest.TestCase):
                 include_tp_arms=tg.parse_arm_set("ALL"),
                 tp_tier="Tier100",
             )
-            # 6 WIN (Tier100) + 6 LOSS (Tier100) + 3 criticals = 15
-            self.assertEqual(n, 15)
+            # 10 WIN (Tier100) + 10 LOSS (Tier100) + 3 criticals = 23
+            self.assertEqual(n, 23)
 
             trade_msgs = [m for m in sent if ("🟢 WIN |" in m or "🔴 LOSS |" in m)]
-            self.assertEqual(len(trade_msgs), 12)
+            self.assertEqual(len(trade_msgs), 20)
             for arm, short in expected_short.items():
                 self.assertTrue(
                     any(f"🟢 WIN | {short} | {arm} ($100) | EDENUSDT Short" in m for m in trade_msgs),
@@ -1544,7 +1565,7 @@ class TestV4Telegram(unittest.TestCase):
                         "arm_vaults": [],
                         "summary": {
                             "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                            "m_cum_ref": 334,
+                            "m_cum_ref": 338,
                             "events_total": 9999,
                             "global_max_abs_drift_e8": 0,
                             "portfolios": snaps,
@@ -1566,7 +1587,7 @@ class TestV4Telegram(unittest.TestCase):
                 0,
             )
 
-            # Explicit emit_eof_summary=True fires ONCE with M_cum=334 and suppresses subsequent heartbeats
+            # Explicit emit_eof_summary=True fires ONCE with M_cum=338 and suppresses subsequent heartbeats
             n_eof = tg.poll_once(
                 vdir,
                 st,
@@ -1580,7 +1601,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertLessEqual(n_eof, 2)
             eof_msg = "\n".join(sent[-n_eof:])
             self.assertIn("RESUMEN FINAL EOF", eof_msg)
-            self.assertIn("M_cum=334", eof_msg)
+            self.assertIn("M_cum=338", eof_msg)
             self.assertEqual(
                 tg.poll_once(
                     vdir,
@@ -1715,7 +1736,7 @@ class TestV4Telegram(unittest.TestCase):
                         "run_id": "v43_cli",
                         "global_max_abs_drift_e8": 0,
                         "arm_vaults": [],
-                        "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 334, "events_total": 50, "global_max_abs_drift_e8": 0, "portfolios": snaps},
+                        "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 338, "events_total": 50, "global_max_abs_drift_e8": 0, "portfolios": snaps},
                     }
                 ),
                 encoding="utf-8",
@@ -1765,7 +1786,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertEqual(res_dry2.returncode, 0, msg=res_dry2.stderr)
             self.assertEqual(res_dry2.stdout.strip(), "")
 
-            # Explicit --eof-summary --tiers ALL emits EOF summary with M_cum=334 and dM3/dM5/dM4/dRef once
+            # Explicit --eof-summary --tiers ALL emits EOF summary with M_cum=338 and dM3/dM5/dM4/dRef once
             res_eof = subprocess.run(
                 [sys.executable, "-B", str(SCRIPTS_DIR / "vortex_alfa4_telegram.py"), "--vault-dir", str(vdir), "--state-file", str(st_file), "--tiers", "ALL", "--eof-summary", "--dry-run", "--once"],
                 cwd=str(REPO_ROOT),
@@ -1777,14 +1798,134 @@ class TestV4Telegram(unittest.TestCase):
             )
             self.assertEqual(res_eof.returncode, 0, msg=res_eof.stderr)
             self.assertIn("RESUMEN FINAL EOF", res_eof.stdout)
-            self.assertIn("M_cum=334", res_eof.stdout)
+            self.assertIn("M_cum=338", res_eof.stdout)
             self.assertIn("dM3:", res_eof.stdout)
             self.assertIn("dM5:", res_eof.stdout)
             self.assertIn("dM4:", res_eof.stdout)
             self.assertIn("dRef:", res_eof.stdout)
             self.assertNotIn("dM1:", res_eof.stdout)
 
-    def test_systemd_tg_unit_execstart_silences_ref_and_includes_3_cycle_fortress_arms(self) -> None:
+    def test_target_v3_v4_target_mtm_all_and_dir_drift_alerts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_target_") as tmp:
+            vdir = Path(tmp) / "vault"
+            _init_vault_dirs(vdir)
+            _append_jsonl(
+                vdir / "M3_TargetV3" / "events.jsonl",
+                {
+                    "event_type": "cycle_flush",
+                    "ts_ns": BASE_NS + 100,
+                    "arm": "M3TargetV3",
+                    "tier": "Tier100",
+                    "variant": "TargetMtmAll",
+                    "cycle_num": 1,
+                    "cycle_elapsed_secs": 3_600.0,
+                    "g_cycle_e8": 110_000_000,
+                    "debt_paid_e8": 0,
+                    "liq_debt_e8": 0,
+                    "vault_transfer_e8": 55_000_000,
+                    "capital_retained_e8": 55_000_000,
+                    "op_wallet_after_e8": 10_055_000_000,
+                    "vault_locked_after_e8": 55_000_000,
+                    "reds_closed": 2,
+                    "taker_fills": 2,
+                    "target_bps": 100,
+                    "cycle_start_w_op_e8": 10_000_000_000,
+                    "realizable_equity_e8": 10_110_000_000,
+                    "drift_e8": 0,
+                },
+            )
+            _append_jsonl(
+                vdir / "M4_TargetV4" / "events.jsonl",
+                {
+                    "event_type": "cycle_flush",
+                    "ts_ns": BASE_NS + 200,
+                    "arm": "M4TargetV4",
+                    "tier": "Tier100",
+                    "variant": "TargetMtmAll",
+                    "cycle_num": 1,
+                    "cycle_elapsed_secs": 7_200.0,
+                    "g_cycle_e8": 310_000_000,
+                    "debt_paid_e8": 10_000_000,
+                    "liq_debt_e8": 0,
+                    "vault_transfer_e8": 150_000_000,
+                    "capital_retained_e8": 150_000_000,
+                    "op_wallet_after_e8": 10_150_000_000,
+                    "vault_locked_after_e8": 150_000_000,
+                    "closed_positions": 0,
+                    "taker_fills": 0,
+                    "target_bps": 300,
+                    "cycle_start_w_op_e8": 10_000_000_000,
+                    "realizable_equity_e8": 10_310_000_000,
+                    "drift_e8": 0,
+                },
+            )
+            _append_jsonl(
+                vdir / "M4_TargetV3" / "events.jsonl",
+                {
+                    "event_type": "shield_veto_signal",
+                    "ts_ns": BASE_NS + 300,
+                    "arm": "M4TargetV3",
+                    "tier": "Tier100",
+                    "symbol": "SOLUSDT",
+                    "side": "Short",
+                    "layer": "dir_drift",
+                    "dir_drift_6h_bps": 640.0,
+                },
+            )
+            _append_jsonl(
+                vdir / "M4_TargetV4" / "events.jsonl",
+                {
+                    "event_type": "dir_drift_veto",
+                    "ts_ns": BASE_NS + 400,
+                    "arm": "M4TargetV4",
+                    "tier": "Tier100",
+                    "symbol": "SOLUSDT",
+                    "side": "Short",
+                    "dir_drift_6h_bps": 645.25,
+                    "sigma_60s_bps": 14.5,
+                    "mid_e8": 10_645_000_000,
+                    "dir_drift_vetoes": 3,
+                },
+            )
+            for arm, sub, sym in (
+                ("M3TargetV3", "M3_TargetV3", "SOLUSDT"),
+                ("M5HeavyTargetV3", "M5_Heavy_TargetV3", "LTCUSDT"),
+                ("M4TargetV3", "M4_TargetV3", "EDENUSDT"),
+                ("M4TargetV4", "M4_TargetV4", "DOGEUSDT"),
+            ):
+                _append_jsonl(
+                    vdir / sub / "trades.jsonl",
+                    {
+                        "trade_id": 800,
+                        "arm": arm,
+                        "tier": "Tier100",
+                        "symbol": sym,
+                        "side": "Long",
+                        "entry_px_e8": 100 * SCALE_E8,
+                        "exit_px_e8": 100_160_000_00,
+                        "close_ts_ns": BASE_NS + 500,
+                        "hold_secs": 8.0,
+                        "fees_e8": 200_000,
+                        "net_e8": 15_800_000,
+                        "net_bps": 15.8,
+                        "exit_reason": "TakeProfitSv",
+                        "wallet_after_e8": 10_015_800_000,
+                    },
+                )
+
+            sent: list[str] = []
+            n = tg.poll_once(vdir, tg.NotifierState(), tg.TelegramSender(dry_run=True, sink=sent.append))
+            self.assertEqual(n, 7, msg=f"expected 2 TargetMtmAll + 1 dir_drift_veto + 4 Target TP WINs, got {n}: {sent}")
+            joined = "\n".join(sent)
+            self.assertIn("CYCLE TARGET FLUSH (TargetMtmAll #1 | +1.0% / 100bps) | M3V3 | M3TargetV3 ($100 Tier100)", joined)
+            self.assertIn("CYCLE TARGET FLUSH (TargetMtmAll #1 | +3.0% / 300bps) | M4V4 | M4TargetV4 ($100 Tier100)", joined)
+            self.assertIn("DIR DRIFT VETO (EXP_05 DirDrift) | M4V4 | M4TargetV4 ($100 Tier100) | SOLUSDT Short", joined)
+            self.assertIn("dir_drift_6h_bps: +645.25 bps", joined)
+            self.assertNotIn("shield_veto_signal", joined)
+            for short, arm in (("M3V3", "M3TargetV3"), ("M5V3", "M5HeavyTargetV3"), ("M4V3", "M4TargetV3"), ("M4V4", "M4TargetV4")):
+                self.assertIn(f"WIN | {short} | {arm} ($100)", joined)
+
+    def test_systemd_tg_unit_execstart_silences_ref_and_includes_7_active_arms(self) -> None:
         import shlex
 
         unit_txt = (REPO_ROOT / "deploy" / "v4" / "vortex-alfa4-tg.service").read_text(encoding="utf-8")
@@ -1798,8 +1939,16 @@ class TestV4Telegram(unittest.TestCase):
         self.assertEqual(args.state_file, "data_local/v4_tg_state.json")
         self.assertFalse(args.eof_summary)
         tp_arms = tg.parse_arm_set(args.include_tp_arm)
-        expected_3 = {"M3CycleV2", "M5HeavyCycleV2", "M4FortressV3"}
-        self.assertEqual(tp_arms, expected_3)
+        expected_7 = {
+            "M3CycleV2",
+            "M3TargetV3",
+            "M5HeavyCycleV2",
+            "M5HeavyTargetV3",
+            "M4FortressV3",
+            "M4TargetV3",
+            "M4TargetV4",
+        }
+        self.assertEqual(tp_arms, expected_7)
         self.assertEqual(len(tg.REF_ARMS), 3)
         self.assertEqual(tg.REF_ARMS, frozenset({"M3Ref", "M5HeavyRef", "M4Ref"}))
         self.assertTrue(tp_arms.isdisjoint(tg.REF_ARMS))

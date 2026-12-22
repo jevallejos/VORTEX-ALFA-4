@@ -6,16 +6,22 @@ pub use crate::application::ablation_metrics::{
 };
 pub use crate::application::ablation_telemetry::{ClosedTradeRecord, OpenPositionView};
 use crate::application::{
-    ablation_forensics::SpecRegistry, ablation_hooks::*, ablation_metrics::*, ablation_policy::*,
-    ablation_storm_shield::StormShieldTracker, ablation_v43_sensors::read_engine_rss_kib,
-    ablation_vault::AblationVaultHub, ablation_vault_summary::*,
+    ablation_dir_drift::{DirDriftDecision, DirDriftTracker},
+    ablation_forensics::SpecRegistry,
+    ablation_hooks::*,
+    ablation_metrics::*,
+    ablation_policy::*,
+    ablation_storm_shield::StormShieldTracker,
+    ablation_v43_sensors::read_engine_rss_kib,
+    ablation_vault::AblationVaultHub,
+    ablation_vault_summary::*,
 };
 use crate::domain::arms::{active_arm_registry, universes::ORACLE_SYMBOL, ArmPolicy};
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals::SignalEngine;
 use crate::domain::signals::ablation_types::{CapitalTier, LiveEvent};
 
-pub const M_CUM_REF: usize = 334;
+pub const M_CUM_REF: usize = 338;
 
 pub struct AblationRunner {
     rtt_ms: f64,
@@ -31,10 +37,14 @@ pub struct AblationRunner {
     bin_spread_bps: BTreeMap<String, f64>,
     pub(super) sig_eng: SignalEngine,
     pub(super) storm_shield: StormShieldTracker,
+    pub(super) dir_drift: DirDriftTracker,
     pub(super) policies: Vec<&'static dyn ArmPolicy>,
     pub(super) tiers: Vec<CapitalTier>,
     pub(super) arms: Vec<ArmRuntime>,
     pub(super) next_open_tid: Vec<u64>,
+    pub(super) target_closed_buf: Vec<ClosedTradeBundle>,
+    pub(super) closed_buf: Vec<ClosedTradeBundle>,
+    pub(super) qa_logged_buf: Vec<bool>,
     pulse_seq: u64,
     pub(super) vaults: Option<AblationVaultHub>,
 }
@@ -74,6 +84,7 @@ impl AblationRunner {
             BTreeMap::new(),
             BTreeMap::new(),
         );
+        let n_policies = policies.len();
         Self {
             rtt_ms: rtt,
             pulse_ns: i64::try_from(pulse_secs)
@@ -90,7 +101,11 @@ impl AblationRunner {
             bin_spread_bps,
             sig_eng: SignalEngine::new(),
             storm_shield: StormShieldTracker::new(),
-            next_open_tid: vec![0; policies.len()],
+            dir_drift: DirDriftTracker::new(),
+            next_open_tid: vec![0; n_policies],
+            target_closed_buf: Vec::with_capacity(32),
+            closed_buf: Vec::with_capacity(32),
+            qa_logged_buf: vec![false; n_policies],
             policies,
             tiers: tier_list,
             arms,
@@ -128,6 +143,11 @@ impl AblationRunner {
     #[must_use]
     pub fn storm_shield(&self) -> &StormShieldTracker {
         &self.storm_shield
+    }
+
+    #[must_use]
+    pub fn dir_drift(&self) -> &DirDriftTracker {
+        &self.dir_drift
     }
 
     pub fn record_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Result<(), DomainError> {
@@ -199,10 +219,14 @@ impl AblationRunner {
             .flatten();
         if let Some(si) = si_opt {
             self.observe_storm_shield(ev, si, r);
+            self.observe_dir_drift(ev, si, r);
             self.step_arms(ev, si, (r, ex), on_trade)?;
         }
         let storm_on = si_opt.is_some_and(|si| self.storm_shield.is_active(si));
         let medians = si_opt.map_or((0.0, 0.0), |si| self.storm_shield.current_medians(si));
+        let dir_drift = si_opt.map_or(DirDriftDecision::ALLOW_ALL, |si| {
+            self.dir_drift.current_decision(si)
+        });
         let (a, s, bs) = (&mut self.arms, &self.specs, &self.bin_spread_bps);
         dispatch_entry_signal(
             a,
@@ -210,7 +234,7 @@ impl AblationRunner {
             (s, bs),
             (r, ex),
             self.vaults.as_mut(),
-            (self.tiers.len().max(1), storm_on, medians),
+            (self.tiers.len().max(1), storm_on, medians, dir_drift),
         )?;
         if self.pulse_ns > 0 && r > 0 {
             let tgt = *self
@@ -225,6 +249,7 @@ impl AblationRunner {
 
     fn emit_pulse(&mut self, r: i64) -> Result<AblationPulse, DomainError> {
         self.storm_shield.flush_closed_before(r);
+        self.dir_drift.flush_closed_before(r);
         self.next_pulse_ns = Some(r.saturating_add(self.pulse_ns));
         let n_tiers = self.tiers.len().max(1);
         for (idx, a) in self.arms.iter_mut().enumerate() {

@@ -1109,12 +1109,12 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
 
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 334
+        summary.m_cum_ref == 338
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 24
+            && summary.portfolios.len() == 40
             && summary.global_max_abs_drift_e8 == 0,
         &format!(
-            "24-sym 6x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
+            "24-sym 10x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
             summary.m_cum_ref,
             summary.specs_loaded,
             summary.portfolios.len(),
@@ -1122,7 +1122,7 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
         ),
     )?;
 
-    // All 7 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
+    // All 17 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
     let diffs = [
         (
             "m3_v2_minus_m3_ref",
@@ -1131,16 +1131,46 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
             &summary.m3_v2_minus_m3_ref,
         ),
         (
+            "m3_v3_minus_m3_ref",
+            ArmId::M3TargetV3,
+            ArmId::M3Ref,
+            &summary.m3_v3_minus_m3_ref,
+        ),
+        (
+            "m3_v3_minus_m3_v2",
+            ArmId::M3TargetV3,
+            ArmId::M3CycleV2,
+            &summary.m3_v3_minus_m3_v2,
+        ),
+        (
             "m5_heavy_v2_minus_m5_heavy_ref",
             ArmId::M5HeavyCycleV2,
             ArmId::M5HeavyRef,
             &summary.m5_heavy_v2_minus_m5_heavy_ref,
         ),
         (
+            "m5_heavy_v3_minus_m5_heavy_ref",
+            ArmId::M5HeavyTargetV3,
+            ArmId::M5HeavyRef,
+            &summary.m5_heavy_v3_minus_m5_heavy_ref,
+        ),
+        (
+            "m5_heavy_v3_minus_m5_heavy_v2",
+            ArmId::M5HeavyTargetV3,
+            ArmId::M5HeavyCycleV2,
+            &summary.m5_heavy_v3_minus_m5_heavy_v2,
+        ),
+        (
             "m5_heavy_v2_minus_m3_v2",
             ArmId::M5HeavyCycleV2,
             ArmId::M3CycleV2,
             &summary.m5_heavy_v2_minus_m3_v2,
+        ),
+        (
+            "m5_heavy_v3_minus_m3_v3",
+            ArmId::M5HeavyTargetV3,
+            ArmId::M3TargetV3,
+            &summary.m5_heavy_v3_minus_m3_v3,
         ),
         (
             "m5_heavy_ref_minus_m3_ref",
@@ -1153,6 +1183,36 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
             ArmId::M4FortressV3,
             ArmId::M4Ref,
             &summary.m4_fortress_v3_minus_m4_ref,
+        ),
+        (
+            "m4_v3_minus_m4_ref",
+            ArmId::M4TargetV3,
+            ArmId::M4Ref,
+            &summary.m4_v3_minus_m4_ref,
+        ),
+        (
+            "m4_v4_minus_m4_ref",
+            ArmId::M4TargetV4,
+            ArmId::M4Ref,
+            &summary.m4_v4_minus_m4_ref,
+        ),
+        (
+            "m4_v3_minus_m4_fortress_v3",
+            ArmId::M4TargetV3,
+            ArmId::M4FortressV3,
+            &summary.m4_v3_minus_m4_fortress_v3,
+        ),
+        (
+            "m4_v4_minus_m4_fortress_v3",
+            ArmId::M4TargetV4,
+            ArmId::M4FortressV3,
+            &summary.m4_v4_minus_m4_fortress_v3,
+        ),
+        (
+            "m4_v4_minus_m4_v3",
+            ArmId::M4TargetV4,
+            ArmId::M4TargetV3,
+            &summary.m4_v4_minus_m4_v3,
         ),
         (
             "m4_ref_minus_m3_ref",
@@ -1205,18 +1265,21 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_raw)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     check(
-        sum_all.arm_vaults.len() == 6
+        sum_all.arm_vaults.len() == 10
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 24
+            && latest.snapshots.len() == 40
             && latest.global_max_abs_drift_e8 == 0,
-        "6-vault summary_all / latest_state checks failed",
+        "10-vault summary_all / latest_state checks failed",
     )?;
 
     for arm in ArmId::ALL {
         let pol = policy_for(arm);
         let vdir = pol.vault_dir_name();
         let arm_json = format!("{arm:?}");
-        let is_cycle = pol.cycle_flush_variant().is_some();
+        let is_v2_cycle = pol.cycle_flush_variant().is_some();
+        let is_target = pol
+            .target_cycle_bps_for_tier(CapitalTier::tier100())
+            .is_some();
         let adir = dir.0.join(vdir);
         let allowed: BTreeSet<&str> = pol.allowed_symbols().iter().copied().collect();
 
@@ -1272,13 +1335,18 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
                 cf_tiers.insert(tier_val);
             }
         }
-        if is_cycle {
+        if is_v2_cycle {
             check(
                 cf_tiers.len() == 4,
                 &format!(
                     "{vdir} expected CycleFlush event across all 4 tiers, got {}",
                     cf_tiers.len()
                 ),
+            )?;
+        } else if is_target {
+            check(
+                !cf_tiers.is_empty(),
+                &format!("{vdir} expected TargetMtmAll CycleFlush event"),
             )?;
         } else {
             check(

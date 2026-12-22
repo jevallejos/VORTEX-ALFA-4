@@ -9,7 +9,7 @@ use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_exits::ESCAPE_MAKER_TIMEOUT_NS;
 use crate::domain::signals::ablation_types::*;
 use crate::domain::types::Side;
-use ExitReason::{CycleFlushV2, IsolatedLiquidation};
+use ExitReason::{CycleFlushV2, CycleTargetFlush, IsolatedLiquidation};
 
 pub type RedEntry = (String, Side, i64);
 
@@ -243,6 +243,9 @@ impl CycleFlushController {
             theta_pct: self.flush_trigger_theta_pct,
             ratio_pct: self.flush_trigger_ratio_pct,
             drift_e8,
+            target_bps: 0,
+            cycle_start_w_op_e8: 0,
+            realizable_equity_e8: 0,
         };
         *self = Self::new(st.variant);
         self.state = st;
@@ -275,7 +278,7 @@ pub(crate) fn on_ledger_fill(
     prev: i128,
     ex: Option<(&str, ExitReason, bool)>,
 ) -> Result<bool, DomainError> {
-    let fl = ex.is_some_and(|(_, r, _)| r == CycleFlushV2);
+    let fl = ex.is_some_and(|(_, r, _)| r == CycleFlushV2 || r == CycleTargetFlush);
     let Some(c) = cf else {
         return Ok(fl);
     };

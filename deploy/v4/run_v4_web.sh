@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# VORTEX-ALFA-4.3 Loopback Web Observatory (24 Symbols, 6 Arms, 4 Tiers, 24 Portfolios, 6 Vaults + market_1m.jsonl, /, /matrix, /legacy)
+# VORTEX-ALFA-4.3 Loopback Web Observatory (24 Symbols, 10 Arms, 4 Tiers, 40 Portfolios, 10 Vaults + market_1m.jsonl, /, /matrix, /legacy)
 
 PY="${VORTEX_PYTHON:-python3}"
 SCRIPT="${VORTEX_WEB_SCRIPT:-scripts/vortex_paper_ablation_web.py}"

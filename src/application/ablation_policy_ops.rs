@@ -1,15 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::{
-    ablation_cycle_flush::*, ablation_hooks::*, ablation_metrics::*, ablation_policy::*,
-    ablation_pruning::*, ablation_shield_veto::*, ablation_v43_sensors::*,
-    ablation_vault::AblationVaultHub,
+    ablation_cycle_flush::*, ablation_dir_drift::DirDriftDecision, ablation_hooks::*,
+    ablation_metrics::*, ablation_policy::*, ablation_pruning::*, ablation_shield_veto::*,
+    ablation_v43_sensors::*, ablation_vault::AblationVaultHub,
 };
 use crate::domain::arms::TpPlacementMode;
 use crate::domain::cycle_flush::CycleFlushEvent;
 use crate::domain::signals::ablation_signals::{SignalEngine, SymbolMicroState};
 use crate::domain::signals::ablation_types::*;
-use crate::domain::types::BPS_PER_UNIT;
+use crate::domain::types::{Side, BPS_PER_UNIT};
 use ExitReason::SprtAbort;
 
 static EMPTY_SYMS: BTreeSet<String> = BTreeSet::new();
@@ -129,11 +129,13 @@ impl ArmRuntime {
 
     pub(crate) fn snapshot(&self, books: &BboMap, z: Option<usize>) -> Res<ArmMetricsSnapshot> {
         let (lt, re) = (self.last_ts_ns, self.fifo.resting_entry_count());
-        let cf = self
-            .cycle_flush
-            .as_ref()
-            .map(|c| c.telemetry(&self.ledger, books, lt))
-            .transpose()?;
+        let cf = if let Some(c) = self.cycle_flush.as_ref() {
+            Some(c.telemetry(&self.ledger, books, lt)?)
+        } else if let Some(tc) = self.target_cycle.as_ref() {
+            Some(tc.telemetry(&self.ledger, books, lt)?)
+        } else {
+            None
+        };
         let qs = (&self.mae, &self.hold, &self.markouts);
         build_arm_snap_cf(&self.ledger, re, qs, (books, z), cf)
     }
@@ -144,7 +146,7 @@ impl ArmRuntime {
         s: &EntrySignal,
         sp: &InstrumentSpecE8,
         ts: Ts,
-        (sb, storm_on): (f64, bool),
+        (sb, storm_on, dir_drift): (f64, bool, DirDriftDecision),
     ) -> Option<EntryVetoOutcome> {
         let (pol, sym) = (self.policy, &s.symbol);
         let prune = pol.uses_surgical_pruning_v13();
@@ -159,9 +161,13 @@ impl ArmRuntime {
         let (nl, ns, l) = (ol + pl, os + ps, &mut self.ledger);
         let cool = prune && self.pruning.is_in_emergency_cooldown(si, ts.0);
         let storm = storm_on && pol.uses_storm_shield_a24();
+        let drift = pol.uses_dir_drift_exp05()
+            && dir_drift.ready
+            && ((s.side == Side::Long && dir_drift.block_long)
+                || (s.side == Side::Short && dir_drift.block_short));
         let sig_bad = |m: f64| !s.sigma_60s_bps.is_finite() || s.sigma_60s_bps > m;
         let veto_vl = match pol.check_entry(s, nl, ns, cool) {
-            Err(v) if !(storm && v.layer == VetoLayer::SlotCap && !cool) => {
+            Err(v) if !((storm || drift) && v.layer == VetoLayer::SlotCap && !cool) => {
                 l.veto_breakdown.increment(v.layer);
                 l.veto_breakdown.imbalance_penalty += u64::from(v.is_imbalance_penalty);
                 if !cool && v.layer == VetoLayer::SlotCap {
@@ -171,11 +177,13 @@ impl ArmRuntime {
             }
             _ if pol.max_entry_sigma_60s_bps().is_some_and(sig_bad) => Some(VetoLayer::VolCap),
             _ if storm => Some(VetoLayer::StormShield),
+            _ if drift => Some(VetoLayer::DirDrift),
             _ => None,
         };
         if let Some(vl) = veto_vl {
             l.veto_breakdown.increment(vl);
-            return classify_shield_veto(vl, s).map(EntryVetoOutcome::Shield);
+            return classify_shield_veto_with_drift(vl, s, dir_drift.drift_6h_bps)
+                .map(EntryVetoOutcome::Shield);
         }
         let (free, target_clip) = (l.free_wallet_e8(pm), l.effective_clip_e8());
         let clip_ok = passes_min_entry_clip(free, target_clip, pol.min_entry_clip_ratio());
@@ -198,7 +206,7 @@ pub(crate) fn dispatch_entry_signal(
     (specs, bin_sp): (&SpecMap, &BTreeMap<String, f64>),
     ts: Ts,
     mut vaults: Option<&mut AblationVaultHub>,
-    (n_tiers, shield_active, medians): (usize, bool, (f32, f32)),
+    (n_tiers, shield_active, medians, dir_drift): (usize, bool, (f32, f32), DirDriftDecision),
 ) -> Res<()> {
     let (Some(sig), Some(si)) = (sig, sym_idx) else {
         return Ok(());
@@ -211,7 +219,8 @@ pub(crate) fn dispatch_entry_signal(
         n_tiers.max(1),
     );
     for (idx, a) in arms.iter_mut().enumerate() {
-        let Some(out) = a.try_entry_signal(si, &sig, sp, ts, (bsp, shield_active)) else {
+        let Some(out) = a.try_entry_signal(si, &sig, sp, ts, (bsp, shield_active, dir_drift))
+        else {
             continue;
         };
         if let Some(v) = vaults.as_deref_mut() {

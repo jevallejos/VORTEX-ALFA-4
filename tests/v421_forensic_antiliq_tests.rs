@@ -1914,13 +1914,13 @@ fn e2e_44_portfolios_strategy_invariance_and_accounting_parity() -> TestResult {
     )?;
     check(
         sum_plain.m_cum_ref == M_CUM_REF
-            && M_CUM_REF == 334
-            && sum_vault.m_cum_ref == 334
+            && M_CUM_REF == 338
+            && sum_vault.m_cum_ref == 338
             && sum_plain.global_max_abs_drift_e8 == 0
             && sum_vault.global_max_abs_drift_e8 == 0
-            && sum_plain.portfolios.len() == 24
-            && sum_vault.portfolios.len() == 24,
-        "24-portfolio header / m_cum_ref=334 / zero drift check failed",
+            && sum_plain.portfolios.len() == 40
+            && sum_vault.portfolios.len() == 40,
+        "40-portfolio header / m_cum_ref=338 / zero drift check failed",
     )?;
 
     for (a, b) in sum_plain.portfolios.iter().zip(sum_vault.portfolios.iter()) {
@@ -1947,7 +1947,7 @@ fn e2e_44_portfolios_strategy_invariance_and_accounting_parity() -> TestResult {
     let sum_all: VaultSummaryAll =
         serde_json::from_str(&fs::read_to_string(dir.0.join("summary_all.json"))?)?;
     check(
-        sum_all.global_max_abs_drift_e8 == 0 && sum_all.arm_vaults.len() == 6,
+        sum_all.global_max_abs_drift_e8 == 0 && sum_all.arm_vaults.len() == 10,
         "summary_all.json invariant failed",
     )?;
 

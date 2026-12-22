@@ -15,7 +15,7 @@ _PRUNE_LVL = {
     "BreakevenDecay": "Nivel 1 (BreakevenDecay)",
     "Emergency": "Nivel 2 (Emergency)",
 }
-_VETO_KEYS = ("oracle", "hawkes", "friction", "vol_cap", "storm_shield", "btc_guard", "slot_cap", "imbalance_penalty")
+_VETO_KEYS = ("oracle", "hawkes", "friction", "vol_cap", "storm_shield", "dir_drift", "btc_guard", "slot_cap", "imbalance_penalty")
 _MK_KEYS = ("markout_1s_bps", "markout_5s_bps", "markout_15s_bps", "markout_60s_bps")
 _TRADES_MAXLEN = 2000
 _EVENTS_MAXLEN = 1000
@@ -29,6 +29,8 @@ _EVENT_OPT_SLOTS = (
     "actual_red_cost_e8", "net_post_e8", "vault_transfer_e8", "capital_retained_e8",
     "op_wallet_after_e8", "vault_locked_after_e8", "reds_closed", "taker_fills",
     "theta_pct", "ratio_pct", "drift_e8", "variant", "cycle_num", "rule", "action",
+    "target_bps", "target_e8", "cycle_start_w_op_e8", "realizable_equity_e8",
+    "closed_positions", "vault_swept_e8", "liq_debt_paid_e8",
     "cost_e8", "sinking_fund_e8", "mae_bps", "amount_e8", "vault_pending_after_e8",
     "phase_after", "mark_price_e8", "funding_cost_e8", "margin_lost_e8", "net_e8",
     "trade_id", "status", "detail", "engine_rss_kib", "feeder_rss_kib",
@@ -288,6 +290,13 @@ class _EventRec:
         self.cycle_num = _opt_i(row.get("cycle_num"))
         self.rule = _opt_intern(row.get("rule"))
         self.action = _opt_intern(row.get("action"))
+        self.target_bps = _opt_i(row.get("target_bps"))
+        self.target_e8 = _opt_i(row.get("target_e8"))
+        self.cycle_start_w_op_e8 = _opt_i(row.get("cycle_start_w_op_e8"))
+        self.realizable_equity_e8 = _opt_i(row.get("realizable_equity_e8"))
+        self.closed_positions = _opt_i(row.get("closed_positions"))
+        self.vault_swept_e8 = _opt_i(row.get("vault_swept_e8"))
+        self.liq_debt_paid_e8 = _opt_i(row.get("liq_debt_paid_e8"))
         self.cost_e8 = _opt_i(row.get("cost_e8"))
         sf_raw = row.get("sinking_fund_e8") if row.get("sinking_fund_e8") is not None else row.get("sinking_fund_after_e8")
         self.sinking_fund_e8 = _opt_i(sf_raw)

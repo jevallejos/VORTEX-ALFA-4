@@ -68,6 +68,19 @@ impl AblationRunner {
         }
     }
 
+    pub(super) fn observe_dir_drift(&mut self, ev: &LiveEvent, si: usize, ts_ns: i64) {
+        if let LiveEvent::BookL2 { bids, asks, .. } = ev {
+            if let (Some(&[bp, bq]), Some(&[ap, aq])) = (bids.first(), asks.first()) {
+                if bp > 0 && ap >= bp && bq > 0 && aq > 0 {
+                    let mid_e8 = ((i128::from(bp) + i128::from(ap)) >> 1) as i64;
+                    self.dir_drift.observe_tick(si, ts_ns, mid_e8);
+                    return;
+                }
+            }
+        }
+        self.dir_drift.flush_symbol_before(si, ts_ns);
+    }
+
     pub(super) fn log_closed<F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>>(
         v_opt: &mut Option<AblationVaultHub>,
         sr: &SpecRegistry,
@@ -117,7 +130,7 @@ impl AblationRunner {
         }
         let (st, sp) = (self.sig_eng.symbol_state(sym), self.specs.get(sym));
         let sg = st.map_or(15.0, |s| s.sigma_60s_bps());
-        let mut qa_logged = vec![false; self.policies.len()];
+        self.qa_logged_buf.fill(false);
         let n_tiers = self.tiers.len().max(1);
         for (idx, arm) in self.arms.iter_mut().enumerate() {
             arm.note_ts(ts.0);
@@ -163,7 +176,7 @@ impl AblationRunner {
                 }
                 _ => {}
             }
-            let mut closed: Vec<ClosedTradeBundle> = Vec::new();
+            self.closed_buf.clear();
             if matches!(ev, LiveEvent::BookL2 { .. }) {
                 if let Some(p) = arm.ledger.positions.get_mut(sym) {
                     update_pos_traj_on_book(p, arm.forensics.target_notional_e8(sym), bbo, ts.0);
@@ -180,7 +193,7 @@ impl AblationRunner {
                 &fills,
                 fmkt,
                 (ts.1, &mut self.next_open_tid[arm_idx]),
-                &mut closed,
+                &mut self.closed_buf,
             )?;
             if let Some(lp) = lpx {
                 let open_tid = arm.forensics.open_trade_id(sym);
@@ -199,8 +212,13 @@ impl AblationRunner {
                     }
                 }
                 if let Some(rec) = arm.check_isolated_liquidation(sym, lp, ts.0, st)? {
-                    arm.on_closed(sym, rec, ts, &mut closed);
-                    if arm.policy.cycle_flush_variant().is_some() {
+                    arm.on_closed(sym, rec, ts, &mut self.closed_buf);
+                    if arm.policy.cycle_flush_variant().is_some()
+                        || arm
+                            .policy
+                            .target_cycle_bps_for_tier(arm.ledger.tier)
+                            .is_some()
+                    {
                         arm.pruning.arm_emergency_cooldown(si, ts.0);
                     }
                 }
@@ -210,11 +228,11 @@ impl AblationRunner {
                 &mut self.vaults,
                 &self.spec_reg,
                 arm_idx,
-                &closed,
+                &self.closed_buf,
                 lp_f,
                 on_trade,
             )?;
-            if !closed.is_empty() {
+            if !self.closed_buf.is_empty() {
                 sweep_arm_and_log(self.vaults.as_mut(), arm, arm_idx, &self.books, ts.0)?;
             }
             if let Some(px) = tpx.filter(|&p| p > 0) {
@@ -229,6 +247,29 @@ impl AblationRunner {
                         v.on_cycle_flush(arm_idx, arm.ledger.tier, &cf_ev)?;
                     }
                 }
+                self.target_closed_buf.clear();
+                let tc_ev = arm.run_target_cycle(
+                    ts,
+                    &self.books,
+                    &self.specs,
+                    &self.sig_eng,
+                    &mut self.target_closed_buf,
+                )?;
+                if !self.target_closed_buf.is_empty() {
+                    Self::log_closed(
+                        &mut self.vaults,
+                        &self.spec_reg,
+                        arm_idx,
+                        &self.target_closed_buf,
+                        None,
+                        on_trade,
+                    )?;
+                }
+                if let Some(cf_ev) = tc_ev {
+                    if let Some(v) = self.vaults.as_mut() {
+                        v.on_cycle_flush(arm_idx, arm.ledger.tier, &cf_ev)?;
+                    }
+                }
                 for pe in arm.run_pruning(ts, (&self.books, &self.specs), &self.spec_reg)? {
                     if let Some(v) = self.vaults.as_mut() {
                         v.on_prune_action(arm_idx, arm.ledger.tier, &pe)?;
@@ -237,8 +278,10 @@ impl AblationRunner {
             }
             arm.cancel_stale_entries(sym, bbo, ts);
             if let Some((rsn, n)) = arm.maybe_abort_resting_queue(sym, st, ts) {
-                if n > 0 && !qa_logged[arm_idx] {
-                    qa_logged[arm_idx] = true;
+                if n > 0 && self.qa_logged_buf.get(arm_idx).copied() == Some(false) {
+                    if let Some(flag) = self.qa_logged_buf.get_mut(arm_idx) {
+                        *flag = true;
+                    }
                     if let Some(v) = self.vaults.as_mut() {
                         v.on_queue_abort(arm_idx, arm.ledger.tier, sym, rsn, n, ts.0)?;
                     }

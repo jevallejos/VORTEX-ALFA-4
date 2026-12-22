@@ -6,10 +6,14 @@ CHARTS_JS: str = r"""
 const ARM_COLORS = {
   M3Ref: "#94a3b8",
   M3CycleV2: "#22d3ee",
+  M3TargetV3: "#60a5fa",
   M5HeavyRef: "#38bdf8",
   M5HeavyCycleV2: "#10b981",
+  M5HeavyTargetV3: "#34d399",
   M4Ref: "#a78bfa",
   M4FortressV3: "#fb7185",
+  M4TargetV3: "#f59e0b",
+  M4TargetV4: "#e879f9",
 };
 const GOAL_FALLBACK_COLORS = ["#38bdf8", "#22d3ee", "#10b981", "#f59e0b", "#a78bfa", "#fb7185", "#eab308", "#60a5fa", "#f472b6", "#2dd4bf", "#94a3b8"];
 function prepCanvas(canvas) {

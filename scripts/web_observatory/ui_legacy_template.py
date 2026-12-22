@@ -128,7 +128,7 @@ def render_legacy_html() -> str:
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=334 | t_crit=4.1739</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=338 | t_crit=4.1766</span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>

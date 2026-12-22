@@ -1168,22 +1168,32 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "classification",
     )?;
     check(
-        summary.m_cum_ref == 334 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
+        summary.m_cum_ref == 338 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
         "counts",
     )?;
     check(
-        summary.portfolios.len() == 24 && summary.global_max_abs_drift_e8 == 0,
-        "24 portfolios & zero drift",
+        summary.portfolios.len() == 40 && summary.global_max_abs_drift_e8 == 0,
+        "40 portfolios & zero drift",
     )?;
     check(
         summary.m3_v2_minus_m3_ref.len() == 4
+            && summary.m3_v3_minus_m3_ref.len() == 4
+            && summary.m3_v3_minus_m3_v2.len() == 4
             && summary.m5_heavy_v2_minus_m5_heavy_ref.len() == 4
+            && summary.m5_heavy_v3_minus_m5_heavy_ref.len() == 4
+            && summary.m5_heavy_v3_minus_m5_heavy_v2.len() == 4
             && summary.m5_heavy_v2_minus_m3_v2.len() == 4
+            && summary.m5_heavy_v3_minus_m3_v3.len() == 4
             && summary.m5_heavy_ref_minus_m3_ref.len() == 4
             && summary.m4_fortress_v3_minus_m4_ref.len() == 4
+            && summary.m4_v3_minus_m4_ref.len() == 4
+            && summary.m4_v4_minus_m4_ref.len() == 4
+            && summary.m4_v3_minus_m4_fortress_v3.len() == 4
+            && summary.m4_v4_minus_m4_fortress_v3.len() == 4
+            && summary.m4_v4_minus_m4_v3.len() == 4
             && summary.m4_ref_minus_m3_ref.len() == 4
             && summary.m4_fortress_v3_minus_m3_v2.len() == 4,
-        "7 diff pairs x 4 tiers",
+        "17 diff pairs x 4 tiers",
     )?;
 
     let m5_2k = summary
@@ -1236,8 +1246,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         .map(serde_json::from_str)
         .collect::<Result<Vec<_>, _>>()?;
     check(
-        !pulses.is_empty() && pulses[0].snapshots.len() == 24,
-        "pulses.jsonl non-empty with 24 snapshots",
+        !pulses.is_empty() && pulses[0].snapshots.len() == 40,
+        "pulses.jsonl non-empty with 40 snapshots",
     )?;
     Ok(())
 }

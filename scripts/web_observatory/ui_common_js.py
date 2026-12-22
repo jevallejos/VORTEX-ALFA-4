@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 COMMON_JS: str = r"""
-const ARMS_ORDER = ["M3Ref", "M3CycleV2", "M5HeavyRef", "M5HeavyCycleV2", "M4Ref", "M4FortressV3"];
+const ARMS_ORDER = [
+  "M3Ref", "M3CycleV2", "M3TargetV3",
+  "M5HeavyRef", "M5HeavyCycleV2", "M5HeavyTargetV3",
+  "M4Ref", "M4FortressV3", "M4TargetV3", "M4TargetV4",
+];
 const ARM_META_UI = {
-  M3Ref: { code: "M3R", fam: "M3", univ: "M3_11", variant: "Ref" },
-  M3CycleV2: { code: "M3V2", fam: "M3", univ: "M3_11", variant: "V2+" },
-  M5HeavyRef: { code: "M5R", fam: "M5", univ: "M5_17", variant: "Ref" },
-  M5HeavyCycleV2: { code: "M5V2", fam: "M5", univ: "M5_17", variant: "V2+" },
-  M4Ref: { code: "M4R", fam: "M4", univ: "U18", variant: "Ref" },
-  M4FortressV3: { code: "M4F3", fam: "M4", univ: "U18", variant: "V3 Fortress" },
+  M3Ref: { code: "M3R", fam: "M3", univ: "M3_11", variant: "Ref", isTarget: false, usesSS: false, usesDD: false },
+  M3CycleV2: { code: "M3V2", fam: "M3", univ: "M3_11", variant: "V2+", isTarget: false, usesSS: false, usesDD: false },
+  M3TargetV3: { code: "M3V3", fam: "M3", univ: "M3_11", variant: "Target V3 (+1.0%)", isTarget: true, usesSS: false, usesDD: false },
+  M5HeavyRef: { code: "M5R", fam: "M5", univ: "M5_17", variant: "Ref", isTarget: false, usesSS: false, usesDD: false },
+  M5HeavyCycleV2: { code: "M5V2", fam: "M5", univ: "M5_17", variant: "V2+", isTarget: false, usesSS: false, usesDD: false },
+  M5HeavyTargetV3: { code: "M5V3", fam: "M5", univ: "M5_17", variant: "Target V3 (+1.0%)", isTarget: true, usesSS: false, usesDD: false },
+  M4Ref: { code: "M4R", fam: "M4", univ: "U18", variant: "Ref", isTarget: false, usesSS: false, usesDD: false },
+  M4FortressV3: { code: "M4F3", fam: "M4", univ: "U18", variant: "V3 Fortress", isTarget: false, usesSS: true, usesDD: false },
+  M4TargetV3: { code: "M4V3", fam: "M4", univ: "U18", variant: "Target V3 (+1.0% A2.4)", isTarget: true, usesSS: true, usesDD: true },
+  M4TargetV4: { code: "M4V4", fam: "M4", univ: "U18", variant: "Target V4 (+3.0%/+1.0%)", isTarget: true, usesSS: true, usesDD: true },
 };
 const DEFAULT_TIERS = ["Tier100", "Tier200", "Tier1000", "Tier2000"];
 const MAX_TOTAL_SLOTS = 10;
@@ -20,16 +28,41 @@ const M3_11 = ["ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUS
 const M5_17 = M3_11.concat(["AAVEUSDT", "LTCUSDT", "INJUSDT", "HBARUSDT", "APTUSDT", "OPUSDT"]);
 const U18 = M3_11.concat(["PENDLEUSDT", "EDENUSDT", "ENAUSDT", "STRKUSDT", "1000PEPEUSDT", "AAVEUSDT", "ALGOUSDT"]);
 const FALLBACK_UNIV = {
-  M3Ref: M3_11, M3CycleV2: M3_11,
-  M5HeavyRef: M5_17, M5HeavyCycleV2: M5_17,
-  M4Ref: U18, M4FortressV3: U18,
+  M3Ref: M3_11, M3CycleV2: M3_11, M3TargetV3: M3_11,
+  M5HeavyRef: M5_17, M5HeavyCycleV2: M5_17, M5HeavyTargetV3: M5_17,
+  M4Ref: U18, M4FortressV3: U18, M4TargetV3: U18, M4TargetV4: U18,
 };
 function getArmMetaUi(st, arm) {
   const m = st && Array.isArray(st.arms_meta) && st.arms_meta.find((x) => x.arm === arm);
-  if (m) return { code: m.short || arm, fam: arm.slice(0, 2), univ: m.universe_name || "-", variant: m.arm_badge || (m.cycle_variant ? m.cycle_variant : "Ref") };
+  if (m) {
+    return {
+      code: m.short || arm, fam: arm.slice(0, 2), univ: m.universe_name || "-",
+      variant: m.arm_badge || (m.cycle_variant ? m.cycle_variant : "Ref"),
+      isTarget: Boolean(m.is_target || arm.includes("Target")),
+      usesSS: Boolean(m.uses_storm_shield || m.is_fortress || arm.includes("Fortress")),
+      usesDD: Boolean(m.uses_dir_drift),
+    };
+  }
   if (ARM_META_UI[arm]) return ARM_META_UI[arm];
-  const fam = arm.slice(0, 2), v = arm.includes("Fortress") ? "V3 Fortress" : (arm.includes("CycleV2") ? "V2+" : (arm.includes("Cycle") ? "V1+" : "Ref"));
-  return { code: arm.replace(/Heavy|Cycle|Fortress/g, (s) => (s === "Fortress" ? "F" : "")).slice(0, 5), fam, univ: fam === "M4" ? "U18" : (fam === "M5" ? "M5_17" : "M3_11"), variant: v };
+  const fam = arm.slice(0, 2);
+  const v = arm === "M4TargetV4" ? "Target V4 (+3.0%/+1.0%)"
+    : (arm.includes("Target") ? "Target V3 (+1.0%)"
+      : (arm.includes("Fortress") ? "V3 Fortress"
+        : (arm.includes("CycleV2") ? "V2+" : (arm.includes("Cycle") ? "V1+" : "Ref"))));
+  return {
+    code: arm.replace(/Heavy|Cycle|Fortress|Target/g, (s) => (s === "Fortress" ? "F" : "")).slice(0, 5),
+    fam, univ: fam === "M4" ? "U18" : (fam === "M5" ? "M5_17" : "M3_11"),
+    variant: v, isTarget: arm.includes("Target"), usesSS: arm.includes("Fortress"), usesDD: arm.startsWith("M4Target"),
+  };
+}
+function badgeClassForVariant(v) {
+  const s = String(v || "Ref");
+  if (s === "V3 Fortress") return "b-f3";
+  if (s.includes("Target V4")) return "b-tv4";
+  if (s.includes("Target V3")) return "b-tv3";
+  if (s === "V2+") return "b-v2";
+  if (s === "V1+") return "b-v1";
+  return "b-ref";
 }
 const byId = (id) => document.getElementById(id);
 const onEvt = (id, ev, fn) => { const el = byId(id); if (el) el.addEventListener(ev, fn); };
@@ -140,13 +173,16 @@ function syncSelectOpts(id, values, emptyLabel, preferred) {
 }
 function cycStateBadge(st) {
   const s = String(st || "LOCKED_24H");
-  const c = s === "WATCHING" ? "b-info" : (s === "N/A (Ref)" ? "b-cyc" : "b-lock");
+  const c = s === "TARGET_ARMED" ? "b-tv3" : (s === "WATCHING" ? "b-info" : (s === "N/A (Ref)" ? "b-cyc" : "b-lock"));
   return `<span class="badge ${c}">${esc(s)}</span>`;
 }
 function normPort(p) {
   const w0 = Number(p.w0_usd || TIER_W0[p.tier] || 100), al = Number(p.active_longs ?? p.active_long ?? 0), as = Number(p.active_shorts ?? p.active_short ?? 0);
   const eMtm = Number(p.e_total_mtm_usd ?? p.equity_mtm_usd ?? w0), opW = Number(p.op_wallet_usd ?? p.wallet_usd ?? w0), wOp = Number(p.w_op_usd ?? opW);
   const cv = String(p.cycle_variant ?? (p.cycle_flush && p.cycle_flush.variant) ?? "");
+  const isTgt = Boolean(p.is_target || (p.arm && String(p.arm).includes("Target")) || cv.includes("Target"));
+  const tbps = Number(p.target_bps ?? (p.cycle_flush && p.cycle_flush.target_bps) ?? 0);
+  const tpct = Number(p.target_pct ?? (tbps > 0 ? tbps / 100 : 0));
   const gUsd = Number(p.cycle_op_gain_usd ?? (p.cycle_op_gain_e8 != null ? p.cycle_op_gain_e8 / 1e8 : 0));
   const ldUsd = Number(p.liq_debt_usd ?? (p.liq_debt_e8 != null ? p.liq_debt_e8 / 1e8 : 0));
   const dpUsd = Number(p.debt_paid_usd ?? (p.debt_paid_e8 != null ? p.debt_paid_e8 / 1e8 : 0));
@@ -159,7 +195,7 @@ function normPort(p) {
     b_mid_usd: Number(p.b_mid_usd ?? (p.b_mid_e8 != null ? p.b_mid_e8 / 1e8 : wOp * 0.0175)),
     b_max_usd: Number(p.b_max_usd ?? (p.b_max_e8 != null ? p.b_max_e8 / 1e8 : wOp * 0.035)),
     min_sweep_lot_usd: Number(p.min_sweep_lot_usd ?? (p.min_sweep_lot_e8 != null ? p.min_sweep_lot_e8 / 1e8 : w0 * 0.01)),
-    cycle_variant: cv, cycle_state: String(p.cycle_state || (cv ? "LOCKED_24H" : "N/A (Ref)")),
+    cycle_variant: cv, cycle_state: String(p.cycle_state || (cv ? (isTgt ? "TARGET_ARMED" : "LOCKED_24H") : "N/A (Ref)")),
     cycle_elapsed_h: Number(p.cycle_elapsed_h || 0), cycle_op_gain_usd: gUsd,
     liq_debt_usd: ldUsd, debt_paid_usd: dpUsd, babies_spared: Number(p.babies_spared || 0),
     g_min_usd: Number(p.g_min_usd || 0), red_positions_count: Number(p.red_positions_count || 0),
@@ -168,7 +204,15 @@ function normPort(p) {
     limbo_hours: Number(p.limbo_hours || 0), vetoes: p.vetoes || {},
     vol_cap_vetoes: Number(p.vol_cap_vetoes ?? (p.vetoes && p.vetoes.vol_cap) ?? 0),
     storm_shield_vetoes: Number(p.storm_shield_vetoes ?? (p.vetoes && p.vetoes.storm_shield) ?? 0),
-    is_fortress: Boolean(p.is_fortress),
+    dir_drift_vetoes: Number(p.dir_drift_vetoes ?? (p.vetoes && p.vetoes.dir_drift) ?? 0),
+    target_bps: tbps, target_pct: tpct,
+    cycle_start_w_op_usd: Number(p.cycle_start_w_op_usd ?? wOp),
+    realizable_equity_usd: Number(p.realizable_equity_usd ?? (opW + Number(p.upnl_usd || 0))),
+    vault_swept_usd: Number(p.vault_swept_usd ?? 0),
+    closed_positions: Number(p.closed_positions ?? p.red_positions_count ?? 0),
+    is_fortress: Boolean(p.is_fortress), is_target: isTgt,
+    uses_storm_shield: Boolean(p.uses_storm_shield || p.is_fortress),
+    uses_dir_drift: Boolean(p.uses_dir_drift),
     arm_badge: String(p.arm_badge || (ARM_META_UI[p.arm] && ARM_META_UI[p.arm].variant) || (cv ? cv : "Ref")),
   };
 }
@@ -283,7 +327,7 @@ function renderTopbarCommon(d) {
   const dr = Number(d.global_max_abs_drift_e8 || 0), db = byId("driftBadge");
   if (db) { db.className = "badge " + (dr === 0 ? "b-ok" : "b-bad"); db.textContent = "DRIFT_E8: " + dr; }
   const vb = byId("verBanner");
-  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 334} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1739).toFixed(4)}`;
+  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 338} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1766).toFixed(4)}`;
   const ml = byId("metaLine");
   if (ml) ml.textContent = `pulse #${d.pulse_seq ?? d.pulses ?? 0} | ${d.utc_now || "-"} | Eventos: ${Number(d.events_processed || 0).toLocaleString("en-US")} | Run: ${d.run_id || "-"} | ${d.classification || "DIAGNOSTIC_ABLATION_ONLY"}`;
   const el = Math.max(0, Number(d.elapsed_h || 0)), tgt = Math.max(1, Number(d.target_h || 168));

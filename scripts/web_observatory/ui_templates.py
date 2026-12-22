@@ -44,7 +44,7 @@ def render_dashboard_html() -> str:
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=334 | t_crit=4.1739</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=338 | t_crit=4.1766</span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>
@@ -78,7 +78,7 @@ def render_dashboard_html() -> str:
       <div class="sec-head" style="margin-bottom:0">
         <div>
           <h2>Matriz de Mando <span id="t1MatrixDim">{n_arms}&times;{n_tiers}</span> en Ventana Dedicada</h2>
-          <div class="sub">Vista fullscreen 100vw &times; 100vh en orden M3 &rarr; M5 &rarr; M4 con % Cap, VaultLocked, r%/&theta;% y vetos A2.4 StormShield</div>
+          <div class="sub">Vista fullscreen 100vw &times; 100vh en orden M3 &rarr; M5 &rarr; M4 con % Cap, VaultLocked, r%/&theta;% / Target (+1.0%/+3.0%) y vetos A2.4 StormShield + DirDrift</div>
         </div>
         <button type="button" class="btn-matrix" onclick="openMatrixWindow()">Matriz de Mando ↗</button>
       </div>
@@ -96,7 +96,7 @@ def render_dashboard_html() -> str:
             <th scope="col" title="|uPnL| / Neto Realizado cuando uPnL &lt; 0">uPnL / Neto</th>
             <th scope="col">Trades</th><th scope="col">WinRate</th><th scope="col">Liq</th>
             <th scope="col">Slots (L/S)</th><th scope="col" title="Vetos VolCap sigma&gt;120">VolCap</th>
-            <th scope="col" title="Vetos Fortress A2.4 StormShield">A2.4</th><th scope="col">Drift</th>
+            <th scope="col" title="Vetos Fortress A2.4 StormShield">A2.4</th><th scope="col" title="Vetos EXP_05_DIR_DRIFT">DirDrift</th><th scope="col">Drift</th>
           </tr></thead>
           <tbody id="armsBody"></tbody>
         </table>
@@ -104,8 +104,8 @@ def render_dashboard_html() -> str:
     </div>
     <div class="card-sec">
       <div class="sec-head">
-        <h2>Telemetria en Vivo Cycle-Flush &mdash; <span id="t1CycLbl">Tier100 ($100)</span></h2>
-        <span class="sub">Estado de ciclo, G_c / G_min, deuda de liquidacion, bebes spared, theta y limbo</span>
+        <h2>Telemetria en Vivo Cycle-Flush &amp; TargetMtmAll &mdash; <span id="t1CycLbl">Tier100 ($100)</span></h2>
+        <span class="sub">Estado de ciclo, G_c / G_min o Target (+1.0%/+3.0%), deuda de liquidacion, bebes spared, theta y limbo</span>
       </div>
       <div tabindex="0" role="region" aria-label="Telemetria en vivo de ciclos cycle-flush" class="table-wrap">
         <table>
@@ -120,7 +120,7 @@ def render_dashboard_html() -> str:
       </div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">7</span> Pares V4.3)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M3 &rarr; M5 &rarr; M4)</span></div>
+      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">17</span> Pares V4.3)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M3 &rarr; M5 &rarr; M4)</span></div>
       <div class="grid-4" id="diffCards"></div>
     </div>
     <div class="card-sec">
@@ -168,7 +168,7 @@ def render_dashboard_html() -> str:
 
   <section role="tabpanel" id="p-tab3" aria-labelledby="t-tab3" hidden>
     <div class="card-sec">
-      <div class="sec-head"><h2>Ciclos Cycle-Flush, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V2/V3 Fortress o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
+      <div class="sec-head"><h2>Ciclos Cycle-Flush, TargetMtmAll, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V2 / TargetMtmAll (+1.0% / +3.0%) / V3 Fortress o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
       <div id="treasuryBox"></div>
     </div>
     <div class="card-sec">

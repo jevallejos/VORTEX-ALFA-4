@@ -46,10 +46,10 @@ impl Drop for TempDirGuard {
 }
 
 #[test]
-fn arm_policy_matrix_6_arms_hyper1200_parity() {
+fn arm_policy_matrix_10_arms_hyper1200_parity() {
     assert_eq!(HYPER1200_CAP_WOP_SCALED, 120_000);
-    assert_eq!(ACTIVE_ARMS.len(), 6);
-    assert_eq!(active_arm_registry().len(), 6);
+    assert_eq!(ACTIVE_ARMS.len(), 10);
+    assert_eq!(active_arm_registry().len(), 10);
 
     let ref_arms = [ArmId::M3Ref, ArmId::M5HeavyRef, ArmId::M4Ref];
     for arm in ref_arms {
@@ -60,7 +60,15 @@ fn arm_policy_matrix_6_arms_hyper1200_parity() {
         );
     }
 
-    let cycle_arms = [ArmId::M3CycleV2, ArmId::M5HeavyCycleV2, ArmId::M4FortressV3];
+    let cycle_arms = [
+        ArmId::M3CycleV2,
+        ArmId::M3TargetV3,
+        ArmId::M5HeavyCycleV2,
+        ArmId::M5HeavyTargetV3,
+        ArmId::M4FortressV3,
+        ArmId::M4TargetV3,
+        ArmId::M4TargetV4,
+    ];
     for arm in cycle_arms {
         assert_eq!(
             policy_for(arm).stub_hyper_cap_wop_scaled(),
@@ -81,7 +89,13 @@ fn arm_policy_matrix_6_arms_hyper1200_parity() {
                 assert_eq!(pol.stub_hyper_cap_wop_scaled(), None);
                 seen_ref += 1;
             }
-            ArmId::M3CycleV2 | ArmId::M5HeavyCycleV2 | ArmId::M4FortressV3 => {
+            ArmId::M3CycleV2
+            | ArmId::M3TargetV3
+            | ArmId::M5HeavyCycleV2
+            | ArmId::M5HeavyTargetV3
+            | ArmId::M4FortressV3
+            | ArmId::M4TargetV3
+            | ArmId::M4TargetV4 => {
                 assert_eq!(
                     pol.stub_hyper_cap_wop_scaled(),
                     Some(HYPER1200_CAP_WOP_SCALED)
@@ -91,7 +105,7 @@ fn arm_policy_matrix_6_arms_hyper1200_parity() {
         }
     }
     assert_eq!(seen_ref, 3);
-    assert_eq!(seen_cycle, 3);
+    assert_eq!(seen_cycle, 7);
 }
 
 #[test]
@@ -539,7 +553,9 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         Some(0)
     );
 
-    let is_cycle = |name: &str| name.contains("CycleV") || name.contains("FortressV3");
+    let is_cycle = |name: &str| {
+        name.contains("CycleV") || name.contains("FortressV3") || name.contains("TargetV")
+    };
     for (vdir, trades) in &res_4a.arm_trades {
         assert!(
             !trades.is_empty(),
@@ -918,7 +934,7 @@ fn non_regression_baby_immunity_stub_age_and_prune_antistub_to_gc() {
 
     for (vdir, sum) in &res.arm_summaries {
         assert_eq!(sum["max_abs_drift_e8"].as_i64(), Some(0));
-        if vdir.contains("CycleV") || vdir.contains("FortressV3") {
+        if vdir.contains("CycleV") || vdir.contains("FortressV3") || vdir.contains("TargetV") {
             let t0_cf = &sum["tiers"][0]["cycle_flush"];
             assert_eq!(
                 t0_cf["liq_debt_e8"].as_i64(),

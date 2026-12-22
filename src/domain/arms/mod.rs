@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::cycle_flush::CycleFlushVariant;
 use crate::domain::signals::ablation_types::{
-    ArmId, EntrySignal, ExitReason, QueueAbortReason, VetoLayer,
+    ArmId, CapitalTier, EntrySignal, ExitReason, QueueAbortReason, VetoLayer,
 };
 use crate::domain::types::Side;
 
@@ -13,6 +13,7 @@ pub mod m3_cycle_variants;
 pub mod m3_sprt_bounded;
 pub mod m4_m2_steroids_18;
 pub mod m5_heavy_variants;
+pub mod target_cycle_variants;
 pub mod universes;
 
 /// O(1) bitmask over operable universe indices (`sym_idx < 64`).
@@ -195,6 +196,10 @@ pub trait ArmPolicy: Send + Sync {
         None
     }
 
+    fn target_cycle_bps_for_tier(&self, _tier: CapitalTier) -> Option<i64> {
+        None
+    }
+
     fn max_entry_sigma_60s_bps(&self) -> Option<f64> {
         None
     }
@@ -207,30 +212,46 @@ pub trait ArmPolicy: Send + Sync {
         false
     }
 
+    fn uses_dir_drift_exp05(&self) -> bool {
+        false
+    }
+
     fn uses_emergency_pruning_2a_2b(&self) -> bool {
-        self.uses_surgical_pruning_v13() && self.cycle_flush_variant().is_none()
+        self.uses_surgical_pruning_v13()
+            && self.cycle_flush_variant().is_none()
+            && self
+                .target_cycle_bps_for_tier(CapitalTier::tier100())
+                .is_none()
     }
 
     fn vault_dir_name(&self) -> &'static str {
         match self.spec().id {
             ArmId::M3Ref => "M3_Ref",
             ArmId::M3CycleV2 => "M3_CycleV2",
+            ArmId::M3TargetV3 => "M3_TargetV3",
             ArmId::M5HeavyRef => "M5_Heavy_Ref",
             ArmId::M5HeavyCycleV2 => "M5_Heavy_CycleV2",
+            ArmId::M5HeavyTargetV3 => "M5_Heavy_TargetV3",
             ArmId::M4Ref => "M4_Ref",
             ArmId::M4FortressV3 => "M4_FortressV3",
+            ArmId::M4TargetV3 => "M4_TargetV3",
+            ArmId::M4TargetV4 => "M4_TargetV4",
         }
     }
 }
 
-/// Registered active arms evaluated by `AblationRunner` (6 isolated arms in M3 -> M5 -> M4 order).
+/// Registered active arms evaluated by `AblationRunner` (10 isolated arms in M3 -> M5 -> M4 order).
 pub const ACTIVE_ARMS: [&'static dyn ArmPolicy; ArmId::COUNT] = [
     &m3_sprt_bounded::M3_POLICY,
     &m3_cycle_variants::M3_V2_POLICY,
+    &target_cycle_variants::M3_TARGET_V3_POLICY,
     &m5_heavy_variants::M5_HEAVY_REF_POLICY,
     &m5_heavy_variants::M5_HEAVY_V2_POLICY,
+    &target_cycle_variants::M5_HEAVY_TARGET_V3_POLICY,
     &m4_m2_steroids_18::M4_POLICY,
     &fortress_v3_variants::M4_FORTRESS_V3_POLICY,
+    &target_cycle_variants::M4_TARGET_V3_POLICY,
+    &target_cycle_variants::M4_TARGET_V4_POLICY,
 ];
 
 #[must_use]
@@ -243,9 +264,13 @@ pub fn policy_for(arm: ArmId) -> &'static dyn ArmPolicy {
     match arm {
         ArmId::M3Ref => &m3_sprt_bounded::M3_POLICY,
         ArmId::M3CycleV2 => &m3_cycle_variants::M3_V2_POLICY,
+        ArmId::M3TargetV3 => &target_cycle_variants::M3_TARGET_V3_POLICY,
         ArmId::M5HeavyRef => &m5_heavy_variants::M5_HEAVY_REF_POLICY,
         ArmId::M5HeavyCycleV2 => &m5_heavy_variants::M5_HEAVY_V2_POLICY,
+        ArmId::M5HeavyTargetV3 => &target_cycle_variants::M5_HEAVY_TARGET_V3_POLICY,
         ArmId::M4Ref => &m4_m2_steroids_18::M4_POLICY,
         ArmId::M4FortressV3 => &fortress_v3_variants::M4_FORTRESS_V3_POLICY,
+        ArmId::M4TargetV3 => &target_cycle_variants::M4_TARGET_V3_POLICY,
+        ArmId::M4TargetV4 => &target_cycle_variants::M4_TARGET_V4_POLICY,
     }
 }

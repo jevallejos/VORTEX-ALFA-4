@@ -583,7 +583,7 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
     }
     let summary = AblationSummary {
         classification: "TEST".into(),
-        m_cum_ref: 334,
+        m_cum_ref: 338,
         rtt_ms: 0.0,
         events_total: 1,
         specs_loaded: 1,
@@ -602,6 +602,16 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
         m4_fortress_v3_minus_m4_ref: Vec::new(),
         m4_ref_minus_m3_ref: Vec::new(),
         m4_fortress_v3_minus_m3_v2: Vec::new(),
+        m3_v3_minus_m3_v2: Vec::new(),
+        m3_v3_minus_m3_ref: Vec::new(),
+        m5_heavy_v3_minus_m5_heavy_v2: Vec::new(),
+        m5_heavy_v3_minus_m5_heavy_ref: Vec::new(),
+        m5_heavy_v3_minus_m3_v3: Vec::new(),
+        m4_v3_minus_m4_fortress_v3: Vec::new(),
+        m4_v3_minus_m4_ref: Vec::new(),
+        m4_v4_minus_m4_fortress_v3: Vec::new(),
+        m4_v4_minus_m4_v3: Vec::new(),
+        m4_v4_minus_m4_ref: Vec::new(),
     };
     hub.finish(&summary, 1_300 * SEC, &BTreeMap::new())?;
     let hub_evs = read_jsonl_events(&hub_dir.join("M3_Ref").join("events.jsonl"))?;
@@ -1216,7 +1226,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
         )?;
         let dummy_sum = AblationSummary {
             classification: "TEST".into(),
-            m_cum_ref: 334,
+            m_cum_ref: 338,
             rtt_ms: 0.0,
             events_total: 0,
             specs_loaded: 0,
@@ -1235,6 +1245,16 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
             m4_fortress_v3_minus_m4_ref: Vec::new(),
             m4_ref_minus_m3_ref: Vec::new(),
             m4_fortress_v3_minus_m3_v2: Vec::new(),
+            m3_v3_minus_m3_v2: Vec::new(),
+            m3_v3_minus_m3_ref: Vec::new(),
+            m5_heavy_v3_minus_m5_heavy_v2: Vec::new(),
+            m5_heavy_v3_minus_m5_heavy_ref: Vec::new(),
+            m5_heavy_v3_minus_m3_v3: Vec::new(),
+            m4_v3_minus_m4_fortress_v3: Vec::new(),
+            m4_v3_minus_m4_ref: Vec::new(),
+            m4_v4_minus_m4_fortress_v3: Vec::new(),
+            m4_v4_minus_m4_v3: Vec::new(),
+            m4_v4_minus_m4_ref: Vec::new(),
         };
         hub.finish(&dummy_sum, 2 * SEC, &BTreeMap::new())?;
     }

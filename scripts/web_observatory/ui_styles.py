@@ -56,9 +56,13 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .b-bad { background: #7f1d1d; color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.4); }
 .b-info { background: #0c4a6e; color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
 .b-cyc { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.4); }
+.b-ref { background: #0c4a6e; color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.45); }
 .b-v1 { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.45); }
 .b-v2 { background: #134e4a; color: #5eead4; border: 1px solid rgba(45, 212, 191, 0.4); }
 .b-f3 { background: #78350f; color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.55); }
+.b-tv3 { background: #1e3a5f; color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.5); }
+.b-tv4 { background: #4c1d95; color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.55); }
+.b-dd { background: #422006; color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.45); }
 .b-univ { background: #111c33; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.26); }
 .b-lock { background: #1e293b; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
 .hm-tag { padding: 1px 6px; font-size: 9.5px; }

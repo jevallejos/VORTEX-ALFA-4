@@ -4,22 +4,30 @@ use serde::{Deserialize, Serialize};
 pub enum ArmId {
     M3Ref,
     M3CycleV2,
+    M3TargetV3,
     M5HeavyRef,
     M5HeavyCycleV2,
+    M5HeavyTargetV3,
     M4Ref,
     M4FortressV3,
+    M4TargetV3,
+    M4TargetV4,
 }
 
 impl ArmId {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 10;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::M3Ref,
         Self::M3CycleV2,
+        Self::M3TargetV3,
         Self::M5HeavyRef,
         Self::M5HeavyCycleV2,
+        Self::M5HeavyTargetV3,
         Self::M4Ref,
         Self::M4FortressV3,
+        Self::M4TargetV3,
+        Self::M4TargetV4,
     ];
 
     #[must_use]
@@ -27,10 +35,14 @@ impl ArmId {
         [
             "M3_REF",
             "M3_CYCLE_V2",
+            "M3_TARGET_V3",
             "M5_HEAVY_REF",
             "M5_HEAVY_CYCLE_V2",
+            "M5_HEAVY_TARGET_V3",
             "M4_REF",
             "M4_FORTRESS_V3",
+            "M4_TARGET_V3",
+            "M4_TARGET_V4",
         ][self as usize]
     }
 }
@@ -42,6 +54,7 @@ pub enum VetoLayer {
     Friction,
     VolCap,
     StormShield,
+    DirDrift,
     BtcGuard,
     SlotCap,
 }
@@ -64,6 +77,7 @@ pub enum ExitReason {
     IsolatedLiquidation,
     EndOfStreamMtm,
     CycleFlushV2,
+    CycleTargetFlush,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +89,8 @@ pub struct VetoCounts {
     pub vol_cap: u64,
     #[serde(default)]
     pub storm_shield: u64,
+    #[serde(default)]
+    pub dir_drift: u64,
     pub btc_guard: u64,
     pub slot_cap: u64,
     pub imbalance_penalty: u64,
@@ -88,6 +104,7 @@ impl VetoCounts {
             VetoLayer::Friction => self.friction += 1,
             VetoLayer::VolCap => self.vol_cap += 1,
             VetoLayer::StormShield => self.storm_shield += 1,
+            VetoLayer::DirDrift => self.dir_drift += 1,
             VetoLayer::BtcGuard => self.btc_guard += 1,
             VetoLayer::SlotCap => self.slot_cap += 1,
         }
@@ -100,6 +117,7 @@ impl VetoCounts {
             + self.friction
             + self.vol_cap
             + self.storm_shield
+            + self.dir_drift
             + self.btc_guard
             + self.slot_cap
     }

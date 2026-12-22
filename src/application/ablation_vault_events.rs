@@ -144,6 +144,12 @@ pub enum VaultEventRecord {
         theta_pct: f64,
         ratio_pct: f64,
         drift_e8: i128,
+        #[serde(default)]
+        target_bps: i64,
+        #[serde(default)]
+        cycle_start_w_op_e8: i128,
+        #[serde(default)]
+        realizable_equity_e8: i128,
     },
     SlotVetoSignal {
         ts_ns: i64,
@@ -284,6 +290,9 @@ impl VaultEventRecord {
             theta_pct: ev.theta_pct,
             ratio_pct: ev.ratio_pct,
             drift_e8: ev.drift_e8,
+            target_bps: ev.target_bps,
+            cycle_start_w_op_e8: ev.cycle_start_w_op_e8,
+            realizable_equity_e8: ev.realizable_equity_e8,
         }
     }
 

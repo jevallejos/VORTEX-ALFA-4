@@ -10,7 +10,7 @@ use crate::application::{
     ablation_vault::AblationVaultHub, ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy};
-use crate::domain::cycle_flush::CycleFlushTelemetry;
+use crate::domain::cycle_flush::{CycleFlushTelemetry, CycleFlushVariant};
 use crate::domain::error::DomainError;
 use crate::domain::signals::{ablation_signals::SignalEngine, ablation_types::*};
 use crate::domain::treasury::TreasurySnapshot;
@@ -101,6 +101,10 @@ pub struct VaultArmSummary {
     pub vol_cap_vetoes: u64,
     #[serde(default)]
     pub storm_shield_vetoes: u64,
+    #[serde(default)]
+    pub dir_drift_vetoes: u64,
+    #[serde(default)]
+    pub cycles_target_flush: u64,
     pub tiers: Vec<ArmMetricsSnapshot>,
     #[serde(default)]
     pub treasury_tiers: Vec<VaultTreasuryTierSummary>,
@@ -171,6 +175,13 @@ pub(crate) fn build_arm_summary(
         funding_e8: ts.iter().map(|t| t.funding_e8).sum(),
         vol_cap_vetoes: ts.iter().map(|t| t.veto_breakdown.vol_cap).sum(),
         storm_shield_vetoes: ts.iter().map(|t| t.veto_breakdown.storm_shield).sum(),
+        dir_drift_vetoes: ts.iter().map(|t| t.veto_breakdown.dir_drift).sum(),
+        cycles_target_flush: ts
+            .iter()
+            .filter_map(|t| t.cycle_flush.as_ref())
+            .filter(|cf| cf.variant == CycleFlushVariant::TargetMtmAll)
+            .map(|cf| cf.cycles_completed)
+            .sum(),
         tiers: ts,
         treasury_tiers,
         fill_ratio_curve,

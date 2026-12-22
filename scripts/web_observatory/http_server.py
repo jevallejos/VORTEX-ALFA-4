@@ -10,12 +10,16 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import (
-    ARM_META, E8, M_CUM_V4, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
+    ARM_META, E8, M_CUM_V4, TARGET_BPS_BY_ARM, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
 )
 from .klines_cache import KlinesCache
 from .ui_matrix import render_matrix_html
 from .ui_templates import render_dashboard_html, render_legacy_html
-from .vault_history import arm_badge_any, is_fortress_any, sort_arms_canonical, synth_arm_meta, universe_any
+from .vault_history import (
+    arm_badge_any, is_fortress_any, is_target_any, sort_arms_canonical,
+    synth_arm_meta, target_bps_any, universe_any, uses_dir_drift_any,
+    uses_storm_shield_any,
+)
 from .vault_store import VaultObservatoryStore
 
 _TIER_META_MAP = {t: (lbl, usd) for t, lbl, usd in V4_TIERS}
@@ -66,10 +70,17 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
     for p in raw.get("portfolios") or ():
         row = dict(p)
         arm = str(row.get("arm") or "")
+        tier_s = str(row.get("tier") or "")
         if arm:
             row.setdefault("vault_dir", meta_for(arm)[0])
             row.setdefault("is_fortress", is_fortress_any(arm))
+            row.setdefault("is_target", is_target_any(arm))
+            row.setdefault("uses_storm_shield", uses_storm_shield_any(arm))
+            row.setdefault("uses_dir_drift", uses_dir_drift_any(arm))
             row.setdefault("arm_badge", arm_badge_any(arm))
+            tbps = int(row.get("target_bps") or (target_bps_any(arm, tier_s) or 0))
+            row["target_bps"] = tbps
+            row.setdefault("target_pct", round(tbps / 100.0, 2) if tbps > 0 else 0.0)
         row.setdefault("e_total_mtm_usd", row.get("equity_mtm_usd", 0.0))
         row.setdefault("e_mtm_pct_w0", row.get("mtm_pct", 0.0))
         row.setdefault("realized_net_usd", row.get("net_usd", 0.0))
@@ -77,6 +88,7 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
         vb = row.get("vetoes") if isinstance(row.get("vetoes"), dict) else {}
         row.setdefault("vol_cap_vetoes", int(vb.get("vol_cap", 0) or 0))
         row.setdefault("storm_shield_vetoes", int(vb.get("storm_shield", 0) or 0))
+        row.setdefault("dir_drift_vetoes", int(vb.get("dir_drift", 0) or 0))
         act_l = int(row.get("active_longs", row.get("active_long", 0)) or 0)
         act_s = int(row.get("active_shorts", row.get("active_short", 0)) or 0)
         row["active_longs"] = act_l
@@ -103,11 +115,15 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
     for arm in active_arms:
         vdir, short, label, tr_on, univ_name, cyc_var = meta_for(arm)
         is_fort = is_fortress_any(arm)
+        is_tgt = is_target_any(arm)
+        uses_ss = uses_storm_shield_any(arm)
+        uses_dd = uses_dir_drift_any(arm)
         badge = arm_badge_any(arm)
         cells = []
         for tier in active_tiers:
             _, usd = _TIER_META_MAP[tier]
             p = by_key.get((arm, tier)) or {}
+            tbps = int(p.get("target_bps") or (target_bps_any(arm, tier) or 0))
             cells.append({
                 "tier": tier,
                 "op_wallet_usd": round(float(p.get("op_wallet_usd", float(usd))), 4),
@@ -124,7 +140,7 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
                 "active_shorts": int(p.get("active_shorts", 0)),
                 "liquidations": int(p.get("liquidations", 0)),
                 "drift_e8": int(p.get("max_abs_drift_e8", 0)),
-                "cycle_state": str(p.get("cycle_state") or ("N/A (Ref)" if not cyc_var else "LOCKED_24H")),
+                "cycle_state": str(p.get("cycle_state") or ("N/A (Ref)" if not cyc_var else ("TARGET_ARMED" if is_tgt else "LOCKED_24H"))),
                 "cycle_op_gain_usd": round(float(p.get("cycle_op_gain_usd", 0.0)), 4),
                 "liq_debt_usd": round(float(p.get("liq_debt_usd", 0.0)), 4),
                 "babies_spared": int(p.get("babies_spared", 0)),
@@ -133,18 +149,32 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
                 "cycles_completed": int(p.get("cycles_completed", 0)),
                 "vol_cap_vetoes": int(p.get("vol_cap_vetoes", 0)),
                 "storm_shield_vetoes": int(p.get("storm_shield_vetoes", 0)),
+                "dir_drift_vetoes": int(p.get("dir_drift_vetoes", 0)),
+                "target_bps": tbps,
+                "target_pct": round(tbps / 100.0, 2) if tbps > 0 else 0.0,
+                "cycle_start_w_op_usd": round(float(p.get("cycle_start_w_op_usd", float(usd))), 4),
+                "realizable_equity_usd": round(float(p.get("realizable_equity_usd", float(usd))), 4),
+                "vault_swept_usd": round(float(p.get("vault_swept_usd", 0.0)), 4),
+                "closed_positions": int(p.get("closed_positions", 0)),
                 "is_fortress": is_fort,
+                "is_target": is_tgt,
+                "uses_storm_shield": uses_ss,
+                "uses_dir_drift": uses_dd,
                 "arm_badge": badge,
             })
         heatmap.append({
             "arm": arm, "short": short, "label": label, "vault_dir": vdir,
-            "cycle_variant": cyc_var, "is_fortress": is_fort,
+            "cycle_variant": cyc_var, "is_fortress": is_fort, "is_target": is_tgt,
+            "uses_storm_shield": uses_ss, "uses_dir_drift": uses_dd,
             "arm_badge": badge, "cells": cells,
         })
         arms_meta.append({
             "arm": arm, "vault_dir": vdir, "short": short, "label": label,
             "treasury_enabled": tr_on, "universe_name": univ_name, "cycle_variant": cyc_var,
-            "is_fortress": is_fort, "arm_badge": badge,
+            "is_fortress": is_fort, "is_target": is_tgt,
+            "uses_storm_shield": uses_ss, "uses_dir_drift": uses_dd,
+            "target_bps_by_tier": TARGET_BPS_BY_ARM.get(arm, {}),
+            "arm_badge": badge,
             "symbols": list(universe_any(arm)),
         })
 

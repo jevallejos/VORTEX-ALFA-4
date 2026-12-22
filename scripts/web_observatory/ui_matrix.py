@@ -64,6 +64,9 @@ a.btn:hover, button:hover { background: #243652; }
 .b-v1 { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.45); }
 .b-v2 { background: #134e4a; color: #5eead4; border: 1px solid rgba(45, 212, 191, 0.45); }
 .b-f3 { background: #78350f; color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.55); }
+.b-tv3 { background: #1e3a5f; color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.55); }
+.b-tv4 { background: #4c1d95; color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.55); }
+.b-dd { background: #422006; color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.45); }
 .b-univ { background: #1e293b; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
 .mx-prog {
   background: #0b1324; border: 1px solid var(--bd); border-radius: 8px; padding: 5px 10px 7px;
@@ -92,21 +95,21 @@ table.mx-table {
   padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.28);
   font-size: 11.5px; font-weight: 700; white-space: nowrap;
 }
-.mx-table thead th.mx-th-arm { width: 185px; }
+.mx-table thead th.mx-th-arm { width: 196px; }
 .mx-th-cap { color: var(--acc); }
 .mx-table tbody tr.mx-fam-sep > th,
 .mx-table tbody tr.mx-fam-sep > td { border-top: 2px solid rgba(56, 189, 248, 0.5); }
 .mx-row-hd {
   background: #0a1222; border-right: 1px solid rgba(148, 163, 184, 0.22);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14); padding: 5px 8px; text-align: left; vertical-align: middle;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14); padding: 4px 7px; text-align: left; vertical-align: middle;
 }
-.mx-arm-top { display: flex; align-items: baseline; gap: 5px; margin-bottom: 3px; }
+.mx-arm-top { display: flex; align-items: baseline; gap: 5px; margin-bottom: 2px; }
 .mx-arm-code { font-size: 12px; font-weight: 800; color: #f8fafc; }
 .mx-arm-canon { font-size: 10px; color: var(--mut); }
 .mx-arm-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .mx-tag { padding: 1px 5px; font-size: 9.5px; }
 .mx-cell {
-  padding: 5px 8px; text-align: left; vertical-align: middle; cursor: pointer;
+  padding: 4px 7px; text-align: left; vertical-align: middle; cursor: pointer;
   border-left: 1px solid rgba(148, 163, 184, 0.14); border-bottom: 1px solid rgba(148, 163, 184, 0.14);
   transition: box-shadow 0.15s ease, filter 0.15s ease;
 }
@@ -114,7 +117,7 @@ table.mx-table {
 .mx-cell.mx-has-liq { border-left: 3px solid var(--bad); }
 .mx-cell-hd {
   display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
-  margin-bottom: 4px; padding-bottom: 3px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  margin-bottom: 3px; padding-bottom: 2px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
 }
 .mx-hd-l { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
 .mx-hd-r { display: inline-flex; align-items: baseline; gap: 4px; margin-left: auto; white-space: nowrap; }
@@ -177,8 +180,12 @@ function renderMatrixCell(arm, tier, c, isCycle) {
   const pct = Number(c.e_mtm_pct_w0 ?? c.mtm_pct ?? 0);
   const retCls = pct > 0.001 ? "mx-ret-pos" : (pct < -0.001 ? "mx-ret-neg" : "mx-ret-flat");
   const uvn = upnlVsNetInfo(c);
+  const meta = getArmMetaUi(MX.status, arm);
   const ss = Number(c.storm_shield_vetoes ?? (c.vetoes && c.vetoes.storm_shield) ?? 0);
-  const isFort = Boolean(c.is_fortress || getArmMetaUi(MX.status, arm).variant === "V3 Fortress");
+  const dd = Number(c.dir_drift_vetoes ?? (c.vetoes && c.vetoes.dir_drift) ?? 0);
+  const isFort = Boolean(c.is_fortress || c.uses_storm_shield || meta.usesSS || meta.variant === "V3 Fortress");
+  const isTgt = Boolean(c.is_target || meta.isTarget || Number(c.target_bps || 0) > 0);
+  const isDd = Boolean(c.uses_dir_drift || meta.usesDD || dd > 0);
   const vlHtml = c.vault_locked_usd > 0.0001
     ? `<span class="mx-vl" title="VaultLocked">&#128274; ${fmtUsd(c.vault_locked_usd, false, 2)}</span>`
     : "";
@@ -186,12 +193,20 @@ function renderMatrixCell(arm, tier, c, isCycle) {
   let cycCls = "mut";
   if (isCycle) {
     if (c.liq_debt_usd > 0.0001) { cycTxt = `Debt:${fmtUsd(c.liq_debt_usd, false, 2)}`; cycCls = "neg"; }
-    else if (c.cycle_state === "WATCHING") { cycTxt = `${fmtNum(c.ratio_pct, 1)}%/${fmtNum(c.theta_pct, 0)}%`; cycCls = "info"; }
+    else if (isTgt) {
+      const tb = Number(c.target_bps || 0);
+      const tgtLbl = tb > 0 ? `+${(tb / 100).toFixed(1)}%` : "+1.0%";
+      cycTxt = c.cycles_completed > 0 ? `${tgtLbl} #${c.cycles_completed}` : `Tgt ${tgtLbl}`;
+      cycCls = "info";
+    } else if (c.cycle_state === "WATCHING") { cycTxt = `${fmtNum(c.ratio_pct, 1)}%/${fmtNum(c.theta_pct, 0)}%`; cycCls = "info"; }
     else if (c.cycle_state === "LOCKED_24H") { cycTxt = "LOCK"; cycCls = "mut"; }
     else { cycTxt = c.cycle_state || "CYCLE"; cycCls = "info"; }
   }
   const a24Html = (isFort || ss > 0)
     ? `<span class="mx-pair mx-a24" title="A2.4 StormShield Vetoes"><span class="mx-k">A2.4</span><span class="mx-v ${ss > 0 ? "warn" : "mut"}">${ss}</span></span>`
+    : "";
+  const ddHtml = isDd
+    ? `<span class="mx-pair mx-a24" title="EXP_05 DirDrift Vetoes"><span class="mx-k">DD</span><span class="mx-v ${dd > 0 ? "warn" : "mut"}">${dd}</span></span>`
     : "";
   const upnlCap = `${fmtUsd(c.upnl_usd, true, 2)} (${fmtNum(c.upnl_pct_cap, 2, true)}%)`;
   return `<td class="mx-cell${c.liquidations > 0 ? " mx-has-liq" : ""}" style="background:${mxBg(pct)}" tabindex="0" role="button" onclick="openDetail('${esc(arm)}','${esc(tier)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail('${esc(arm)}','${esc(tier)}');}">`
@@ -207,7 +222,7 @@ function renderMatrixCell(arm, tier, c, isCycle) {
     + `<span class="mx-pair"><span class="mx-k">Slots</span><span class="mx-v">${c.active_slots} (${c.active_longs}/${c.active_shorts})</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Liq</span><span class="mx-v ${c.liquidations > 0 ? "mx-liq-bad" : ""}">${c.liquidations}</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Est</span><span class="mx-v ${cycCls}">${esc(cycTxt)}</span></span>`
-    + `${a24Html}</div></td>`;
+    + `${a24Html}${ddHtml}</div></td>`;
 }
 function renderMatrix(d) {
   renderTopbarCommon(d);
@@ -233,7 +248,7 @@ function renderMatrix(d) {
     const m = getArmMetaUi(d, arm);
     const sepCls = idx > 0 && m.fam !== prevFam ? ' class="mx-fam-sep"' : "";
     prevFam = m.fam;
-    const vCls = m.variant === "V3 Fortress" ? "b-f3" : (m.variant === "V2+" ? "b-v2" : (m.variant === "V1+" ? "b-v1" : "b-ref"));
+    const vCls = badgeClassForVariant(m.variant);
     const isCyc = m.variant !== "Ref";
     const rowHd = `<th scope="row" class="mx-row-hd"><div class="mx-arm-top"><span class="mx-arm-code">${esc(m.code)}</span><span class="mx-arm-canon">/ ${esc(arm)}</span></div><div class="mx-arm-tags"><span class="badge mx-tag ${vCls}">${esc(m.variant)}</span><span class="badge mx-tag b-univ">${esc(m.fam)} &bull; ${esc(m.univ)}</span></div></th>`;
     const cellsHtml = tiers.map((t) => {
@@ -302,16 +317,16 @@ def render_matrix_html() -> str:
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta name="color-scheme" content="dark">\n'
-        '<title>Matriz de Mando 6x4 // VORTEX-ALFA-4.3</title>\n'
+        '<title>Matriz de Mando 10x4 // VORTEX-ALFA-4.3</title>\n'
         f'<style>{MATRIX_CSS}</style>\n</head>\n<body>\n'
         '<div class="mx-shell">\n'
         '  <header class="mx-top">\n'
         '    <div class="mx-brand">\n'
-        '      <h1>Matriz de Mando <span id="mxDim">6&times;4</span></h1>\n'
+        '      <h1>Matriz de Mando <span id="mxDim">10&times;4</span></h1>\n'
         '      <span id="mxClock" class="mx-clock">0.00h / 168h</span>\n'
         '      <span id="stBadge" class="badge b-warn">WAITING</span>\n'
         '      <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>\n'
-        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=334 | t_crit=4.1739</span>\n'
+        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=338 | t_crit=4.1766</span>\n'
         '      <span id="metaLine" class="mx-meta">Conectando a /api/status...</span>\n'
         '    </div>\n'
         '    <div class="mx-ctrls">\n'

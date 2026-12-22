@@ -298,6 +298,7 @@ impl AblationVaultHub {
             spread_bps: info.spread_bps,
             min_bid_l1_e8,
             min_ask_l1_e8,
+            dir_drift_6h_bps: info.dir_drift_6h_bps,
         };
         let ev = VaultEventRecord::ShieldVetoSignal(rec);
         self.log_ev(ai, ts_ns, &ev, "shield_veto")
