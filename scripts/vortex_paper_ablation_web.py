@@ -369,6 +369,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--trades-jsonl", default="", help="Optional legacy trades JSONL path")
     ap.add_argument("--vault-dir", default="", help="V4.3 isolated forensic vault directory (e.g. data_local/vault_v4_168h)")
     ap.add_argument("--manual-cmd-dir", default="", help="Optional atomic command queue directory for M4Manual")
+    ap.add_argument("--live-matrix-path", default="", help="Optional 1 Hz RAM live_matrix.json path for GET /api/matrix")
     ap.add_argument("--offline-klines", action="store_true", help="Disable live Bybit REST kline requests and use deterministic vault offline fallback")
     return ap.parse_args(argv)
 
@@ -384,9 +385,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     klines_cache = KlinesCache(vault_dir=vault_dir, store=store, offline=args.offline_klines)
     manual_cmd_dir = Path(args.manual_cmd_dir) if args.manual_cmd_dir else None
+    live_matrix_path = Path(args.live_matrix_path) if args.live_matrix_path else None
     server = BoundedThreadingHTTPServer(
         (args.host, args.port),
-        make_observatory_handler(store, klines_cache, manual_cmd_dir=manual_cmd_dir),
+        make_observatory_handler(
+            store, klines_cache, manual_cmd_dir=manual_cmd_dir, live_matrix_path=live_matrix_path,
+        ),
     )
     try:
         server.serve_forever()

@@ -1,6 +1,7 @@
 """Strict V4.3 HTTP API router, status cache, and offline HTML server for the Cycle-Flush & Fortress V3 observatory."""
 from __future__ import annotations
 
+import gzip
 from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ from . import (
     ARM_META, E8, M_CUM_V4, TARGET_BPS_BY_ARM, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
 )
 from .klines_cache import KlinesCache
+from .live_matrix_reader import LiveMatrixReader, project_status_to_matrix
 from .manual_cmd import MAX_MANUAL_BODY_BYTES, ManualCmdError, enqueue_manual_command
 from .ui_matrix import render_matrix_html
 from .ui_templates import render_dashboard_html, render_legacy_html
@@ -202,43 +204,22 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
 
 def _build_audit_json(raw: dict[str, Any]) -> dict[str, Any]:
     return {
-        "classification": raw.get("classification"),
-        "m_cum": raw.get("m_cum_ref", M_CUM_V4),
-        "t_crit": raw.get("t_crit_ref", T_CRIT_V4),
-        "m_cum_ref": raw.get("m_cum_ref", M_CUM_V4),
-        "t_crit_ref": raw.get("t_crit_ref", T_CRIT_V4),
-        "active_arms": raw.get("active_arms"),
-        "active_tiers": raw.get("active_tiers"),
-        "run_id": raw.get("run_id"),
-        "status": raw.get("status"),
-        "utc_now": raw.get("utc_now"),
-        "events_processed": raw.get("events_processed"),
-        "global_max_abs_drift_e8": raw.get("global_max_abs_drift_e8"),
-        "vaults_health": raw.get("vaults_health"),
-        "differentials": raw.get("differentials"),
-        "goal_100_to_150": raw.get("goal_100_to_150"),
-        "feeder_health": raw.get("feeder_health"),
-        "post_close_summary": raw.get("post_close_summary"),
-        "mid_e8_coverage": raw.get("mid_e8_coverage"),
-        "l5_bv01_present": raw.get("l5_bv01_present"),
-        "l5_bv01_total": raw.get("l5_bv01_total"),
-        "rss_kib": raw.get("rss_kib"),
-        "bg01_events": raw.get("bg01_events"),
-        "bg01_1t": raw.get("bg01_1t"),
-        "flight_bb": raw.get("flight_bb"),
+        "classification": raw.get("classification"), "m_cum": raw.get("m_cum_ref", M_CUM_V4), "t_crit": raw.get("t_crit_ref", T_CRIT_V4),
+        "m_cum_ref": raw.get("m_cum_ref", M_CUM_V4), "t_crit_ref": raw.get("t_crit_ref", T_CRIT_V4),
+        "active_arms": raw.get("active_arms"), "active_tiers": raw.get("active_tiers"), "run_id": raw.get("run_id"),
+        "status": raw.get("status"), "utc_now": raw.get("utc_now"), "events_processed": raw.get("events_processed"),
+        "global_max_abs_drift_e8": raw.get("global_max_abs_drift_e8"), "vaults_health": raw.get("vaults_health"),
+        "differentials": raw.get("differentials"), "goal_100_to_150": raw.get("goal_100_to_150"),
+        "feeder_health": raw.get("feeder_health"), "post_close_summary": raw.get("post_close_summary"),
+        "mid_e8_coverage": raw.get("mid_e8_coverage"), "l5_bv01_present": raw.get("l5_bv01_present"),
+        "l5_bv01_total": raw.get("l5_bv01_total"), "rss_kib": raw.get("rss_kib"),
+        "bg01_events": raw.get("bg01_events"), "bg01_1t": raw.get("bg01_1t"), "flight_bb": raw.get("flight_bb"),
         "summary_meta": {
-            "mode": raw.get("mode"),
-            "status": raw.get("status"),
-            "run_id": raw.get("run_id"),
-            "pulses": raw.get("pulses"),
-            "pulse_seq": raw.get("pulse_seq"),
-            "elapsed_h": raw.get("elapsed_h"),
-            "target_h": raw.get("target_h"),
-            "progress_pct": raw.get("progress_pct"),
-            "banner": raw.get("banner"),
+            "mode": raw.get("mode"), "status": raw.get("status"), "run_id": raw.get("run_id"),
+            "pulses": raw.get("pulses"), "pulse_seq": raw.get("pulse_seq"), "elapsed_h": raw.get("elapsed_h"),
+            "target_h": raw.get("target_h"), "progress_pct": raw.get("progress_pct"), "banner": raw.get("banner"),
         },
-        "server_health": raw.get("health"),
-        "health": raw.get("health"),
+        "server_health": raw.get("health"), "health": raw.get("health"),
     }
 
 
@@ -247,30 +228,53 @@ def make_observatory_handler(
     klines_cache: KlinesCache,
     status_cache_ttl_s: float = 2.0,
     manual_cmd_dir: Any = None,
+    live_matrix_path: Any = None,
 ) -> type[BaseHTTPRequestHandler]:
     """Create strict BaseHTTPRequestHandler bound to VaultObservatoryStore and KlinesCache with cached /api/status."""
     status_lock = threading.Lock()
     status_cache: dict[str, Any] = {"ts": 0.0, "sig": None, "body": b""}
+    matrix_fb_cache: dict[tuple[Any, bool], tuple[bytes, bytes]] = {}
     ttl_s = max(0.0, float(status_cache_ttl_s))
+    live_reader = LiveMatrixReader(
+        Path(live_matrix_path) if live_matrix_path else None,
+        vault_dir=getattr(store, "vault_dir", None),
+    )
+
+    def _build_status_payload() -> dict[str, Any]:
+        payload = _enrich_status(store.get_audit_payload(), store=store)
+        payload["manual_enabled"] = manual_cmd_dir is not None
+        return payload
 
     def _get_status_bytes() -> bytes:
-        now = time.monotonic()
-        sig = _status_disk_sig(store)
+        now, sig = time.monotonic(), _status_disk_sig(store)
         with status_lock:
-            if (
-                status_cache["body"]
-                and ttl_s > 0.0
-                and (now - status_cache["ts"]) < ttl_s
-                and status_cache["sig"] == sig
-            ):
+            if status_cache["body"] and ttl_s > 0.0 and (now - status_cache["ts"]) < ttl_s and status_cache["sig"] == sig:
                 return status_cache["body"]
-            payload = _enrich_status(store.get_audit_payload(), store=store)
-            payload["manual_enabled"] = manual_cmd_dir is not None
-            body = _json_bytes(payload)
-            status_cache["ts"] = time.monotonic()
-            status_cache["sig"] = _status_disk_sig(store)
-            status_cache["body"] = body
+            body = _json_bytes(_build_status_payload())
+            status_cache.update(ts=time.monotonic(), sig=_status_disk_sig(store), body=body)
             return body
+
+    def _get_matrix_bytes(accept_gzip: bool) -> tuple[bytes, str]:
+        man_on = manual_cmd_dir is not None
+        if (live := live_reader.read_normalized(manual_enabled=man_on)) is not None:
+            raw = _json_bytes(live)
+            return (gzip.compress(raw, compresslevel=1), "gzip") if accept_gzip else (raw, "")
+        now, sig = time.monotonic(), _status_disk_sig(store)
+        with status_lock:
+            if (hit := matrix_fb_cache.get((sig, man_on))) is not None:
+                return (hit[1], "gzip") if accept_gzip else (hit[0], "")
+            if status_cache["body"] and ttl_s > 0.0 and (now - status_cache["ts"]) < ttl_s and status_cache["sig"] == sig:
+                payload = json.loads(status_cache["body"])
+            else:
+                payload = _build_status_payload()
+                sig = _status_disk_sig(store)
+                status_cache.update(ts=time.monotonic(), sig=sig, body=_json_bytes(payload))
+            raw = _json_bytes(project_status_to_matrix(payload, manual_enabled=man_on))
+            pair = (raw, gzip.compress(raw, compresslevel=1))
+            if len(matrix_fb_cache) >= 4:
+                matrix_fb_cache.clear()
+            matrix_fb_cache[(sig, man_on)] = pair
+            return (pair[1], "gzip") if accept_gzip else (pair[0], "")
 
     def _query_trades(arm_raw: str, qs: dict[str, list[str]], lim: int, off: int) -> dict[str, Any]:
         return store.get_arm_trades(
@@ -283,9 +287,12 @@ def make_observatory_handler(
         )
 
     class ObservatoryHandler(BaseHTTPRequestHandler):
-        def _send(self, code: int, ctype: str, body: bytes) -> None:
+        def _send(self, code: int, ctype: str, body: bytes, content_encoding: str = "") -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            if content_encoding:
+                self.send_header("Content-Encoding", content_encoding)
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -316,6 +323,11 @@ def make_observatory_handler(
                     return
                 if path == "/api/status":
                     self._send(200, "application/json; charset=utf-8", _get_status_bytes())
+                    return
+                if path == "/api/matrix":
+                    ae = str(self.headers.get("Accept-Encoding") or "").lower()
+                    body, enc = _get_matrix_bytes("gzip" in ae)
+                    self._send(200, "application/json; charset=utf-8", body, content_encoding=enc)
                     return
                 if path == "/api/audit":
                     if _qstr(qs, "format").strip().lower() in ("text", "txt"):
@@ -403,4 +415,5 @@ def make_observatory_handler(
         def log_message(self, format: str, *args: Any) -> None:
             return
 
+    ObservatoryHandler.live_reader = live_reader
     return ObservatoryHandler

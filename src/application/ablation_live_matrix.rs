@@ -1,0 +1,249 @@
+use std::io::{ErrorKind as EK, Write};
+use std::time::{Duration, UNIX_EPOCH};
+use std::{fs, path::*, thread};
+
+use serde::Serialize;
+
+use crate::application::{ablation_metrics::*, ablation_policy::ArmRuntime, ablation_runner::*};
+use crate::domain::{error::DomainError as DE, signals::ablation_types::*, types::*};
+
+type Res<T = ()> = Result<T, DE>;
+const E8: f64 = SCALE_E8 as f64;
+fn fin(v: f64) -> f64 {
+    [0.0, v][usize::from(v.is_finite())]
+}
+fn ensure_parent(p: &Path) -> Res {
+    p.parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map_or(Ok(()), fs::create_dir_all)
+        .map_err(|e| DE::Io(format!("mkdir: {e}")))
+}
+
+#[derive(Default)]
+pub struct LiveMatrixWriter {
+    path: PathBuf,
+    interval_ns: i64,
+    next_flush_ns: Option<i64>,
+    first_ts_ns: Option<i64>,
+    seq: u64,
+}
+
+impl LiveMatrixWriter {
+    pub fn new(path: PathBuf, secs: u64) -> Res<Self> {
+        ensure_parent(&path)?;
+        let s = i64::try_from(secs.max(1)).unwrap_or(i64::MAX);
+        Ok(Self {
+            path,
+            interval_ns: s.saturating_mul(1_000_000_000),
+            ..Self::default()
+        })
+    }
+
+    pub fn is_due(&mut self, ts: i64) -> bool {
+        ts > 0 && {
+            self.first_ts_ns.get_or_insert(ts);
+            let iv = self.interval_ns;
+            ts >= *self
+                .next_flush_ns
+                .get_or_insert_with(|| ts.saturating_add(iv))
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct LiveMatrixSnapshot {
+    schema_version: u32,
+    run_id: String,
+    status: &'static str,
+    classification: &'static str,
+    m_cum_ref: usize,
+    t_crit_ref: f64,
+    live_seq: u64,
+    pulse_seq: u64,
+    ts_ns: i64,
+    wall_ts_ms: i64,
+    elapsed_h: f64,
+    target_h: f64,
+    progress_pct: f64,
+    events_processed: u64,
+    global_max_abs_drift_e8: i128,
+    portfolios: Vec<LiveMatrixPortfolio>,
+}
+
+#[derive(Serialize)]
+struct LiveMatrixPortfolio {
+    arm: ArmId,
+    tier: CapitalTier,
+    w0_e8: i128,
+    w_op_e8: i128,
+    op_wallet_e8: i128,
+    vault_locked_e8: i128,
+    upnl_e8: i128,
+    e_total_mtm_e8: i128,
+    realized_net_e8: i128,
+    max_abs_drift_e8: i128,
+    w0_usd: f64,
+    w_op_usd: f64,
+    op_wallet_usd: f64,
+    vault_locked_usd: f64,
+    upnl_usd: f64,
+    e_total_mtm_usd: f64,
+    realized_net_usd: f64,
+    e_mtm_pct_w0: f64,
+    upnl_pct_cap: f64,
+    trades_closed: u64,
+    win_rate_pct: f64,
+    active_slots: usize,
+    active_longs: usize,
+    active_shorts: usize,
+    zombies_open: usize,
+    liquidations: u64,
+    vol_cap_vetoes: u64,
+    storm_shield_vetoes: u64,
+    dir_drift_vetoes: u64,
+    target_bps: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cycle_flush: Option<crate::domain::cycle_flush::CycleFlushTelemetry>,
+}
+
+fn build_port(arm: &ArmRuntime, s: &ArmMetricsSnapshot) -> LiveMatrixPortfolio {
+    let (op, upnl, w0) = (s.wallet_e8, s.unrealized_pnl_e8, s.tier.initial_wallet_e8());
+    let (tr, l) = (arm.ledger.treasury_snapshot(), &arm.ledger);
+    let (vl, ..) = extract_tier_vault_fields(s.tier, tr.as_ref(), s.cycle_flush.as_ref());
+    let eq = op.saturating_add(upnl).saturating_add(vl);
+    let w_op = [w0, l.w_op_e8()][usize::from(l.w_op_e8() > 0)];
+    let mut nl = 0usize;
+    for p in l.positions.values() {
+        nl += usize::from(p.side == Side::Long);
+    }
+    let ns = l.positions.len().saturating_sub(nl);
+    let tb = arm.policy.target_cycle_bps_for_tier(s.tier).unwrap_or(0);
+    LiveMatrixPortfolio {
+        arm: s.arm,
+        tier: s.tier,
+        w0_e8: w0,
+        w_op_e8: w_op,
+        op_wallet_e8: op,
+        vault_locked_e8: vl,
+        upnl_e8: upnl,
+        e_total_mtm_e8: eq,
+        realized_net_e8: s.realized_net_e8,
+        max_abs_drift_e8: s.max_abs_drift_e8,
+        w0_usd: fin(w0 as f64 / E8),
+        w_op_usd: fin(w_op as f64 / E8),
+        op_wallet_usd: fin(op as f64 / E8),
+        vault_locked_usd: fin(vl as f64 / E8),
+        upnl_usd: fin(upnl as f64 / E8),
+        e_total_mtm_usd: fin(eq as f64 / E8),
+        realized_net_usd: fin(s.realized_net_e8 as f64 / E8),
+        e_mtm_pct_w0: fin((eq.saturating_sub(w0) as f64 / w0.max(1) as f64) * 100.0),
+        upnl_pct_cap: fin((upnl as f64 / w_op.max(1) as f64) * 100.0),
+        trades_closed: s.trades_closed,
+        win_rate_pct: fin(s.win_rate * 100.0),
+        active_slots: nl + ns,
+        active_longs: nl,
+        active_shorts: ns,
+        zombies_open: s.zombies_open,
+        liquidations: s.liquidations_count,
+        vol_cap_vetoes: s.veto_breakdown.vol_cap,
+        storm_shield_vetoes: s.veto_breakdown.storm_shield,
+        dir_drift_vetoes: s.veto_breakdown.dir_drift,
+        target_bps: u32::try_from(tb.max(0)).unwrap_or(u32::MAX),
+        cycle_flush: s.cycle_flush.clone(),
+    }
+}
+
+fn tmp_path_for(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".tmp");
+    PathBuf::from(os)
+}
+
+fn write_compact_atomic(path: &Path, payload: &LiveMatrixSnapshot) -> Res {
+    ensure_parent(path)?;
+    let bytes = serde_json::to_vec(payload).map_err(|e| DE::Io(format!("json: {e}")))?;
+    let tmp = tmp_path_for(path);
+    if let Err(e) =
+        fs::File::create(&tmp).and_then(|mut f| f.write_all(&bytes).and_then(|()| f.flush()))
+    {
+        let _ = fs::remove_file(&tmp);
+        return Err(DE::Io(format!("write tmp: {e}")));
+    }
+    let mut n = 0u8;
+    while let Err(e) = fs::rename(&tmp, path) {
+        if n < 4 && matches!(e.kind(), EK::PermissionDenied | EK::AlreadyExists) {
+            n += 1;
+            thread::sleep(Duration::from_millis(2));
+        } else {
+            let _ = fs::remove_file(&tmp);
+            return Err(DE::Io(format!("rename: {e}")));
+        }
+    }
+    Ok(())
+}
+
+impl AblationRunner {
+    pub fn enable_live_matrix(&mut self, p: &Path, secs: u64) -> Res {
+        self.live_matrix = Some(LiveMatrixWriter::new(p.to_path_buf(), secs)?);
+        Ok(())
+    }
+
+    pub(super) fn flush_live_matrix_now(&mut self, ts: i64, st: &'static str) -> Res {
+        self.flush_live_impl(ts, st, None)
+    }
+
+    pub(super) fn flush_live_matrix_eof(&mut self, sum: &AblationSummary) -> Res {
+        self.flush_live_impl(self.last_recv_ns, "FINAL_SUMMARY", Some(sum))
+    }
+
+    fn flush_live_impl(&mut self, ts: i64, st: &'static str, sum: Option<&AblationSummary>) -> Res {
+        let Some(lm) = self.live_matrix.as_mut() else {
+            return Ok(());
+        };
+        let mut ps = Vec::with_capacity(self.arms.len());
+        let (ev, gd) = if let Some(s) = sum {
+            for (a, p) in self.arms.iter().zip(&s.portfolios) {
+                ps.push(build_port(a, p));
+            }
+            (s.events_total, s.global_max_abs_drift_e8)
+        } else {
+            let mut gd = 0i128;
+            for arm in &mut self.arms {
+                arm.note_ts(ts);
+                let s = arm.snapshot(&self.books, None)?;
+                gd = gd.max(s.max_abs_drift_e8);
+                ps.push(build_port(arm, &s));
+            }
+            (self.events_total, gd)
+        };
+        if ts > 0 {
+            lm.first_ts_ns.get_or_insert(ts);
+            lm.next_flush_ns = Some(ts.saturating_add(lm.interval_ns));
+        }
+        let fns = lm.first_ts_ns.unwrap_or(0);
+        lm.seq = lm.seq.saturating_add(1);
+        let dt = ts.saturating_sub(fns).max(0) as f64;
+        let eh = fin([0.0, dt / 3.6e12][usize::from(fns > 0)]);
+        let ms = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
+        let rid = self.vaults.as_ref().map(|v| v.run_id_str().into());
+        let snap = LiveMatrixSnapshot {
+            schema_version: 1,
+            run_id: rid.unwrap_or_else(|| format!("v4_run_{fns}")),
+            status: st,
+            classification: "DIAGNOSTIC_ABLATION_ONLY",
+            m_cum_ref: M_CUM_REF,
+            t_crit_ref: 4.1773,
+            live_seq: lm.seq,
+            pulse_seq: self.pulse_seq,
+            ts_ns: ts,
+            wall_ts_ms: i64::try_from(ms).unwrap_or(i64::MAX),
+            elapsed_h: eh,
+            target_h: 168.0,
+            progress_pct: fin(((eh / 168.0) * 100.0).clamp(0.0, 100.0)),
+            events_processed: ev,
+            global_max_abs_drift_e8: gd,
+            portfolios: ps,
+        };
+        write_compact_atomic(&lm.path, &snap)
+    }
+}

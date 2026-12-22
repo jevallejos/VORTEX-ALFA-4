@@ -112,11 +112,13 @@ fi
 echo "[1/6] Repository verified: $REPO_DIR"
 VAULT_DIR="$REPO_DIR/data_local/vault_v4_168h"
 MANUAL_CMD_DIR="$REPO_DIR/data_local/v4_manual_cmds"
+LIVE_MATRIX_DIR="/dev/shm/vortex_alfa4"
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "[DRY-RUN] mkdir -p \"$VAULT_DIR\" \"$MANUAL_CMD_DIR\""
+    echo "[DRY-RUN] mkdir -p \"$VAULT_DIR\" \"$MANUAL_CMD_DIR\" \"$LIVE_MATRIX_DIR\" && chmod 755 \"$LIVE_MATRIX_DIR\""
 else
-    mkdir -p "$VAULT_DIR" "$MANUAL_CMD_DIR"
-    echo "      Ensured directories: $VAULT_DIR , $MANUAL_CMD_DIR"
+    mkdir -p "$VAULT_DIR" "$MANUAL_CMD_DIR" "$LIVE_MATRIX_DIR"
+    chmod 755 "$LIVE_MATRIX_DIR"
+    echo "      Ensured directories: $VAULT_DIR , $MANUAL_CMD_DIR , $LIVE_MATRIX_DIR"
 fi
 
 echo "[2/6] Checking NTP synchronization..."
@@ -299,6 +301,8 @@ VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Fortress V3 & M4Manual, 24 Symbols, 
    journalctl -u vortex-alfa4-tg.service -f -n 50
    ss -tlnp | grep 8794
    curl -s http://127.0.0.1:8794/health
+   curl -s http://127.0.0.1:8794/api/matrix
+   # 1 Hz RAM live matrix: /dev/shm/vortex_alfa4/live_matrix.json -> GET /api/matrix (vault fallback on stale/EOF)
 
 3. SAFE SSH TUNNEL FOR LOOPBACK WEB OBSERVATORY (127.0.0.1:8794):
    ssh -N -L 8794:127.0.0.1:8794 ubuntu@sniper-tokio-4

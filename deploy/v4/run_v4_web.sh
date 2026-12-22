@@ -8,6 +8,7 @@ HOST="${VORTEX_WEB_HOST:-127.0.0.1}"
 PORT="${VORTEX_WEB_PORT:-8794}"
 VAULT_DIR="${VORTEX_VAULT_DIR:-data_local/vault_v4_168h}"
 MANUAL_CMD_DIR="${VORTEX_MANUAL_CMD_DIR:-data_local/v4_manual_cmds}"
+LIVE_MATRIX_PATH="${VORTEX_LIVE_MATRIX_PATH:-/dev/shm/vortex_alfa4/live_matrix.json}"
 SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
 EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-}"
 TRADES_JSONL="${VORTEX_TRADES_JSONL:-}"
@@ -48,6 +49,13 @@ case "$HELP_OUT" in
         if [ -n "$MANUAL_CMD_DIR" ]; then
             mkdir -p "$MANUAL_CMD_DIR"
             ARGS+=(--manual-cmd-dir "$MANUAL_CMD_DIR")
+        fi
+        ;;
+esac
+case "$HELP_OUT" in
+    *--live-matrix-path*)
+        if [ -n "$LIVE_MATRIX_PATH" ]; then
+            ARGS+=(--live-matrix-path "$LIVE_MATRIX_PATH")
         fi
         ;;
 esac

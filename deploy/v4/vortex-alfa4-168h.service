@@ -10,6 +10,8 @@ Group=ubuntu
 WorkingDirectory=/home/ubuntu/vortex-alfa-4
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=VORTEX_LIVE_MATRIX_PATH=/dev/shm/vortex_alfa4/live_matrix.json
+Environment=VORTEX_LIVE_MATRIX_SECS=1
 ExecStart=/bin/bash /home/ubuntu/vortex-alfa-4/deploy/v4/run_v4_168h.sh
 Nice=15
 IOSchedulingClass=idle
@@ -19,6 +21,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local
+ReadWritePaths=/dev/shm
 Restart=no
 KillMode=mixed
 KillSignal=SIGINT

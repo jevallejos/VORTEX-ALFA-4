@@ -11,6 +11,7 @@ pub mod ablation_hooks;
 pub mod ablation_io;
 pub mod ablation_ledger;
 pub mod ablation_ledger_ops;
+pub mod ablation_live_matrix;
 pub mod ablation_manual_cmd;
 pub mod ablation_manual_parse;
 pub mod ablation_manual_state;

@@ -604,6 +604,9 @@ class TestV4Integration(unittest.TestCase):
             "KillSignal=SIGINT",
             "TimeoutStopSec=30",
             "ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local",
+            "VORTEX_LIVE_MATRIX_PATH=/dev/shm/vortex_alfa4/live_matrix.json",
+            "VORTEX_LIVE_MATRIX_SECS=1",
+            "ReadWritePaths=/dev/shm",
         ):
             self.assertIn(req, svc_168)
 
@@ -614,10 +617,12 @@ class TestV4Integration(unittest.TestCase):
             "VORTEX_WEB_PORT=8794",
             "VORTEX_VAULT_DIR=data_local/vault_v4_168h",
             "VORTEX_MANUAL_CMD_DIR=data_local/v4_manual_cmds",
+            "VORTEX_LIVE_MATRIX_PATH=/dev/shm/vortex_alfa4/live_matrix.json",
             'Environment="MALLOC_ARENA_MAX=2"',
             "MemoryHigh=160M",
             "MemoryMax=256M",
             "ReadOnlyPaths=/home/ubuntu/vortex-alfa-4/data_local",
+            "ReadOnlyPaths=/dev/shm",
             "ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local/v4_manual_cmds",
         ):
             self.assertIn(req, svc_web)
@@ -673,6 +678,9 @@ class TestV4Integration(unittest.TestCase):
             "600",
             "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_CHAT_ID",
+            "/dev/shm/vortex_alfa4",
+            "chmod 755",
+            "/api/matrix",
         ):
             self.assertIn(req, inst_sh)
         for ln in inst_sh.splitlines():
@@ -694,6 +702,10 @@ class TestV4Integration(unittest.TestCase):
         self.assertNotIn("VORTEX_UNIVERSE:-v13", run_168)
         self.assertIn('kill -INT "$FEEDER_PID"', run_168)
         self.assertNotRegex(run_168, r"kill[^\n]*ENGINE_PID")
+        self.assertIn("/dev/shm/vortex_alfa4/live_matrix.json", run_168)
+        self.assertIn("chmod 755", run_168)
+        self.assertIn("--live-matrix-path", run_168)
+        self.assertIn("--live-matrix-secs", run_168)
 
         run_web = contents["run_v4_web.sh"]
         self.assertIn("8794", run_web)
@@ -701,6 +713,8 @@ class TestV4Integration(unittest.TestCase):
         self.assertIn("data_local/vault_v4_168h", run_web)
         self.assertIn("--vault-dir", run_web)
         self.assertIn("--manual-cmd-dir", run_web)
+        self.assertIn("/dev/shm/vortex_alfa4/live_matrix.json", run_web)
+        self.assertIn("--live-matrix-path", run_web)
         self.assertIn('EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-}"', run_web)
         self.assertIn('TRADES_JSONL="${VORTEX_TRADES_JSONL:-}"', run_web)
         self.assertNotIn("\n    --events-jsonl", run_web)

@@ -26,6 +26,8 @@ struct PaperLiveConfig {
     pulse_secs: u64,
     post_close_telemetry: bool,
     manual_cmd_dir: Option<PathBuf>,
+    live_matrix_path: Option<PathBuf>,
+    live_matrix_secs: u64,
 }
 
 fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
@@ -40,6 +42,8 @@ fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
     let mut pulse_secs: u64 = 30;
     let mut post_close_telemetry = true;
     let mut manual_cmd_dir: Option<PathBuf> = None;
+    let mut live_matrix_path: Option<PathBuf> = None;
+    let mut live_matrix_secs: u64 = 1;
 
     let mut i = 0;
     while i < args.len() {
@@ -75,6 +79,22 @@ fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
             }
             "--manual-cmd-dir" => {
                 manual_cmd_dir = Some(PathBuf::from(take_arg(args, &mut i, "--manual-cmd-dir")?));
+            }
+            "--live-matrix-path" => {
+                live_matrix_path =
+                    Some(PathBuf::from(take_arg(args, &mut i, "--live-matrix-path")?));
+            }
+            "--live-matrix-secs" => {
+                let raw = take_arg(args, &mut i, "--live-matrix-secs")?;
+                let parsed = raw
+                    .parse::<u64>()
+                    .map_err(|_| DomainError::Cli(format!("invalid --live-matrix-secs '{raw}'")))?;
+                if parsed == 0 {
+                    return Err(DomainError::Cli(
+                        "--live-matrix-secs must be >= 1".to_string(),
+                    ));
+                }
+                live_matrix_secs = parsed;
             }
             "--max-secs" => {
                 let raw = take_arg(args, &mut i, "--max-secs")?;
@@ -117,6 +137,8 @@ fn parse_args(args: &[String]) -> Result<PaperLiveConfig, DomainError> {
         pulse_secs,
         post_close_telemetry,
         manual_cmd_dir,
+        live_matrix_path,
+        live_matrix_secs,
     })
 }
 
@@ -155,6 +177,9 @@ pub fn run_paper_live_ablation(args: &[String]) -> Result<String, DomainError> {
     }
     if let Some(dir) = cfg.manual_cmd_dir.as_deref() {
         runner.enable_manual_cmd_dir(dir)?;
+    }
+    if let Some(path) = cfg.live_matrix_path.as_deref() {
+        runner.enable_live_matrix(path, cfg.live_matrix_secs)?;
     }
     let wall_start = Instant::now();
     let mut pulses_written: u64 = 0;

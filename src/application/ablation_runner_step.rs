@@ -6,6 +6,7 @@ use crate::application::{
     ablation_runner::AblationRunner,
     ablation_telemetry::ClosedTradeRecord,
     ablation_trade_traj::{update_pos_traj_on_book, update_pos_traj_on_mark},
+    ablation_v43_sensors::read_engine_rss_kib,
     ablation_vault::AblationVaultHub,
     ablation_vault_summary::sweep_arm_and_log,
 };
@@ -14,6 +15,42 @@ use crate::domain::signals::ablation_signals_bg05::resolve_book_l5_e8;
 use crate::domain::signals::ablation_types::LiveEvent;
 
 impl AblationRunner {
+    pub fn record_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Result<(), DomainError> {
+        self.record_feeder_status_rss(ts, st, dt, 0)
+    }
+
+    pub fn record_feeder_status_rss(
+        &mut self,
+        ts: i64,
+        st: &str,
+        dt: &str,
+        feeder_rss_kib: u64,
+    ) -> Result<(), DomainError> {
+        self.last_recv_ns = self.last_recv_ns.max(ts);
+        let eng_rss = read_engine_rss_kib();
+        self.vaults.as_mut().map_or(Ok(()), |v| {
+            v.on_feeder_status_rss(ts, st, dt, eng_rss, feeder_rss_kib)
+        })
+    }
+
+    pub(super) fn step_manual_and_live_matrix<F>(
+        &mut self,
+        r: i64,
+        ex: i64,
+        on_trade: &mut F,
+    ) -> Result<(), DomainError>
+    where
+        F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>,
+    {
+        let acks_before = self.manual_cmds.as_ref().map_or(0, |p| p.acks_count);
+        self.step_manual_cmds(r, ex, on_trade)?;
+        let acked = self.manual_cmds.as_ref().map_or(0, |p| p.acks_count) > acks_before;
+        if acked || self.live_matrix.as_mut().is_some_and(|lm| lm.is_due(r)) {
+            self.flush_live_matrix_now(r, "RUNNING")?;
+        }
+        Ok(())
+    }
+
     pub(super) fn feed_vault_sensors(&mut self, ev: &LiveEvent, r: i64) {
         let Some(v) = self.vaults.as_mut() else {
             return;

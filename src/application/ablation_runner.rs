@@ -9,11 +9,11 @@ use crate::application::{
     ablation_dir_drift::{DirDriftDecision, DirDriftTracker},
     ablation_forensics::SpecRegistry,
     ablation_hooks::*,
+    ablation_live_matrix::LiveMatrixWriter,
     ablation_manual_cmd::ManualCommandProcessor,
     ablation_metrics::*,
     ablation_policy::*,
     ablation_storm_shield::StormShieldTracker,
-    ablation_v43_sensors::read_engine_rss_kib,
     ablation_vault::AblationVaultHub,
     ablation_vault_summary::*,
 };
@@ -28,7 +28,7 @@ pub struct AblationRunner {
     rtt_ms: f64,
     pulse_ns: i64,
     next_pulse_ns: Option<i64>,
-    last_recv_ns: i64,
+    pub(super) last_recv_ns: i64,
     last_bybit_clk: Option<Ts>,
     pub(super) events_total: u64,
     counts: [u64; 5],
@@ -49,6 +49,7 @@ pub struct AblationRunner {
     pub(super) pulse_seq: u64,
     pub(super) vaults: Option<AblationVaultHub>,
     pub(super) manual_cmds: Option<ManualCommandProcessor>,
+    pub(super) live_matrix: Option<LiveMatrixWriter>,
 }
 
 impl AblationRunner {
@@ -114,6 +115,7 @@ impl AblationRunner {
             pulse_seq,
             vaults: None,
             manual_cmds: None,
+            live_matrix: None,
         }
     }
 
@@ -156,24 +158,6 @@ impl AblationRunner {
     #[must_use]
     pub fn dir_drift(&self) -> &DirDriftTracker {
         &self.dir_drift
-    }
-
-    pub fn record_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Result<(), DomainError> {
-        self.record_feeder_status_rss(ts, st, dt, 0)
-    }
-
-    pub fn record_feeder_status_rss(
-        &mut self,
-        ts: i64,
-        st: &str,
-        dt: &str,
-        feeder_rss_kib: u64,
-    ) -> Result<(), DomainError> {
-        self.last_recv_ns = self.last_recv_ns.max(ts);
-        let eng_rss = read_engine_rss_kib();
-        self.vaults.as_mut().map_or(Ok(()), |v| {
-            v.on_feeder_status_rss(ts, st, dt, eng_rss, feeder_rss_kib)
-        })
     }
 
     pub fn process_event(&mut self, ev: &LiveEvent) -> Result<Option<AblationPulse>, DomainError> {
@@ -244,7 +228,7 @@ impl AblationRunner {
             self.vaults.as_mut(),
             (self.tiers.len().max(1), storm_on, medians, dir_drift),
         )?;
-        self.step_manual_cmds(r, ex, on_trade)?;
+        self.step_manual_and_live_matrix(r, ex, on_trade)?;
         if self.pulse_ns > 0 && r > 0 {
             let tgt = *self
                 .next_pulse_ns
@@ -290,6 +274,7 @@ impl AblationRunner {
                 snaps_15m.as_deref(),
             )?;
         }
+        self.flush_live_matrix_now(r, "PULSE")?;
         Ok(p)
     }
 
@@ -334,6 +319,7 @@ impl AblationRunner {
             malformed_lines,
         );
         let summary = build_ablation_summary(self.rtt_ms, M_CUM_REF, c, g_drift, portfolios);
+        self.flush_live_matrix_eof(&summary)?;
         let tr_snaps = collect_treasury_snaps(&self.arms);
         if let Some(v) = self.vaults.take() {
             v.finish(&summary, self.last_recv_ns, &tr_snaps)?;

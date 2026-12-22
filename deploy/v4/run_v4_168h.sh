@@ -9,6 +9,8 @@ RTT_MS="${VORTEX_RTT_MS:-4.0}"
 TIERS="${VORTEX_TIERS:-100,200,1000,2000}"
 VAULT_DIR="${VORTEX_VAULT_DIR:-data_local/vault_v4_168h}"
 MANUAL_CMD_DIR="${VORTEX_MANUAL_CMD_DIR:-data_local/v4_manual_cmds}"
+LIVE_MATRIX_PATH="${VORTEX_LIVE_MATRIX_PATH:-/dev/shm/vortex_alfa4/live_matrix.json}"
+LIVE_MATRIX_SECS="${VORTEX_LIVE_MATRIX_SECS:-1}"
 SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
 UNIVERSE="${VORTEX_UNIVERSE:-v43}"
 POST_CLOSE_TELEMETRY="${VORTEX_POST_CLOSE_TELEMETRY:-0}"
@@ -93,6 +95,12 @@ ENGINE_ARGS=(
     --out-jsonl /dev/null
     --summary-json "$SUMMARY_JSON"
 )
+if [ -n "$LIVE_MATRIX_PATH" ]; then
+    LIVE_MATRIX_DIR="$(dirname "$LIVE_MATRIX_PATH")"
+    mkdir -p "$LIVE_MATRIX_DIR"
+    chmod 755 "$LIVE_MATRIX_DIR"
+    ENGINE_ARGS+=(--live-matrix-path "$LIVE_MATRIX_PATH" --live-matrix-secs "$LIVE_MATRIX_SECS")
+fi
 if [ "$POST_CLOSE_TELEMETRY" = "0" ]; then
     ENGINE_ARGS+=(--no-post-close-telemetry)
 fi
