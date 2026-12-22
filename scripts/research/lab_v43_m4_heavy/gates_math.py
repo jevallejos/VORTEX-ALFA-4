@@ -22,6 +22,7 @@ from .g8_geometry import (
 )
 
 __all__ = [
+    "MIN_BIN_VOL24H_SOFT_USDT", "MIN_BYB_VOL24H_SOFT_USDT", "VALID_SCAN_MODES",
     "aligned_corr_and_ols", "classify_verdict", "compute_l5_metrics",
     "compute_portfolio_geometry", "diagnostic_tags", "effective_rank_neff_eigen",
     "evaluate_fast_gates", "evaluate_g8", "extract_binance_filters",
@@ -31,6 +32,10 @@ __all__ = [
 ]
 
 sys.dont_write_bytecode = True
+
+MIN_BIN_VOL24H_SOFT_USDT = 25_000_000.0
+MIN_BYB_VOL24H_SOFT_USDT = 10_000_000.0
+VALID_SCAN_MODES = ("legacy-dual", "m5-heavy-bybit")
 
 
 def _f(val: Any) -> float | None:
@@ -105,19 +110,12 @@ def spread_bps(bid: float | None, ask: float | None) -> float | None:
 
 def diagnostic_tags(symbol: str) -> list[str]:
     """Assign purely descriptive reporting tags (never read by gate rules)."""
-    tags: list[str] = []
-    if symbol == ORACLE_SYMBOL:
-        tags.append("ORACLE")
-    for name, group in (
-        ("M3_11", M3_11),
-        ("STANDARD_12", STANDARD_12),
-        ("EXTRA_6", EXTRA_6),
-        ("HIVOL_12", HIVOL_12),
-        ("THIN_5", THIN_5),
-        ("FAMOUS_HEAVY_15", FAMOUS_HEAVY_15),
-    ):
-        if symbol in group:
-            tags.append(name)
+    tags = ["ORACLE"] if symbol == ORACLE_SYMBOL else []
+    groups = (
+        ("M3_11", M3_11), ("STANDARD_12", STANDARD_12), ("EXTRA_6", EXTRA_6),
+        ("HIVOL_12", HIVOL_12), ("THIN_5", THIN_5), ("FAMOUS_HEAVY_15", FAMOUS_HEAVY_15),
+    )
+    tags.extend(name for name, group in groups if symbol in group)
     return tags
 
 
@@ -128,8 +126,12 @@ def evaluate_fast_gates(
     bin_inst: dict[str, Any] | None,
     bin_24h: dict[str, Any] | None,
     bin_bbo: dict[str, Any] | None,
+    *,
+    mode: str = "legacy-dual",
 ) -> dict[str, Any]:
     """Evaluate physical gates G1, G2, G3, G4, G5, and G7 on snapshot data."""
+    if mode not in VALID_SCAN_MODES:
+        raise ValueError(f"Unsupported scan mode {mode!r}; expected one of {VALID_SCAN_MODES}")
     fails: list[str] = []
     if symbol == ORACLE_SYMBOL:
         fails.append("g1_oracle_symbol_excluded")
@@ -152,6 +154,11 @@ def evaluate_fast_gates(
     if not g2_byb_ok:
         fails.append("g2_vol24h_byb_lt_20m")
     g2_ok = g2_bin_ok and g2_byb_ok
+    g2_soft_ok = bool(
+        vol_bin is not None and vol_bin >= MIN_BIN_VOL24H_SOFT_USDT
+        and vol_byb is not None and vol_byb >= MIN_BYB_VOL24H_SOFT_USDT
+    )
+    g2_soft_only = bool(g2_soft_ok and not g2_ok)
 
     lot_byb = (byb_inst or {}).get("lotSizeFilter") or {}
     pf_byb = (byb_inst or {}).get("priceFilter") or {}
@@ -174,15 +181,17 @@ def evaluate_fast_gates(
     mn_bin_ok = mn_bin is not None and 0.0 < mn_bin <= MAX_NOTIONAL_AND_STEP_USD
     qs_byb_ok = qs_usd_byb is not None and 0.0 < qs_usd_byb <= MAX_NOTIONAL_AND_STEP_USD
     qs_bin_ok = qs_usd_bin is not None and 0.0 < qs_usd_bin <= MAX_NOTIONAL_AND_STEP_USD
+    g3_byb_ok = mn_byb_ok and qs_byb_ok
+    g3_dual_ok = g3_byb_ok and mn_bin_ok and qs_bin_ok
     if not mn_byb_ok:
         fails.append("g3_min_notional_byb_gt_5.50")
-    if not mn_bin_ok:
+    if mode == "legacy-dual" and not mn_bin_ok:
         fails.append("g3_min_notional_bin_gt_5.50")
     if not qs_byb_ok:
         fails.append("g3_qty_step_byb_usd_gt_5.50")
-    if not qs_bin_ok:
+    if mode == "legacy-dual" and not qs_bin_ok:
         fails.append("g3_qty_step_bin_usd_gt_5.50")
-    g3_ok = mn_byb_ok and mn_bin_ok and qs_byb_ok and qs_bin_ok
+    g3_ok = g3_dual_ok if mode == "legacy-dual" else g3_byb_ok
 
     ref_y = mark_y or mid_y
     tick_bps_byb = (tick_byb / ref_y) * 10_000.0 if (tick_byb and tick_byb > 0.0 and ref_y and ref_y > 0.0) else None
@@ -192,8 +201,7 @@ def evaluate_fast_gates(
         if tick_bps_bin is not None
         else None
     )
-    sp_byb = spread_bps(bid_y, ask_y)
-    sp_bin = spread_bps(bid_b, ask_b)
+    sp_byb, sp_bin = spread_bps(bid_y, ask_y), spread_bps(bid_b, ask_b)
     sp_byb_ok = sp_byb is not None and sp_byb <= MAX_SPREAD_BYB_BPS
     sp_bin_ok = sp_bin is not None and eff_cap_bin is not None and sp_bin <= eff_cap_bin
     if not sp_byb_ok:
@@ -203,11 +211,16 @@ def evaluate_fast_gates(
     g4_ok = sp_byb_ok and sp_bin_ok
 
     t_byb_ok = tick_bps_byb is not None and MIN_TICK_BPS <= tick_bps_byb <= MAX_TICK_BPS
-    t_bin_ok = tick_bps_bin is not None and MIN_TICK_BPS <= tick_bps_bin <= MAX_TICK_BPS
     if not t_byb_ok:
         fails.append("g5_tick_bps_byb_outside_0.5_4.0")
-    if not t_bin_ok:
-        fails.append("g5_tick_bps_bin_outside_0.5_4.0")
+    if mode == "legacy-dual":
+        t_bin_ok = tick_bps_bin is not None and MIN_TICK_BPS <= tick_bps_bin <= MAX_TICK_BPS
+        if not t_bin_ok:
+            fails.append("g5_tick_bps_bin_outside_0.5_4.0")
+    else:
+        t_bin_ok = tick_bps_bin is not None and 0.0 < tick_bps_bin <= MAX_TICK_BPS
+        if not t_bin_ok:
+            fails.append("g5_tick_bps_bin_oracle_gt_4.0")
     g5_ok = t_byb_ok and t_bin_ok
     g5_strict_major_2bp = bool(g5_ok and tick_bps_byb <= STRICT_MAJOR_TICK_BPS and tick_bps_bin <= STRICT_MAJOR_TICK_BPS)
 
@@ -233,10 +246,14 @@ def evaluate_fast_gates(
         "diagnostic_tags": diagnostic_tags(symbol),
         "g1_pass": g1_ok,
         "g2_pass": g2_ok,
+        "g2_soft_pass": g2_soft_ok,
+        "g2_soft_only": g2_soft_only,
         "g3_pass": g3_ok,
-        "g3_bybit_only_ok": mn_byb_ok and qs_byb_ok,
+        "g3_bybit_only_ok": g3_byb_ok,
+        "g3_dual_ok": g3_dual_ok,
         "g4_pass": g4_ok,
         "g5_pass": g5_ok,
+        "g5_bybit_only_ok": t_byb_ok,
         "g5_strict_major_2bp": g5_strict_major_2bp,
         "g6_pass": None,
         "g7_pass": g7_ok,
@@ -263,22 +280,22 @@ def evaluate_fast_gates(
     }
 
 
+def _parse_book_side(rows: Any) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for row in rows or []:
+        if isinstance(row, (list, tuple)) and len(row) >= 2:
+            p, q = _f(row[0]), _f(row[1])
+            if p and q and p > 0.0 and q > 0.0:
+                out.append((p, q))
+    return out
+
+
 def compute_l5_metrics(orderbook_rounds: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute Gate 6 real Bybit L5/L1 median depth across sampled rounds."""
     bid_l1s, ask_l1s, min_l1s = [], [], []
     bid_l5s, ask_l5s, min_l5s = [], [], []
     for ob in orderbook_rounds:
-        bids, asks = [], []
-        for row in ob.get("b") or []:
-            if isinstance(row, (list, tuple)) and len(row) >= 2:
-                p, q = _f(row[0]), _f(row[1])
-                if p and q and p > 0.0 and q > 0.0:
-                    bids.append((p, q))
-        for row in ob.get("a") or []:
-            if isinstance(row, (list, tuple)) and len(row) >= 2:
-                p, q = _f(row[0]), _f(row[1])
-                if p and q and p > 0.0 and q > 0.0:
-                    asks.append((p, q))
+        bids, asks = _parse_book_side(ob.get("b")), _parse_book_side(ob.get("a"))
         if not bids or not asks:
             continue
         bids.sort(key=lambda x: -x[0])

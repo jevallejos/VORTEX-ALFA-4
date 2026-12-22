@@ -6,13 +6,8 @@ Zero network calls; pure Python 3 stdlib unittest.
 
 from __future__ import annotations
 
-import json
-import math
+import json, math, subprocess, sys, tempfile, unittest
 from pathlib import Path
-import subprocess
-import sys
-import tempfile
-import unittest
 
 sys.dont_write_bytecode = True
 
@@ -22,22 +17,12 @@ if str(RESEARCH_DIR) not in sys.path:
 
 from lab_v43_m4_heavy import MAX_TRACKED_SYMS  # noqa: E402
 from lab_v43_m4_heavy.gates_math import (  # noqa: E402
-    classify_verdict,
-    compute_l5_metrics,
-    compute_portfolio_geometry,
-    effective_rank_neff_eigen,
-    evaluate_fast_gates,
-    evaluate_g8,
-    garman_klass_var_bar,
-    is_stablecoin_base,
-    jacobi_eigenvalues_symmetric,
-    parse_klines_1h_metrics,
+    classify_verdict, compute_l5_metrics, compute_portfolio_geometry, effective_rank_neff_eigen,
+    evaluate_fast_gates, evaluate_g8, garman_klass_var_bar, is_stablecoin_base,
+    jacobi_eigenvalues_symmetric, parse_klines_1h_metrics,
 )
 from lab_v43_m4_heavy.selftest_fixture import (  # noqa: E402
-    build_selftest_fixture,
-    make_klines_bybit,
-    make_orderbook_rounds,
-    make_pair_records,
+    build_selftest_fixture, make_klines_bybit, make_orderbook_rounds, make_pair_records,
 )
 import lab_v43_m4_heavy_scan as scanner  # noqa: E402
 
@@ -287,6 +272,72 @@ class TestLabV43M4HeavyScan(unittest.TestCase):
             self.assertIn("LAB_V43_M4_HEAVY_UNIVERSE_SCAN_REPORT", out_md.read_text(encoding="utf-8"))
             self.assertNotIn(b"\r\n", out_json.read_bytes())
             self.assertNotIn(b"\r\n", out_md.read_bytes())
+
+    def test_m5_mode_g3_g5_bybit_only_and_soft_g2(self) -> None:
+        p = make_pair_records("SOL2USDT", mark_px=10.0, tick_byb=0.001, tick_bin=0.00015, qty_step_byb=0.1, qty_step_bin=1.2, min_notional_bin=20.0)
+        args = ("SOL2USDT", p["byb_inst"], p["byb_tick"], p["bin_inst"], p["bin_24h"], p["bin_bbo"])
+        ev_leg = evaluate_fast_gates(*args, mode="legacy-dual")
+        self.assertFalse(ev_leg["g3_pass"] or ev_leg["g5_pass"])
+        ev_m5 = evaluate_fast_gates(*args, mode="m5-heavy-bybit")
+        self.assertTrue(ev_m5["g3_pass"] and ev_m5["g3_bybit_only_ok"] and not ev_m5["g3_dual_ok"])
+        self.assertTrue(ev_m5["g5_pass"] and ev_m5["g5_bybit_only_ok"])
+        self.assertEqual((ev_m5["min_notional_bin"], ev_m5["qty_step_usd_bin"]), (20.0, 12.0))
+        for kw, flag, reason in [
+            ({"tick_byb": 0.0002}, "g5_pass", "g5_tick_bps_byb_outside_0.5_4.0"),
+            ({"tick_bin": 0.005}, "g5_pass", "g5_tick_bps_bin_oracle_gt_4.0"),
+            ({"qty_step_byb": 0.6}, "g3_pass", "g3_qty_step_byb_usd_gt_5.50"),
+        ]:
+            bad = make_pair_records("BADUSDT", mark_px=10.0, **kw)
+            ev_b = evaluate_fast_gates("BADUSDT", bad["byb_inst"], bad["byb_tick"], bad["bin_inst"], bad["bin_24h"], bad["bin_bbo"], mode="m5-heavy-bybit")
+            self.assertFalse(ev_b[flag], reason)
+            self.assertIn(reason, ev_b["failed_gates"])
+        soft = make_pair_records("SOFTUSDT", vol24h_byb=12e6, vol24h_bin=30e6)
+        ev_s = evaluate_fast_gates("SOFTUSDT", soft["byb_inst"], soft["byb_tick"], soft["bin_inst"], soft["bin_24h"], soft["bin_bbo"], mode="m5-heavy-bybit")
+        self.assertTrue(not ev_s["g2_pass"] and ev_s["g2_soft_pass"] and ev_s["g2_soft_only"])
+
+    def test_m5_mode_selector_cap_17_observe_fill_and_union_le_24(self) -> None:
+        fx = build_selftest_fixture()
+        rep = scanner.run_scan(fx["snapshots"], orderbook_rounds_map=fx["orderbook_rounds_map"], klines_map=fx["klines_map"], l5_rounds=5, l5_interval_s=0.0, source="m5_unit", mode="m5-heavy-bybit")
+        m5 = rep["m5_selection"]
+        self.assertEqual((rep["m_cum_research"], rep["k_budget_spent"], rep["verdict"]), (421, 0, "GO_M5_HEAVY_FULL_QUOTA"))
+        self.assertLessEqual(len(m5["m5_heavy_final"]), 17)
+        self.assertEqual((len(m5["m5_heavy_final"]), m5["observe_only_final"], len(m5["rust_feeder_union_24"])), (16, [], MAX_TRACKED_SYMS))
+        self.assertTrue(rep["portfolio_comparisons"]["M5_HEAVY_FINAL"]["fits_max_tracked_syms_24"])
+
+        base19 = {scanner.ORACLE_SYMBOL} | set(scanner.STANDARD_12) | set(scanner.EXTRA_6)
+        snaps = {k: [x for x in v if x["symbol"] in base19 and x["symbol"] != "AAVEUSDT"] for k, v in fx["snapshots"].items() if k != "binance_exchange_info"}
+        snaps["binance_exchange_info"] = {"symbols": [x for x in fx["snapshots"]["binance_exchange_info"]["symbols"] if x["symbol"] in base19 and x["symbol"] != "AAVEUSDT"]}
+        ob2, kl2 = {k: v for k, v in fx["orderbook_rounds_map"].items() if k in base19}, {k: v for k, v in fx["klines_map"].items() if k in base19}
+        for sym, rec, l5_u, fq in [
+            ("AAVEUSDT", make_pair_records("AAVEUSDT", min_notional_bin=20.0), 25_000.0, 5),
+            ("NEW1USDT", make_pair_records("NEW1USDT"), 70_000.0, 3), ("NEW2USDT", make_pair_records("NEW2USDT"), 60_000.0, 4),
+            ("OBS1USDT", make_pair_records("OBS1USDT", vol24h_byb=12e6, vol24h_bin=30e6), 15_000.0, 5),
+            ("OBS2USDT", make_pair_records("OBS2USDT", spread_byb_bps=4.5), 60_000.0, 6),
+            ("OBS3USDT", make_pair_records("OBS3USDT", spread_byb_bps=4.5), 40_000.0, 6),
+            ("OBS4USDT", make_pair_records("OBS4USDT", spread_byb_bps=4.5), 10_000.0, 6),
+        ]:
+            for k, rk in (("bybit_instruments", "byb_inst"), ("bybit_tickers", "byb_tick"), ("binance_ticker_24hr", "bin_24h"), ("binance_book_ticker", "bin_bbo")):
+                snaps[k].append(rec[rk])
+            snaps["binance_exchange_info"]["symbols"].append(rec["bin_inst"])
+            ob2[sym], kl2[sym] = make_orderbook_rounds(l5_total_usd=l5_u), make_klines_bybit(ret_amp=0.004, phase=80, freq=fq)
+        rep2 = scanner.run_scan(snaps, orderbook_rounds_map=ob2, klines_map=kl2, l5_rounds=5, l5_interval_s=0.0, source="m5_partial", mode="m5-heavy-bybit")
+        m5_2 = rep2["m5_selection"]
+        self.assertEqual(rep2["verdict"], "GO_M5_HEAVY_PARTIAL_PLUS_OBSERVE")
+        self.assertTrue(m5_2["aave_audit"]["m5_core_pass"] and len(m5_2["m5_heavy_final"]) <= 17)
+        self.assertEqual(m5_2["observe_only_final"], ["OBS1USDT", "OBS2USDT", "OBS3USDT"])
+        self.assertEqual([r["grazed_gates"] for r in m5_2["observe_only_rows"]], [["G2_SOFT_ONLY"], ["G4"], ["G4"]])
+        self.assertEqual(len(m5_2["rust_feeder_union_24"]), MAX_TRACKED_SYMS)
+        self.assertTrue(base19.issubset(set(m5_2["rust_feeder_union_24"])))
+
+        with tempfile.TemporaryDirectory() as td:
+            oj, om = Path(td) / "m5.json", Path(td) / "m5.md"
+            proc = subprocess.run([sys.executable, "-B", str(RESEARCH_DIR / "lab_v43_m4_heavy_scan.py"), "--self-test", "--mode", "m5-heavy-bybit", "--out-json", str(oj), "--out-md", str(om)], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("VERDICT=GO_M5_HEAVY_FULL_QUOTA", proc.stdout)
+            self.assertEqual(json.loads(oj.read_text(encoding="utf-8"))["scan_mode"], "m5-heavy-bybit")
+            self.assertIn("LAB_V43_M5_HEAVY_WEEKDAY_SCAN_REPORT", om.read_text(encoding="utf-8"))
+            self.assertLessEqual(len(om.read_bytes()), 24_576)
+            self.assertTrue(b"\r\n" not in oj.read_bytes() and b"\r\n" not in om.read_bytes())
 
 
 if __name__ == "__main__":
