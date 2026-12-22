@@ -178,7 +178,7 @@ function renderMatrixCell(arm, tier, c, isCycle) {
   const retCls = pct > 0.001 ? "mx-ret-pos" : (pct < -0.001 ? "mx-ret-neg" : "mx-ret-flat");
   const uvn = upnlVsNetInfo(c);
   const ss = Number(c.storm_shield_vetoes ?? (c.vetoes && c.vetoes.storm_shield) ?? 0);
-  const isFort = Boolean(c.is_fortress || (ARM_META_UI[arm] && ARM_META_UI[arm].variant === "V3 Fortress"));
+  const isFort = Boolean(c.is_fortress || getArmMetaUi(MX.status, arm).variant === "V3 Fortress");
   const vlHtml = c.vault_locked_usd > 0.0001
     ? `<span class="mx-vl" title="VaultLocked">&#128274; ${fmtUsd(c.vault_locked_usd, false, 2)}</span>`
     : "";
@@ -215,7 +215,7 @@ function renderMatrix(d) {
   const tiers = getActiveTiers(d);
   const dimTxt = `${arms.length}\u00d7${tiers.length}`;
   if (byId("mxDim")) byId("mxDim").textContent = dimTxt;
-  document.title = `Matriz de Mando ${arms.length}x${tiers.length} // VORTEX-ALFA-4.2.1`;
+  document.title = `Matriz de Mando ${arms.length}x${tiers.length} // VORTEX-ALFA-4.3`;
   const el = Math.max(0, Number(d.elapsed_h || 0));
   const tgt = Math.max(1, Number(d.target_h || 168));
   if (byId("mxClock")) byId("mxClock").textContent = `${el.toFixed(2)}h / ${tgt.toFixed(0)}h`;
@@ -230,7 +230,7 @@ function renderMatrix(d) {
   });
   let prevFam = "";
   byId("mxBody").innerHTML = arms.map((arm, idx) => {
-    const m = ARM_META_UI[arm] || { code: arm, fam: arm.slice(0, 2), univ: "-", variant: "Ref" };
+    const m = getArmMetaUi(d, arm);
     const sepCls = idx > 0 && m.fam !== prevFam ? ' class="mx-fam-sep"' : "";
     prevFam = m.fam;
     const vCls = m.variant === "V3 Fortress" ? "b-f3" : (m.variant === "V2+" ? "b-v2" : (m.variant === "V1+" ? "b-v1" : "b-ref"));
@@ -288,10 +288,8 @@ initMatrix();
 def render_matrix_html() -> str:
     """Return standalone fullscreen 100vw x 100vh command matrix HTML for GET /matrix."""
     ticks = (
-        ("14.29%", "", "24h", "24h: Desbloqueo ciclos V1 / V3 Fortress (15%) y V2 (10%)"),
-        ("21.43%", "", "36h", "36h: Inicio rampa +1%/h en V1 / V3 Fortress"),
-        ("29.17%", "", "49h", "49h: Techo 35% alcanzado en V2"),
-        ("33.33%", "", "56h", "56h: Techo 35% alcanzado en V1 / V3 Fortress"),
+        ("14.29%", "", "24h", "24h: Desbloqueo ciclos CycleV2 / V3 Fortress (10%)"),
+        ("29.17%", "", "49h", "49h: Techo 35% alcanzado (CycleV2 / V3 Fortress)"),
         ("42.86%", "", "72h", "72h: Corte OOS intermedio 72 h"),
         ("100%", " time-tick-end", "168h", "168h: Cierre automatico EOF"),
     )
@@ -304,16 +302,16 @@ def render_matrix_html() -> str:
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta name="color-scheme" content="dark">\n'
-        '<title>Matriz de Mando 11x4 // VORTEX-ALFA-4.2.1</title>\n'
+        '<title>Matriz de Mando 6x4 // VORTEX-ALFA-4.3</title>\n'
         f'<style>{MATRIX_CSS}</style>\n</head>\n<body>\n'
         '<div class="mx-shell">\n'
         '  <header class="mx-top">\n'
         '    <div class="mx-brand">\n'
-        '      <h1>Matriz de Mando <span id="mxDim">11&times;4</span></h1>\n'
+        '      <h1>Matriz de Mando <span id="mxDim">6&times;4</span></h1>\n'
         '      <span id="mxClock" class="mx-clock">0.00h / 168h</span>\n'
         '      <span id="stBadge" class="badge b-warn">WAITING</span>\n'
         '      <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>\n'
-        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2.1 | M_cum=329 | t_crit=4.1705</span>\n'
+        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=334 | t_crit=4.1739</span>\n'
         '      <span id="metaLine" class="mx-meta">Conectando a /api/status...</span>\n'
         '    </div>\n'
         '    <div class="mx-ctrls">\n'
@@ -326,7 +324,7 @@ def render_matrix_html() -> str:
         '  </header>\n'
         '  <section class="mx-prog" aria-label="Avance piloto 168h">\n'
         '    <div class="mx-prog-hd">\n'
-        '      <span class="mx-prog-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.2.1 &bull; M1 &rarr; M3 &rarr; M4</span>\n'
+        '      <span class="mx-prog-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.3 &bull; M3 &rarr; M5 &rarr; M4</span>\n'
         '      <span id="timeMilestone" class="badge b-warn">LOCKED_24H</span>\n'
         '      <span id="timeBarTxt" class="mx-prog-txt">0.00h / 168.0h (0.00%) | Pulsos: 0</span>\n'
         '    </div>\n'

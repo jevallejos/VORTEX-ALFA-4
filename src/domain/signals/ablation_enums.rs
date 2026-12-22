@@ -2,47 +2,34 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ArmId {
-    M1Ref,
-    M1CycleV1,
-    M1CycleV2,
-    M1FortressV3,
     M3Ref,
-    M3CycleV1,
     M3CycleV2,
+    M5HeavyRef,
+    M5HeavyCycleV2,
     M4Ref,
-    M4CycleV1,
-    M4CycleV2,
     M4FortressV3,
 }
 
 impl ArmId {
-    pub const ALL: [Self; 11] = [
-        Self::M1Ref,
-        Self::M1CycleV1,
-        Self::M1CycleV2,
-        Self::M1FortressV3,
+    pub const COUNT: usize = 6;
+
+    pub const ALL: [Self; Self::COUNT] = [
         Self::M3Ref,
-        Self::M3CycleV1,
         Self::M3CycleV2,
+        Self::M5HeavyRef,
+        Self::M5HeavyCycleV2,
         Self::M4Ref,
-        Self::M4CycleV1,
-        Self::M4CycleV2,
         Self::M4FortressV3,
     ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         [
-            "M1_REF",
-            "M1_CYCLE_V1",
-            "M1_CYCLE_V2",
-            "M1_FORTRESS_V3",
             "M3_REF",
-            "M3_CYCLE_V1",
             "M3_CYCLE_V2",
+            "M5_HEAVY_REF",
+            "M5_HEAVY_CYCLE_V2",
             "M4_REF",
-            "M4_CYCLE_V1",
-            "M4_CYCLE_V2",
             "M4_FORTRESS_V3",
         ][self as usize]
     }
@@ -76,7 +63,6 @@ pub enum ExitReason {
     PruneEmergency,
     IsolatedLiquidation,
     EndOfStreamMtm,
-    CycleFlushV1,
     CycleFlushV2,
 }
 
@@ -147,4 +133,32 @@ impl serde::de::Visitor<'_> for I128Visitor {
 
 pub(crate) fn de_i128<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i128, D::Error> {
     d.deserialize_any(I128Visitor)
+}
+
+struct OptI128Visitor;
+
+impl<'de> serde::de::Visitor<'de> for OptI128Visitor {
+    type Value = Option<i128>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("optional integer for i128")
+    }
+
+    fn visit_none<E: serde::de::Error>(self) -> Result<Option<i128>, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Option<i128>, E> {
+        Ok(None)
+    }
+
+    fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Option<i128>, D::Error> {
+        de_i128(d).map(Some)
+    }
+}
+
+pub(crate) fn de_opt_i128<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<i128>, D::Error> {
+    d.deserialize_option(OptI128Visitor)
 }

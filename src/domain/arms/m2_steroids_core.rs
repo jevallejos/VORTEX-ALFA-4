@@ -76,7 +76,7 @@ pub fn green_opt_tp_bps(sigma_60s_bps: f64) -> f64 {
     }
 }
 
-/// Reusable V1.3 "M2 on Steroids" configuration shared across M3 (`12p`) and future M1/M4 arms.
+/// Reusable "M2 on Steroids" configuration shared across M3 (`M3_11`), M5_HEAVY (`17p`), and M4 (`18p`) arms.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct M2SteroidsConfig {
     pub id: ArmId,
@@ -113,45 +113,45 @@ impl M2SteroidsConfig {
         }
     }
 
-    /// Standard 12-pair V4 Ref profile (green-opt base + C01/hooks/treasury/pruning).
+    /// M3 11-pair V4.3 Ref profile (green-opt base + C01/hooks/treasury/pruning).
     #[must_use]
-    pub const fn standard_12(id: ArmId, name: &'static str) -> Self {
-        Self::for_arm(id, name, SymbolMask::all_standard_12())
+    pub const fn m3_11(id: ArmId, name: &'static str) -> Self {
+        Self::for_arm(id, name, SymbolMask::all_m3_11())
     }
 
-    /// HiVol 12-pair V1.3 profile sharing the exact `M2SteroidsConfig` kernel without duplication.
+    /// M5_HEAVY 17-pair V4.3 Ref profile sharing the exact `M2SteroidsConfig` kernel.
     #[must_use]
-    pub const fn hivol_12(id: ArmId, name: &'static str) -> Self {
-        Self::for_arm(id, name, SymbolMask::all_standard_12())
+    pub const fn m5_heavy_17(id: ArmId, name: &'static str) -> Self {
+        Self::for_arm(id, name, SymbolMask::from_count(17))
     }
 
-    /// 18-pair V1.3 profile (`STANDARD_12 + EXTRA_6`) sharing the exact `M2SteroidsConfig` kernel.
+    /// 18-pair M4 control profile sharing the exact `M2SteroidsConfig` kernel.
     #[must_use]
     pub const fn universe_18(id: ArmId, name: &'static str) -> Self {
         Self::for_arm(id, name, SymbolMask::from_count(18))
     }
 
-    /// Standard 12-pair V4 Cycle-Flush profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
+    /// M3 11-pair V4.3 Cycle-Flush V2 profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
     #[must_use]
-    pub const fn standard_12_cycle(id: ArmId, name: &'static str) -> Self {
+    pub const fn m3_11_cycle(id: ArmId, name: &'static str) -> Self {
         Self {
             uses_treasury: false,
             max_entry_sigma_60s_bps: Some(CYCLE_MAX_ENTRY_SIGMA_60S_BPS),
-            ..Self::standard_12(id, name)
+            ..Self::m3_11(id, name)
         }
     }
 
-    /// HiVol 12-pair V4 Cycle-Flush profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
+    /// M5_HEAVY 17-pair V4.3 Cycle-Flush V2 profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
     #[must_use]
-    pub const fn hivol_12_cycle(id: ArmId, name: &'static str) -> Self {
+    pub const fn m5_heavy_17_cycle(id: ArmId, name: &'static str) -> Self {
         Self {
             uses_treasury: false,
             max_entry_sigma_60s_bps: Some(CYCLE_MAX_ENTRY_SIGMA_60S_BPS),
-            ..Self::hivol_12(id, name)
+            ..Self::m5_heavy_17(id, name)
         }
     }
 
-    /// 18-pair V4 Cycle-Flush profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
+    /// 18-pair V4.3 Cycle-Flush V2 profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
     #[must_use]
     pub const fn universe_18_cycle(id: ArmId, name: &'static str) -> Self {
         Self {

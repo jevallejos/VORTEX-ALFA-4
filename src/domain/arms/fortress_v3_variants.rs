@@ -1,6 +1,6 @@
 use crate::domain::arms::m2_steroids_core::{M2SteroidsConfig, HYPER1200_CAP_WOP_SCALED};
 use crate::domain::arms::m3_sprt_bounded::SprtTracker;
-use crate::domain::arms::universes::{HIVOL_12, UNIVERSE_18};
+use crate::domain::arms::universes::UNIVERSE_18;
 use crate::domain::arms::{ArmPolicy, ArmSpec, EntryVeto};
 use crate::domain::cycle_flush::CycleFlushVariant;
 use crate::domain::signals::ablation_types::{ArmId, EntrySignal, ExitReason, QueueAbortReason};
@@ -71,7 +71,7 @@ macro_rules! define_fortress_v3_arm {
                 $cfg.uses_pruning
             }
             fn cycle_flush_variant(&self) -> Option<CycleFlushVariant> {
-                Some(CycleFlushVariant::V1)
+                Some(CycleFlushVariant::V2)
             }
             fn max_entry_sigma_60s_bps(&self) -> Option<f64> {
                 $cfg.max_entry_sigma_60s_bps
@@ -88,17 +88,7 @@ macro_rules! define_fortress_v3_arm {
 }
 
 define_fortress_v3_arm!(
-    "M1 HiVol Fortress V3: Cycle-Flush V1 + Hyper1200 + A2.4 Storm Shield (72/40) + NET_50_50.",
-    M1FortressV3Policy,
-    M1_FORTRESS_V3_POLICY,
-    M1_FORTRESS_V3_CFG,
-    hivol_12_cycle,
-    M1FortressV3,
-    "M1_FORTRESS_V3",
-    HIVOL_12
-);
-define_fortress_v3_arm!(
-    "M4 Universe-18 Fortress V3: Cycle-Flush V1 + Hyper1200 + A2.4 Storm Shield (72/40) + NET_50_50.",
+    "M4 Universe-18 Fortress V3: Cycle-Flush V2 + Hyper1200 + A2.4 Storm Shield (72/40) + NET_50_50.",
     M4FortressV3Policy,
     M4_FORTRESS_V3_POLICY,
     M4_FORTRESS_V3_CFG,

@@ -3,32 +3,34 @@
 from __future__ import annotations
 
 COMMON_JS: str = r"""
-const ARMS_ORDER = ["M1Ref", "M1CycleV1", "M1CycleV2", "M1FortressV3", "M3Ref", "M3CycleV1", "M3CycleV2", "M4Ref", "M4CycleV1", "M4CycleV2", "M4FortressV3"];
+const ARMS_ORDER = ["M3Ref", "M3CycleV2", "M5HeavyRef", "M5HeavyCycleV2", "M4Ref", "M4FortressV3"];
 const ARM_META_UI = {
-  M1Ref: { code: "M1R", fam: "M1", univ: "HV12", variant: "Ref" },
-  M1CycleV1: { code: "M1V1", fam: "M1", univ: "HV12", variant: "V1+" },
-  M1CycleV2: { code: "M1V2", fam: "M1", univ: "HV12", variant: "V2+" },
-  M1FortressV3: { code: "M1F3", fam: "M1", univ: "HV12", variant: "V3 Fortress" },
-  M3Ref: { code: "M3R", fam: "M3", univ: "S12", variant: "Ref" },
-  M3CycleV1: { code: "M3V1", fam: "M3", univ: "S12", variant: "V1+" },
-  M3CycleV2: { code: "M3V2", fam: "M3", univ: "S12", variant: "V2+" },
+  M3Ref: { code: "M3R", fam: "M3", univ: "M3_11", variant: "Ref" },
+  M3CycleV2: { code: "M3V2", fam: "M3", univ: "M3_11", variant: "V2+" },
+  M5HeavyRef: { code: "M5R", fam: "M5", univ: "M5_17", variant: "Ref" },
+  M5HeavyCycleV2: { code: "M5V2", fam: "M5", univ: "M5_17", variant: "V2+" },
   M4Ref: { code: "M4R", fam: "M4", univ: "U18", variant: "Ref" },
-  M4CycleV1: { code: "M4V1", fam: "M4", univ: "U18", variant: "V1+" },
-  M4CycleV2: { code: "M4V2", fam: "M4", univ: "U18", variant: "V2+" },
   M4FortressV3: { code: "M4F3", fam: "M4", univ: "U18", variant: "V3 Fortress" },
 };
 const DEFAULT_TIERS = ["Tier100", "Tier200", "Tier1000", "Tier2000"];
 const MAX_TOTAL_SLOTS = 10;
 const TIER_W0 = { Tier100: 100, Tier200: 200, Tier1000: 1000, Tier2000: 2000 };
 const TIER_LBL = { Tier100: "$100", Tier200: "$200", Tier1000: "$1,000", Tier2000: "$2,000" };
-const STD_12 = ["ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT", "PENDLEUSDT", "SOLUSDT", "SUIUSDT", "UNIUSDT", "XLMUSDT", "XRPUSDT"];
-const HIVOL_12 = ["ZETAUSDT", "IOTXUSDT", "STRKUSDT", "RIVERUSDT", "EDENUSDT", "ALGOUSDT", "NMRUSDT", "ENAUSDT", "1000PEPEUSDT", "FILUSDT", "UNIUSDT", "DOGEUSDT"];
-const U18 = STD_12.concat(["EDENUSDT", "ENAUSDT", "STRKUSDT", "1000PEPEUSDT", "AAVEUSDT", "ALGOUSDT"]);
+const M3_11 = ["ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT", "SOLUSDT", "SUIUSDT", "UNIUSDT", "XLMUSDT", "XRPUSDT"];
+const M5_17 = M3_11.concat(["AAVEUSDT", "LTCUSDT", "INJUSDT", "HBARUSDT", "APTUSDT", "OPUSDT"]);
+const U18 = M3_11.concat(["PENDLEUSDT", "EDENUSDT", "ENAUSDT", "STRKUSDT", "1000PEPEUSDT", "AAVEUSDT", "ALGOUSDT"]);
 const FALLBACK_UNIV = {
-  M1Ref: HIVOL_12, M1CycleV1: HIVOL_12, M1CycleV2: HIVOL_12, M1FortressV3: HIVOL_12,
-  M3Ref: STD_12, M3CycleV1: STD_12, M3CycleV2: STD_12,
-  M4Ref: U18, M4CycleV1: U18, M4CycleV2: U18, M4FortressV3: U18,
+  M3Ref: M3_11, M3CycleV2: M3_11,
+  M5HeavyRef: M5_17, M5HeavyCycleV2: M5_17,
+  M4Ref: U18, M4FortressV3: U18,
 };
+function getArmMetaUi(st, arm) {
+  const m = st && Array.isArray(st.arms_meta) && st.arms_meta.find((x) => x.arm === arm);
+  if (m) return { code: m.short || arm, fam: arm.slice(0, 2), univ: m.universe_name || "-", variant: m.arm_badge || (m.cycle_variant ? m.cycle_variant : "Ref") };
+  if (ARM_META_UI[arm]) return ARM_META_UI[arm];
+  const fam = arm.slice(0, 2), v = arm.includes("Fortress") ? "V3 Fortress" : (arm.includes("CycleV2") ? "V2+" : (arm.includes("Cycle") ? "V1+" : "Ref"));
+  return { code: arm.replace(/Heavy|Cycle|Fortress/g, (s) => (s === "Fortress" ? "F" : "")).slice(0, 5), fam, univ: fam === "M4" ? "U18" : (fam === "M5" ? "M5_17" : "M3_11"), variant: v };
+}
 const byId = (id) => document.getElementById(id);
 const onEvt = (id, ev, fn) => { const el = byId(id); if (el) el.addEventListener(ev, fn); };
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -80,14 +82,14 @@ function fmtChile(tsNs) {
   } catch (e) { return new Date(Number(tsNs) / 1e6).toISOString().slice(5, 19); }
 }
 const fmtBytes = (b) => { const n = Number(b || 0); return n >= 1048576 ? (n / 1048576).toFixed(2) + " MiB" : n >= 1024 ? (n / 1024).toFixed(1) + " KiB" : n + " B"; };
-const getUniverse = (st, arm) => (st && st.universes && Array.isArray(st.universes[arm]) && st.universes[arm].length) ? st.universes[arm] : (FALLBACK_UNIV[arm] || STD_12);
+const getUniverse = (st, arm) => (st && st.universes && Array.isArray(st.universes[arm]) && st.universes[arm].length) ? st.universes[arm] : (FALLBACK_UNIV[arm] || M3_11);
 function getActiveArms(st) {
   if (st && Array.isArray(st.active_arms) && st.active_arms.length) return st.active_arms;
   const meta = st && Array.isArray(st.arms_meta) && st.arms_meta.length ? st.arms_meta.map((a) => a.arm) : null;
   if (meta) return meta;
   if (st && Array.isArray(st.portfolios) && st.portfolios.length) {
-    const present = new Set(st.portfolios.map((p) => p.arm));
-    const ordered = ARMS_ORDER.filter((a) => present.has(a));
+    const present = [...new Set(st.portfolios.map((p) => p.arm))];
+    const ordered = ARMS_ORDER.filter((a) => present.includes(a)).concat(present.filter((a) => !ARMS_ORDER.includes(a)));
     if (ordered.length) return ordered;
   }
   return ARMS_ORDER;
@@ -103,7 +105,7 @@ function syncArmSelect(id, st, cur) {
   ((st && st.arms_meta) || []).forEach((a) => { metaMap[a.arm] = `${a.short || a.arm} - ${a.arm}`; });
   const html = arms.map((a) => `<option value="${esc(a)}">${esc(metaMap[a] || `${(ARM_META_UI[a] && ARM_META_UI[a].code) || a} - ${a}`)}</option>`).join("");
   if (sel.dataset.last !== html) { sel.innerHTML = html; sel.dataset.last = html; }
-  const next = arms.includes(cur) ? cur : (arms[0] || "M1CycleV1");
+  const next = arms.includes(cur) ? cur : (arms[0] || "M3CycleV2");
   sel.value = next;
   return next;
 }
@@ -201,6 +203,9 @@ function normTrade(raw) {
     queue_wait_ms: raw.queue_wait_ms ?? null, l1_ratio_at_fill: raw.l1_ratio_at_fill ?? null,
     vetoes_caused_while_open: raw.vetoes_caused_while_open ?? null, tp_clamped_16: raw.tp_clamped_16 ?? null,
     age_at_max_mae_s: raw.age_at_max_mae_s ?? null,
+    exit_tfi_10s: raw.exit_tfi_10s ?? null, exit_sigma_15m_bps: raw.exit_sigma_15m_bps ?? null,
+    exit_er_5m: raw.exit_er_5m ?? null, exit_opp_l5_e8: raw.exit_opp_l5_e8 ?? null,
+    exit_queue_wait_ms: raw.exit_queue_wait_ms ?? null,
   };
 }
 function renderOpenRows(open, selSym, clickFn, withMae) {
@@ -278,7 +283,7 @@ function renderTopbarCommon(d) {
   const dr = Number(d.global_max_abs_drift_e8 || 0), db = byId("driftBadge");
   if (db) { db.className = "badge " + (dr === 0 ? "b-ok" : "b-bad"); db.textContent = "DRIFT_E8: " + dr; }
   const vb = byId("verBanner");
-  if (vb) vb.textContent = `VORTEX-ALFA-4.2.1 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 329} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1705).toFixed(4)}`;
+  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 334} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1739).toFixed(4)}`;
   const ml = byId("metaLine");
   if (ml) ml.textContent = `pulse #${d.pulse_seq ?? d.pulses ?? 0} | ${d.utc_now || "-"} | Eventos: ${Number(d.events_processed || 0).toLocaleString("en-US")} | Run: ${d.run_id || "-"} | ${d.classification || "DIAGNOSTIC_ABLATION_ONLY"}`;
   const el = Math.max(0, Number(d.elapsed_h || 0)), tgt = Math.max(1, Number(d.target_h || 168));
@@ -287,10 +292,8 @@ function renderTopbarCommon(d) {
   let msTxt = `LOCKED_24H (faltan ${Math.max(0, 24 - el).toFixed(2)}h para ciclos)`, msCls = "b-warn";
   if (st === "EOF" || st === "FINAL_SUMMARY" || el >= tgt) { msTxt = "COMPLETADO (EOF)"; msCls = "b-info"; }
   else if (el < 24) { msTxt = `LOCKED_24H (faltan ${(24 - el).toFixed(2)}h para ciclos)`; msCls = "b-warn"; }
-  else if (el < 36) { msTxt = "CICLOS ABIERTOS (V1/V3 Fortress 15% | V2 rampa)"; msCls = "b-ok"; }
-  else if (el < 49) { msTxt = "RAMPA ACTIVA V1 / V2 / V3 Fortress"; msCls = "b-ok"; }
-  else if (el < 56) { msTxt = "TECHO 35% V2 (V1/V3 Fortress en rampa)"; msCls = "b-cyc"; }
-  else { msTxt = "TECHO 35% V1 / V2 / V3 Fortress"; msCls = "b-cyc"; }
+  else if (el < 49) { msTxt = "RAMPA CYCLE-V2 ACTIVA (10% -> 35% + V3 Fortress)"; msCls = "b-ok"; }
+  else { msTxt = "TECHO 35% CYCLE-V2 / V3 FORTRESS"; msCls = "b-cyc"; }
   const mb = byId("timeMilestone");
   if (mb) { mb.className = `badge ${msCls}`; mb.textContent = msTxt; }
   const tbTxt = byId("timeBarTxt");
@@ -342,8 +345,9 @@ function renderServerHealthHtml(sh, fh, d) {
   const ram = sh.host_ram_avail_mb != null ? `RAM libre: ${sh.host_ram_avail_mb}/${sh.host_ram_total_mb || 0} MB` : "";
   const dsk = sh.disk_free_gb != null ? `Disco libre: ${sh.disk_free_gb}/${sh.disk_total_gb || 0} GB (${sh.disk_used_pct || 0}%)` : "";
   const fhLine = fh && fh.events_count != null ? `<div class="sub">Feeder: status=${esc(fh.last_status || "-")} | last_ts_ns=${esc(fh.last_ts_ns || 0)} (${esc(fh.last_utc || "-")}) | reconnects=${esc(fh.reconnects_count ?? 0)} | events=${esc(fh.events_count ?? 0)}</div>` : "";
-  const src = d || {}, rss = src.rss_kib || {}, bg = src.bg01_events || {}, fbb = src.flight_bb || {};
-  const v43Line = `<div class="sub">V4.3 Telemetria: L5_BV01=${esc(src.l5_bv01_present ?? 0)}/${esc(src.l5_bv01_total ?? 0)} | RSS eng=${esc(rss.engine_rss_kib ?? fh?.engine_rss_kib ?? 0)} KiB / feed=${esc(rss.feeder_rss_kib ?? fh?.feeder_rss_kib ?? 0)} KiB | BG01_1T=${esc(bg.total ?? 0)} (+20=${esc(bg.plus20 ?? 0)}/-10=${esc(bg.minus10 ?? 0)}/to=${esc(bg.timeout ?? 0)}) | flight_bb(fast500=${esc(fbb.fast_dd_500bp ?? 0)},near10=${esc(fbb.near_liq_10pct ?? 0)},liq=${esc(fbb.isolated_liquidation ?? 0)})</div>`;
+  const src = d || {}, rss = src.rss_kib || {}, bg = src.bg01_1t || src.bg01_events || {}, fbb = src.flight_bb || {};
+  const bPlus = bg.plus_b ?? bg.plus20 ?? 0, bMin = bg.minus_a ?? bg.minus10 ?? 0, bTo = bg.timeout ?? 0;
+  const v43Line = `<div class="sub">V4.3 Telemetria: L5_BV01=${esc(src.l5_bv01_present ?? 0)}/${esc(src.l5_bv01_total ?? 0)} | RSS eng=${esc(rss.engine_rss_kib ?? fh?.engine_rss_kib ?? 0)} KiB / feed=${esc(rss.feeder_rss_kib ?? fh?.feeder_rss_kib ?? 0)} KiB | BG01_1T=${esc(bg.total ?? 0)} (+B=${esc(bPlus)}/-A=${esc(bMin)}/to=${esc(bTo)}|stop10=${esc(bg.stop10_hit_count ?? 0)}) | flight_bb(fast500=${esc(fbb.fast_dd_500bp ?? 0)},near10=${esc(fbb.near_liq_10pct ?? 0)},liq=${esc(fbb.isolated_liquidation ?? 0)})</div>`;
   const wrn = (sh.warnings || []).slice(-3).map((x) => `<div class="warn">${esc(x)}</div>`).join("");
   return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${sv}</div><div class="sub">${esc([ram, dsk].filter(Boolean).join(" | "))}</div>${fhLine}${v43Line}${wrn}`;
 }

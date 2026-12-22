@@ -108,12 +108,12 @@ pub struct M3RefPolicy;
 
 pub static M3_POLICY: M3RefPolicy = M3RefPolicy;
 
-const M3_CFG: M2SteroidsConfig = M2SteroidsConfig::standard_12(ArmId::M3Ref, "M3_REF");
+const M3_CFG: M2SteroidsConfig = M2SteroidsConfig::m3_11(ArmId::M3Ref, "M3_REF");
 
 impl ArmPolicy for M3RefPolicy {
     fn spec(&self) -> ArmSpec {
         ArmSpec {
-            symbol_mask: SymbolMask::all_standard_12(),
+            symbol_mask: SymbolMask::all_m3_11(),
             ..M3_CFG.spec()
         }
     }

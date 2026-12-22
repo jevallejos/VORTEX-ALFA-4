@@ -24,10 +24,11 @@ use vortex_alfa::application::ablation_vault::AblationVaultHub;
 use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultEventRecord, VaultRegimeRecord, VaultTradeRecord,
 };
-use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
 use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
 use vortex_alfa::domain::arms::policy_for;
-use vortex_alfa::domain::arms::universes::{all_v13_tradeable_union, ORACLE_SYMBOL, STANDARD_12};
+use vortex_alfa::domain::arms::universes::{all_v43_tradeable_union, M3_11, ORACLE_SYMBOL};
 use vortex_alfa::domain::signals::ablation_types::{
     operable_symbol_index, ArmId, CapitalTier, ExitReason, InstrumentSpecE8, LiveEvent,
     QueueAbortReason,
@@ -561,6 +562,7 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
             best_upnl_after_200bp_bps: None,
             exit_snap: Default::default(),
             tp_diag: Default::default(),
+            exit_queue_wait_ms: 0,
         },
         forensics: ClosedTradeForensics {
             close_ts_ns: 1_000 * SEC,
@@ -581,7 +583,7 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
     }
     let summary = AblationSummary {
         classification: "TEST".into(),
-        m_cum_ref: 329,
+        m_cum_ref: 334,
         rtt_ms: 0.0,
         events_total: 1,
         specs_loaded: 1,
@@ -593,18 +595,13 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
         malformed_lines: 0,
         global_max_abs_drift_e8: 0,
         portfolios: Vec::new(),
-        m1_v1_minus_m1_ref: Vec::new(),
-        m1_v2_minus_m1_ref: Vec::new(),
-        m1_fortress_v3_minus_m1_ref: Vec::new(),
-        m1_fortress_v3_minus_m1_v1: Vec::new(),
-        m3_v1_minus_m3_ref: Vec::new(),
         m3_v2_minus_m3_ref: Vec::new(),
-        m4_v1_minus_m4_ref: Vec::new(),
-        m4_v2_minus_m4_ref: Vec::new(),
+        m5_heavy_v2_minus_m5_heavy_ref: Vec::new(),
+        m5_heavy_v2_minus_m3_v2: Vec::new(),
+        m5_heavy_ref_minus_m3_ref: Vec::new(),
         m4_fortress_v3_minus_m4_ref: Vec::new(),
-        m4_fortress_v3_minus_m4_v1: Vec::new(),
-        m1_ref_minus_m3_ref: Vec::new(),
         m4_ref_minus_m3_ref: Vec::new(),
+        m4_fortress_v3_minus_m3_v2: Vec::new(),
     };
     hub.finish(&summary, 1_300 * SEC, &BTreeMap::new())?;
     let hub_evs = read_jsonl_events(&hub_dir.join("M3_Ref").join("events.jsonl"))?;
@@ -760,16 +757,16 @@ fn test_last_exit_px_eliminates_vwap_partial_exit_artifact() -> TestResult {
     let mut run = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
-        vec![&M1_V1_POLICY],
+        vec![&M4_FORTRESS_V3_POLICY],
         &[CapitalTier::tier2000()],
     );
     run.enable_vaults(&dir.0)?;
 
-    // Register BTCUSDT + STANDARD_12 first (13 specs) so EDENUSDT gets sym_idx >= 12!
+    // Register BTCUSDT + M3_11 first (12 specs) so EDENUSDT gets sym_idx >= 12!
     let mut ordered: Vec<&str> = Vec::with_capacity(24);
     ordered.push(ORACLE_SYMBOL);
-    ordered.extend_from_slice(&STANDARD_12);
-    for s in all_v13_tradeable_union() {
+    ordered.extend_from_slice(&M3_11);
+    for s in all_v43_tradeable_union() {
         if !ordered.contains(&s) {
             ordered.push(s);
         }
@@ -859,7 +856,7 @@ fn test_last_exit_px_eliminates_vwap_partial_exit_artifact() -> TestResult {
         "Test 4 drift must be 0",
     )?;
 
-    let trades = read_jsonl_trades(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
+    let trades = read_jsonl_trades(&dir.0.join("M4_FortressV3").join("trades.jsonl"))?;
     check(
         trades.len() == 1,
         &format!("expected 1 EDENUSDT trade, got {}", trades.len()),
@@ -879,7 +876,7 @@ fn test_last_exit_px_eliminates_vwap_partial_exit_artifact() -> TestResult {
         ),
     )?;
 
-    let evs = read_jsonl_events(&dir.0.join("M1_CycleV1").join("events.jsonl"))?;
+    let evs = read_jsonl_events(&dir.0.join("M4_FortressV3").join("events.jsonl"))?;
     let mk_ev = evs.iter().find(|e| {
         matches!(
             e,
@@ -1219,7 +1216,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
         )?;
         let dummy_sum = AblationSummary {
             classification: "TEST".into(),
-            m_cum_ref: 329,
+            m_cum_ref: 334,
             rtt_ms: 0.0,
             events_total: 0,
             specs_loaded: 0,
@@ -1231,18 +1228,13 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
             malformed_lines: 0,
             global_max_abs_drift_e8: 0,
             portfolios: Vec::new(),
-            m1_v1_minus_m1_ref: Vec::new(),
-            m1_v2_minus_m1_ref: Vec::new(),
-            m1_fortress_v3_minus_m1_ref: Vec::new(),
-            m1_fortress_v3_minus_m1_v1: Vec::new(),
-            m3_v1_minus_m3_ref: Vec::new(),
             m3_v2_minus_m3_ref: Vec::new(),
-            m4_v1_minus_m4_ref: Vec::new(),
-            m4_v2_minus_m4_ref: Vec::new(),
+            m5_heavy_v2_minus_m5_heavy_ref: Vec::new(),
+            m5_heavy_v2_minus_m3_v2: Vec::new(),
+            m5_heavy_ref_minus_m3_ref: Vec::new(),
             m4_fortress_v3_minus_m4_ref: Vec::new(),
-            m4_fortress_v3_minus_m4_v1: Vec::new(),
-            m1_ref_minus_m3_ref: Vec::new(),
             m4_ref_minus_m3_ref: Vec::new(),
+            m4_fortress_v3_minus_m3_v2: Vec::new(),
         };
         hub.finish(&dummy_sum, 2 * SEC, &BTreeMap::new())?;
     }
@@ -1463,21 +1455,21 @@ fn test_regime_1m_emits_mid_e8_100pct_even_without_trades() -> TestResult {
     let mut run = AblationRunner::new(0.0, 60);
     run.enable_vaults(&dir.0)?;
 
-    let union = all_v13_tradeable_union();
+    let union = all_v43_tradeable_union();
     check(
         union.len() == 23
             && [
                 "1000PEPEUSDT",
                 "EDENUSDT",
-                "RIVERUSDT",
-                "ZETAUSDT",
-                "NMRUSDT",
-                "IOTXUSDT",
-                "FILUSDT",
+                "AAVEUSDT",
+                "LTCUSDT",
+                "INJUSDT",
+                "OPUSDT",
+                "PENDLEUSDT",
             ]
             .iter()
             .all(|s| union.contains(s)),
-        "expected all 23 tradeable symbols including all HiVol symbols",
+        "expected all 23 V4.3 tradeable symbols including M5_HEAVY_EXTRA_6 and EXTRA_6",
     )?;
 
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
@@ -1702,10 +1694,10 @@ fn test_feeder_status_wired_and_cycle_compound_e8_accurate() -> TestResult {
     // Part B: Cycle 1 settlement -> Cycle 2 compound_e8 & effective_clip_e8 across trades, regime_1m, summary.json
     let dir_b = TempDirGuard::new("v41_cycle_compound")?;
     let micro = CapitalTier::from_usd(64);
-    let mut run = AblationRunner::with_policies_and_tiers(0.0, 30, vec![&M1_V1_POLICY], &[micro]);
+    let mut run = AblationRunner::with_policies_and_tiers(0.0, 30, vec![&M3_V2_POLICY], &[micro]);
     run.enable_vaults(&dir_b.0)?;
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
-    run.process_event(&ev_spec(2, "ZETAUSDT", 10_000, 10_000_000))?;
+    run.process_event(&ev_spec(2, "SOLUSDT", 10_000, 10_000_000))?;
     run.process_event(&ev_obbo(3, ORACLE_SYMBOL, 50_000 * E8, 50_001 * E8))?;
     run.process_event(&ev_otrade(
         4,
@@ -1717,26 +1709,26 @@ fn test_feeder_status_wired_and_cycle_compound_e8_accurate() -> TestResult {
 
     let mut t = 10 * SEC;
     for _ in 0..60 {
-        t = push_long_tp_win(&mut run, t, "ZETAUSDT", E8, 10_000, 5_000 * E8)?;
+        t = push_long_tp_win(&mut run, t, "SOLUSDT", E8, 10_000, 5_000 * E8)?;
     }
     // Cross 24h unlock so Cycle 1 settles cleanly with 0 red positions.
     let t_flush = 10 * SEC + HOUR_24 + 300 * SEC;
     run.process_event(&ev_book(
         t_flush,
-        "ZETAUSDT",
+        "SOLUSDT",
         E8,
         E8 + 10_000,
         1_000 * E8,
         1_000 * E8,
     ))?;
-    run.process_event(&ev_obbo(t_flush, "ZETAUSDT", E8, E8 + 10_000))?;
+    run.process_event(&ev_obbo(t_flush, "SOLUSDT", E8, E8 + 10_000))?;
 
     // Reset 120s and execute a Cycle 2 trade + emit a pulse (>= 30s).
     t = t_flush + 120 * SEC;
-    t = push_long_tp_win(&mut run, t, "ZETAUSDT", E8, 10_000, 5_000 * E8)?;
+    t = push_long_tp_win(&mut run, t, "SOLUSDT", E8, 10_000, 5_000 * E8)?;
     run.process_event(&ev_book(
         t + 35 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         E8,
         E8 + 10_000,
         1_000 * E8,
@@ -1749,8 +1741,8 @@ fn test_feeder_status_wired_and_cycle_compound_e8_accurate() -> TestResult {
         "Part B drift must be 0",
     )?;
 
-    let m1_dir = dir_b.0.join("M1_CycleV1");
-    let cf_val = fs::read_to_string(m1_dir.join("events.jsonl"))?
+    let m3_dir = dir_b.0.join("M3_CycleV2");
+    let cf_val = fs::read_to_string(m3_dir.join("events.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -1777,7 +1769,7 @@ fn test_feeder_status_wired_and_cycle_compound_e8_accurate() -> TestResult {
         ),
     )?;
 
-    let trades_b = read_jsonl_trades(&m1_dir.join("trades.jsonl"))?;
+    let trades_b = read_jsonl_trades(&m3_dir.join("trades.jsonl"))?;
     let c2_trade = trades_b.last().ok_or("missing Cycle 2 trade")?;
     check(
         trades_b.len() == 61
@@ -1792,7 +1784,7 @@ fn test_feeder_status_wired_and_cycle_compound_e8_accurate() -> TestResult {
         ),
     )?;
 
-    let regimes_b: Vec<VaultRegimeRecord> = fs::read_to_string(m1_dir.join("regime_1m.jsonl"))?
+    let regimes_b: Vec<VaultRegimeRecord> = fs::read_to_string(m3_dir.join("regime_1m.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| Ok(serde_json::from_str::<VaultRegimeRecord>(l)?))
@@ -1808,7 +1800,7 @@ fn test_feeder_status_wired_and_cycle_compound_e8_accurate() -> TestResult {
     )?;
 
     let arm_sum: VaultArmSummary =
-        serde_json::from_str(&fs::read_to_string(m1_dir.join("summary.json"))?)?;
+        serde_json::from_str(&fs::read_to_string(m3_dir.join("summary.json"))?)?;
     let tr_sum = arm_sum
         .treasury_tiers
         .first()

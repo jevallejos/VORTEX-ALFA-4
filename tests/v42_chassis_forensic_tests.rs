@@ -16,11 +16,12 @@ use vortex_alfa::application::ablation_trade_traj::{TradeTrajectory5, TrajTickIn
 use vortex_alfa::application::ablation_vault_types::{
     VaultEventRecord, VaultLatestState, VaultRegimeRecord, VaultTradeRecord,
 };
-use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
-use vortex_alfa::domain::arms::m3_cycle_variants::M3_V1_POLICY;
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
 use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
+use vortex_alfa::domain::arms::m5_heavy_variants::M5_HEAVY_V2_POLICY;
 use vortex_alfa::domain::arms::universes::{
-    all_v13_tradeable_union, EXTRA_6, HIVOL_12, ORACLE_SYMBOL, STANDARD_12,
+    all_v43_tradeable_union, EXTRA_6, M3_11, M5_HEAVY_17, M5_HEAVY_EXTRA_6, ORACLE_SYMBOL,
 };
 use vortex_alfa::domain::arms::{policy_for, EntryVeto};
 use vortex_alfa::domain::signals::ablation_signals::SignalEngine;
@@ -629,7 +630,7 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
 
     // 1b. Unit classify_slot_veto gate exclusivity
     let base_sig = EntrySignal {
-        symbol: HIVOL_12[7].to_string(),
+        symbol: M5_HEAVY_17[7].to_string(),
         side: Side::Long,
         score_3f: 0.65,
         ofi_l1: 0.7,
@@ -662,7 +663,7 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
             is_imbalance_penalty: false,
         };
         check(
-            classify_slot_veto(&M1_V1_POLICY, &base_sig, (5, 5), false, v).is_none(),
+            classify_slot_veto(&M5_HEAVY_V2_POLICY, &base_sig, (5, 5), false, v).is_none(),
             "non-SlotCap layer must not emit slot_veto_signal",
         )?;
     }
@@ -677,19 +678,19 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
     let mut hi_vol_sig = base_sig.clone();
     hi_vol_sig.sigma_60s_bps = 130.0;
     check(
-        classify_slot_veto(&M1_V1_POLICY, &base_sig, (3, 0), false, imb).is_none()
-            && classify_slot_veto(&M1_V1_POLICY, &base_sig, (5, 5), true, sc).is_none()
-            && classify_slot_veto(&M1_V1_POLICY, &hi_vol_sig, (5, 5), false, sc).is_none(),
+        classify_slot_veto(&M5_HEAVY_V2_POLICY, &base_sig, (3, 0), false, imb).is_none()
+            && classify_slot_veto(&M5_HEAVY_V2_POLICY, &base_sig, (5, 5), true, sc).is_none()
+            && classify_slot_veto(&M5_HEAVY_V2_POLICY, &hi_vol_sig, (5, 5), false, sc).is_none(),
         "imbalance_penalty, cooldown, and VolCap must not emit slot_veto_signal",
     )?;
     check(
-        classify_slot_veto(&M1_V1_POLICY, &base_sig, (5, 5), false, sc).is_some_and(|i| {
+        classify_slot_veto(&M5_HEAVY_V2_POLICY, &base_sig, (5, 5), false, sc).is_some_and(|i| {
             i.veto_kind == "slot_cap" && i.open_slots == 10 && i.open_same_side == 5
-        }) && classify_slot_veto(&M1_V1_POLICY, &base_sig, (5, 2), false, sc).is_some_and(|i| {
-            i.veto_kind == "side_cap" && i.open_slots == 7 && i.open_same_side == 5
-        }) && classify_slot_veto(&M1_V1_POLICY, &base_sig, (4, 0), false, sc).is_some_and(|i| {
-            i.veto_kind == "side_cap" && i.open_slots == 4 && i.open_same_side == 4
-        }),
+        }) && classify_slot_veto(&M5_HEAVY_V2_POLICY, &base_sig, (5, 2), false, sc).is_some_and(
+            |i| i.veto_kind == "side_cap" && i.open_slots == 7 && i.open_same_side == 5,
+        ) && classify_slot_veto(&M5_HEAVY_V2_POLICY, &base_sig, (4, 0), false, sc).is_some_and(
+            |i| i.veto_kind == "side_cap" && i.open_slots == 4 && i.open_same_side == 4,
+        ),
         "classify_slot_veto must classify slot_cap, side_cap, and imb_cap",
     )?;
 
@@ -698,12 +699,12 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         0,
-        vec![&M1_V1_POLICY],
+        vec![&M5_HEAVY_V2_POLICY],
         &[CapitalTier::tier2000()],
     );
     run.enable_vaults(&dir.0)?;
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
-    for s in HIVOL_12 {
+    for s in M5_HEAVY_17 {
         run.process_event(&ev_spec(2, s, 10_000, 10_000_000))?;
     }
     run.process_event(&ev_obbo(3, ORACLE_SYMBOL, 50_000 * E8, 50_001 * E8))?;
@@ -716,23 +717,23 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
     ))?;
 
     let mut t = 10 * SEC;
-    // Open 1 Long on ZETAUSDT; feed duplicate Long signal (already open -> 0 veto) + toxic Oracle (-100bp -> 0 veto)
-    t = open_long(&mut run, t, HIVOL_12[0], 10 * E8, 10_000, 500 * E8)?;
+    // Open 1 Long on M5_HEAVY_17[0]; feed duplicate Long signal (already open -> 0 veto) + toxic Oracle (-100bp -> 0 veto)
+    t = open_long(&mut run, t, M5_HEAVY_17[0], 10 * E8, 10_000, 500 * E8)?;
     let _ = open_long(
         &mut run,
         t + 2 * SEC,
-        HIVOL_12[0],
+        M5_HEAVY_17[0],
         10 * E8,
         10_000,
         500 * E8,
     )?;
-    // High sigma (> 120 bps) VolCap rejection on HIVOL_12[1] -> 0 SlotVetoSignal; then reset 10m later
+    // High sigma (> 120 bps) VolCap rejection on M5_HEAVY_17[1] -> 0 SlotVetoSignal; then reset 10m later
     t += 5 * SEC;
     for ev in [
-        ev_obbo(t, HIVOL_12[1], 10 * E8, 10 * E8 + 10_000),
+        ev_obbo(t, M5_HEAVY_17[1], 10 * E8, 10 * E8 + 10_000),
         ev_book(
             t,
-            HIVOL_12[1],
+            M5_HEAVY_17[1],
             10 * E8,
             10 * E8 + 10_000,
             1_000 * E8,
@@ -740,23 +741,28 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
         ),
         ev_book(
             t + SEC,
-            HIVOL_12[1],
+            M5_HEAVY_17[1],
             10 * E8 + 250_000_000,
             10 * E8 + 250_010_000,
             1_000 * E8,
             1_000 * E8,
         ),
-        ev_obbo(t + 2 * SEC, HIVOL_12[1], 10 * E8 + 50_000, 10 * E8 + 60_000),
+        ev_obbo(
+            t + 2 * SEC,
+            M5_HEAVY_17[1],
+            10 * E8 + 50_000,
+            10 * E8 + 60_000,
+        ),
         ev_otrade(
             t + 2 * SEC + 5 * MS,
-            HIVOL_12[1],
+            M5_HEAVY_17[1],
             Side::Long,
             10 * E8 + 50_000,
             500 * E8,
         ),
         ev_book(
             t + 2 * SEC + 10 * MS,
-            HIVOL_12[1],
+            M5_HEAVY_17[1],
             10 * E8,
             10 * E8 + 10_000,
             1_000 * E8,
@@ -765,25 +771,25 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
     ] {
         run.process_event(&ev)?;
     }
-    // Friction veto (wide spread 100 bps on HIVOL_12[2]) & Oracle veto (adverse oracle on HIVOL_12[2]) -> 0 SlotVetoSignal
+    // Friction veto (wide spread 100 bps on M5_HEAVY_17[2]) & Oracle veto (adverse oracle on M5_HEAVY_17[2]) -> 0 SlotVetoSignal
     t += 5 * SEC;
-    let ts_f = seed_sigma(&mut run, t, HIVOL_12[2], 10 * E8, 10_000)?;
+    let ts_f = seed_sigma(&mut run, t, M5_HEAVY_17[2], 10 * E8, 10_000)?;
     run.process_event(&ev_obbo(
         ts_f + SEC,
-        HIVOL_12[2],
+        M5_HEAVY_17[2],
         10 * E8 + 40_000,
         10 * E8 + 50_000,
     ))?;
     run.process_event(&ev_otrade(
         ts_f + SEC + 5 * MS,
-        HIVOL_12[2],
+        M5_HEAVY_17[2],
         Side::Long,
         10 * E8 + 40_000,
         500 * E8,
     ))?;
     run.process_event(&ev_book(
         ts_f + SEC + 10 * MS,
-        HIVOL_12[2],
+        M5_HEAVY_17[2],
         10 * E8,
         10 * E8 + 1_000_000,
         1_000 * E8,
@@ -791,13 +797,13 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
     ))?;
     run.process_event(&ev_obbo(
         ts_f + 3 * SEC,
-        HIVOL_12[2],
+        M5_HEAVY_17[2],
         9 * E8 + 90_000_000,
         9 * E8 + 90_010_000,
     ))?;
     run.process_event(&ev_book(
         ts_f + 3 * SEC + 10 * MS,
-        HIVOL_12[2],
+        M5_HEAVY_17[2],
         10 * E8,
         10 * E8 + 10_000,
         1_000 * E8,
@@ -809,7 +815,7 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
     for k in 0..5_i64 {
         run.process_event(&ev_book(
             t + k * 60 * SEC,
-            HIVOL_12[1],
+            M5_HEAVY_17[1],
             10 * E8,
             10 * E8 + 10_000,
             1_000 * E8,
@@ -817,7 +823,7 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
         ))?;
     }
     t += 300 * SEC;
-    for sym in &HIVOL_12[5..7] {
+    for sym in &M5_HEAVY_17[5..7] {
         t = open_short(
             &mut run,
             t + 2 * SEC,
@@ -828,20 +834,20 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
             500 * E8,
         )?;
     }
-    for sym in &HIVOL_12[1..5] {
+    for sym in &M5_HEAVY_17[1..5] {
         t = open_long(&mut run, t + 2 * SEC, sym, 10 * E8, 10_000, 500 * E8)?;
     }
 
-    // Trigger valid Long signal on HIVOL_12[7] -> pure side_cap (nl=5 >= 5)
-    trigger_long_sig(&mut run, HIVOL_12[7], t + 10 * SEC)?;
+    // Trigger valid Long signal on M5_HEAVY_17[7] -> pure side_cap (nl=5 >= 5)
+    trigger_long_sig(&mut run, M5_HEAVY_17[7], t + 10 * SEC)?;
     // Within 60s window (15s later) -> deduplicated! Reuse fire_long_tick without re-seeding sigma
-    fire_long_tick(&mut run, HIVOL_12[7], t + 30 * SEC, 10 * E8, 10_000)?;
+    fire_long_tick(&mut run, M5_HEAVY_17[7], t + 30 * SEC, 10 * E8, 10_000)?;
     // After 60s window (85s later, fresh sigma seed) -> second side_cap emitted!
-    trigger_long_sig(&mut run, HIVOL_12[7], t + 100 * SEC)?;
+    trigger_long_sig(&mut run, M5_HEAVY_17[7], t + 100 * SEC)?;
 
-    // Open 3 more Shorts on HIVOL_12[8..11] -> nl=5, ns=5 (total 10 = MAX_TOTAL_SLOTS)
+    // Open 3 more Shorts on M5_HEAVY_17[8..11] -> nl=5, ns=5 (total 10 = MAX_TOTAL_SLOTS)
     t += 220 * SEC;
-    for sym in &HIVOL_12[8..11] {
+    for sym in &M5_HEAVY_17[8..11] {
         t = open_short(
             &mut run,
             t + 2 * SEC,
@@ -852,17 +858,19 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
             500 * E8,
         )?;
     }
-    // Valid Long signal on HIVOL_12[11] at total=10 -> pure slot_cap!
-    trigger_long_sig(&mut run, HIVOL_12[11], t + 10 * SEC)?;
+    // Valid Long signal on M5_HEAVY_17[11] at total=10 -> pure slot_cap!
+    trigger_long_sig(&mut run, M5_HEAVY_17[11], t + 10 * SEC)?;
 
     let sum = run.finish(0)?;
     check(
         sum.global_max_abs_drift_e8 == 0,
         "slot_veto E2E drift must be 0",
     )?;
-    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
+    let trades: Vec<VaultTradeRecord> =
+        read_jsonl(&dir.0.join("M5_Heavy_CycleV2").join("trades.jsonl"))?;
     let tr_syms: Vec<&str> = trades.iter().map(|tr| tr.symbol.as_str()).collect();
-    let evs: Vec<VaultEventRecord> = read_jsonl(&dir.0.join("M1_CycleV1").join("events.jsonl"))?;
+    let evs: Vec<VaultEventRecord> =
+        read_jsonl(&dir.0.join("M5_Heavy_CycleV2").join("events.jsonl"))?;
     let vetos: Vec<&VaultEventRecord> = evs
         .iter()
         .filter(|e| matches!(e, VaultEventRecord::SlotVetoSignal { .. }))
@@ -878,7 +886,7 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
                     open_slots: 7,
                     open_same_side: 5,
                     ..
-                } if symbol == HIVOL_12[7] && veto_kind == "side_cap"
+                } if symbol == M5_HEAVY_17[7] && veto_kind == "side_cap"
             )
         })
         .count();
@@ -893,7 +901,7 @@ fn test_slot_veto_signal_dedup_60s_and_strict_gate_exclusivity() -> TestResult {
                     open_slots: 10,
                     open_same_side: 5,
                     ..
-                } if symbol == HIVOL_12[11] && veto_kind == "slot_cap"
+                } if symbol == M5_HEAVY_17[11] && veto_kind == "slot_cap"
             )
         })
         .count();
@@ -917,11 +925,11 @@ fn test_open_snap_15m_cadence_and_reconciliation() -> TestResult {
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M3_V1_POLICY, &M1_V1_POLICY],
+        vec![&M4_FORTRESS_V3_POLICY, &M3_V2_POLICY],
         &tiers,
     );
     run.enable_vaults(&dir.0)?;
-    for sym in [ORACLE_SYMBOL, "SOLUSDT", "ADAUSDT", "AVAXUSDT"] {
+    for sym in [ORACLE_SYMBOL, "EDENUSDT", "ENAUSDT", "ALGOUSDT"] {
         run.process_event(&ev_spec(1, sym, 100_000, 10_000_000))?;
     }
     run.process_event(&ev_obbo(2, ORACLE_SYMBOL, 50_000 * E8, 50_001 * E8))?;
@@ -933,18 +941,25 @@ fn test_open_snap_15m_cadence_and_reconciliation() -> TestResult {
         10 * E8,
     ))?;
 
-    // Open mature SOLUSDT early (at t~15s, M3 only since SOLUSDT is not in HIVOL_12!)
-    let mut t = open_long(&mut run, 10 * SEC, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
+    // Open mature EDENUSDT early (at t~15s, M4 only since EXTRA_6 is not in M3_11!)
+    let mut t = open_long(
+        &mut run,
+        10 * SEC,
+        "EDENUSDT",
+        100 * E8,
+        100_000,
+        1_000 * E8,
+    )?;
     run.process_event(&ev_book(
         t + SEC,
-        "SOLUSDT",
+        "EDENUSDT",
         99 * E8 + 60_000_000,
         99 * E8 + 60_100_000,
         1_000 * E8,
         1_000 * E8,
     ))?;
 
-    // Advance pulses 1..=19 via BTCUSDT ticks, then open ADAUSDT (young mild red) and AVAXUSDT (young deep red)
+    // Advance pulses 1..=19 via BTCUSDT ticks, then open ENAUSDT (young mild red) and ALGOUSDT (young deep red)
     for m in 1..=19_i64 {
         t = 10 * SEC + m * MIN;
         run.process_event(&ev_book(
@@ -959,14 +974,14 @@ fn test_open_snap_15m_cadence_and_reconciliation() -> TestResult {
     t = open_long(
         &mut run,
         t + 2 * SEC,
-        "ADAUSDT",
+        "ENAUSDT",
         100 * E8,
         100_000,
         1_000 * E8,
     )?;
     run.process_event(&ev_book(
         t + SEC,
-        "ADAUSDT",
+        "ENAUSDT",
         99 * E8 + 50_000_000,
         99 * E8 + 50_100_000,
         1_000 * E8,
@@ -975,21 +990,21 @@ fn test_open_snap_15m_cadence_and_reconciliation() -> TestResult {
     t = open_long(
         &mut run,
         t + 5 * SEC,
-        "AVAXUSDT",
+        "ALGOUSDT",
         100 * E8,
         100_000,
         1_000 * E8,
     )?;
     run.process_event(&ev_book(
         t + SEC,
-        "AVAXUSDT",
+        "ALGOUSDT",
         97 * E8,
         97 * E8 + 100_000,
         1_000 * E8,
         1_000 * E8,
     ))?;
 
-    // Advance to pulse 30 (~31m from t=10s) so SOLUSDT age >= 30m, ADA/AVAX age < 15m
+    // Advance to pulse 30 (~31m from t=10s) so EDENUSDT age >= 30m, ENA/ALGO age < 15m
     let mut pulse30_seq = 0u64;
     for m in 21..=35_i64 {
         let tm = 10 * SEC + m * MIN;
@@ -1010,42 +1025,48 @@ fn test_open_snap_15m_cadence_and_reconciliation() -> TestResult {
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "snap15m drift must be 0")?;
 
+    let m4_snaps: Vec<OpenSnap15mRecord> =
+        read_jsonl(&dir.0.join("M4_FortressV3").join("open_snap_15m.jsonl"))?;
     let m3_snaps: Vec<OpenSnap15mRecord> =
-        read_jsonl(&dir.0.join("M3_CycleV1").join("open_snap_15m.jsonl"))?;
-    let m1_snaps: Vec<OpenSnap15mRecord> =
-        read_jsonl(&dir.0.join("M1_CycleV1").join("open_snap_15m.jsonl"))?;
-    let m3_seqs: Vec<u64> = m3_snaps.iter().map(|s| s.pulse_seq).collect();
+        read_jsonl(&dir.0.join("M3_CycleV2").join("open_snap_15m.jsonl"))?;
+    let m4_seqs: Vec<u64> = m4_snaps.iter().map(|s| s.pulse_seq).collect();
     check(
-        m3_seqs == [15, 30] && m1_snaps.iter().map(|s| s.pulse_seq).collect::<Vec<_>>() == [15, 30],
-        &format!("expected pulse_seq [15, 30] exclusively, got {m3_seqs:?}"),
+        m4_seqs == [15, 30] && m3_snaps.iter().map(|s| s.pulse_seq).collect::<Vec<_>>() == [15, 30],
+        &format!("expected pulse_seq [15, 30] exclusively, got {m4_seqs:?}"),
     )?;
     check(
-        m1_snaps.iter().all(|s| s.positions.is_empty()),
-        "flat M1_CycleV1 must emit positions: [] on 15m cadence",
+        m3_snaps.iter().all(|s| s.positions.is_empty()),
+        "flat M3_CycleV2 must emit positions: [] on 15m cadence",
     )?;
 
-    let s30 = m3_snaps.last().ok_or("missing pulse 30 snap")?;
+    let s30 = m4_snaps.last().ok_or("missing pulse 30 snap")?;
     for tier in tiers {
         let t_pos: Vec<_> = s30.positions.iter().filter(|p| p.tier == tier).collect();
         check(
             t_pos.len() == 3,
             &format!("expected 3 positions for {tier}"),
         )?;
-        let sol = t_pos.iter().find(|p| p.symbol == "SOLUSDT").ok_or("SOL")?;
-        let ada = t_pos.iter().find(|p| p.symbol == "ADAUSDT").ok_or("ADA")?;
-        let avx = t_pos
+        let eden = t_pos
             .iter()
-            .find(|p| p.symbol == "AVAXUSDT")
-            .ok_or("AVAX")?;
+            .find(|p| p.symbol == "EDENUSDT")
+            .ok_or("EDEN")?;
+        let ena = t_pos.iter().find(|p| p.symbol == "ENAUSDT").ok_or("ENA")?;
+        let algo = t_pos
+            .iter()
+            .find(|p| p.symbol == "ALGOUSDT")
+            .ok_or("ALGO")?;
         check(
-            !sol.is_baby && sol.age_s >= 1_800 && ada.is_baby && !avx.is_baby,
+            !eden.is_baby && eden.age_s >= 1_800 && ena.is_baby && !algo.is_baby,
             &format!(
-                "is_baby mismatch: sol={} (age={}) ada={} avx={}",
-                sol.is_baby, sol.age_s, ada.is_baby, avx.is_baby
+                "is_baby mismatch: eden={} (age={}) ena={} algo={}",
+                eden.is_baby, eden.age_s, ena.is_baby, algo.is_baby
             ),
         )?;
         check(
-            sol.trade_id > 0 && sol.w_op_e8 > 0 && sol.open_fee_e8 > 0 && sol.fill_ratio_bps > 0,
+            eden.trade_id > 0
+                && eden.w_op_e8 > 0
+                && eden.open_fee_e8 > 0
+                && eden.fill_ratio_bps > 0,
             "open_snap_15m fields incomplete",
         )?;
     }
@@ -1058,7 +1079,7 @@ fn test_open_snap_15m_cadence_and_reconciliation() -> TestResult {
         let state_upnl: i128 = latest
             .snapshots
             .iter()
-            .filter(|s| s.arm == ArmId::M3CycleV1)
+            .filter(|s| s.arm == ArmId::M4FortressV3)
             .map(|s| s.unrealized_pnl_e8)
             .sum();
         check(
@@ -1072,7 +1093,7 @@ fn test_open_snap_15m_cadence_and_reconciliation() -> TestResult {
     let state_fee_sum: i128 = sum
         .portfolios
         .iter()
-        .filter(|p| p.arm == ArmId::M3CycleV1)
+        .filter(|p| p.arm == ArmId::M4FortressV3)
         .map(|p| p.fees_e8)
         .sum();
     check(
@@ -1278,7 +1299,7 @@ fn test_disk_weight_reduction_market_1m_vs_duplicated_regime() -> TestResult {
     let dir = TempDirGuard::new("v42_disk_saving")?;
     let mut run = AblationRunner::with_tiers(0.0, 60, &[CapitalTier::tier2000()]);
     run.enable_vaults(&dir.0)?;
-    let union = all_v13_tradeable_union();
+    let union = all_v43_tradeable_union();
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
     for (idx, s) in union.iter().enumerate() {
         run.process_event(&ev_spec((idx + 2) as i64, s, 10_000, 10_000_000))?;
@@ -1342,14 +1363,14 @@ fn test_disk_weight_reduction_market_1m_vs_duplicated_regime() -> TestResult {
 }
 
 #[test]
-fn test_full_e2e_v42_chassis_11_arms_44_portfolios_zero_drift() -> TestResult {
-    let dir = TempDirGuard::new("v42_full_e2e")?;
+fn test_full_e2e_v43_chassis_6_arms_24_portfolios_zero_drift() -> TestResult {
+    let dir = TempDirGuard::new("v43_full_e2e")?;
     let tape_p = dir.0.join("full_tape.ndjson");
     let pulses_p = dir.0.join("pulses.jsonl");
     let summary_p = dir.0.join("summary.json");
     let vault_dir = dir.0.join("vaults");
 
-    let union = all_v13_tradeable_union();
+    let union = all_v43_tradeable_union();
     let mut evs = Vec::new();
     evs.push(ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000));
     for (i, s) in union.iter().enumerate() {
@@ -1364,7 +1385,7 @@ fn test_full_e2e_v42_chassis_11_arms_44_portfolios_zero_drift() -> TestResult {
         10 * E8,
     ));
 
-    // Seed all 24 symbols at t=1s, then generate trades across SOLUSDT (M3/M4), ZETAUSDT (M1), AAVEUSDT (M4)
+    // Seed all 24 symbols at t=1s, then generate trades across SOLUSDT (all), LTCUSDT (M5Heavy), AAVEUSDT (M5/M4), EDENUSDT (M4)
     evs.push(ev_book(
         SEC,
         ORACLE_SYMBOL,
@@ -1384,11 +1405,11 @@ fn test_full_e2e_v42_chassis_11_arms_44_portfolios_zero_drift() -> TestResult {
         ));
     }
     let mut t = 5 * SEC;
-    for sym in ["SOLUSDT", "ZETAUSDT", "AAVEUSDT"] {
+    for sym in ["SOLUSDT", "LTCUSDT", "EDENUSDT"] {
         check(
-            STANDARD_12.contains(&"SOLUSDT")
-                && HIVOL_12.contains(&"ZETAUSDT")
-                && EXTRA_6.contains(&"AAVEUSDT"),
+            M3_11.contains(&"SOLUSDT")
+                && M5_HEAVY_EXTRA_6.contains(&"LTCUSDT")
+                && EXTRA_6.contains(&"EDENUSDT"),
             "universe sanity",
         )?;
         let (px, tk) = (100 * E8, 10_000);
@@ -1471,7 +1492,7 @@ fn test_full_e2e_v42_chassis_11_arms_44_portfolios_zero_drift() -> TestResult {
 
     let sum: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
     check(
-        sum.m_cum_ref == 329 && sum.portfolios.len() == 44 && sum.global_max_abs_drift_e8 == 0,
+        sum.m_cum_ref == 334 && sum.portfolios.len() == 24 && sum.global_max_abs_drift_e8 == 0,
         &format!(
             "summary invariant failed: m_cum_ref={} port={} drift={}",
             sum.m_cum_ref,
@@ -1480,7 +1501,7 @@ fn test_full_e2e_v42_chassis_11_arms_44_portfolios_zero_drift() -> TestResult {
         ),
     )?;
     let mkt: Vec<Market1mRecord> = read_jsonl(&vault_dir.join("market_1m.jsonl"))?;
-    let mut expected_syms: BTreeSet<String> = all_v13_tradeable_union()
+    let mut expected_syms: BTreeSet<String> = all_v43_tradeable_union()
         .into_iter()
         .map(str::to_owned)
         .collect();

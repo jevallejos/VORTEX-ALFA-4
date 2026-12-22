@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: install_v4_tokio.sh [OPTIONS]
 
-Idempotent VORTEX-ALFA-4.2.1 168h Cycle-Flush & Fortress V3 deployment installer for sniper-tokio-4 (11 Arms, 4 Tiers, 44 Portfolios, 11 Vaults + market_1m.jsonl).
+Idempotent VORTEX-ALFA-4.3 168h CycleV2 & Fortress V3 deployment installer for sniper-tokio-4 (24 Symbols, 6 Arms, 4 Tiers, 24 Portfolios, 6 Vaults + market_1m.jsonl, CycleV2 unified, single-shot disabled).
 
 Options:
   --dry-run             Run read-only checks and print commands without mutating or calling sudo
@@ -280,13 +280,13 @@ fi
 cat <<EOF
 
 ========================================================================
-VORTEX-ALFA-4.2.1 (168h Cycle-Flush & Fortress V3, 44 Portfolios, 11 Vaults + market_1m.jsonl) — Operator Runbook
+VORTEX-ALFA-4.3 (168h CycleV2 & Fortress V3, 24 Symbols, 6 Arms x 4 Tiers = 24 Portfolios, 6 Vaults + market_1m.jsonl) — Operator Runbook
 ========================================================================
 
 1. MANUAL LAUNCH (SINGLE-SHOT 168h RULE — DO NOT RUN 'systemctl enable'!):
    Keeping vortex-alfa4-168h.service disabled prevents auto-restart
    after the 168h single-shot completes or across host reboots.
-   vortex-alfa4-tg.service runs Tier100 Telegram sin resumen (--tiers Tier100 --heartbeat-secs 0).
+   vortex-alfa4-tg.service runs Tier100 Telegram sin resumen (--tiers Tier100 --heartbeat-secs 0, alerting M3CycleV2,M5HeavyCycleV2,M4FortressV3).
 
    sudo systemctl start vortex-alfa4-168h.service
    sudo systemctl start vortex-alfa4-web.service vortex-alfa4-tg.service
@@ -306,7 +306,7 @@ VORTEX-ALFA-4.2.1 (168h Cycle-Flush & Fortress V3, 44 Portfolios, 11 Vaults + ma
 4. CLEAN EARLY STOP (PRESERVES EOF close_all_eof_mtm() & FLUSH):
    KillMode=mixed + KillSignal=SIGINT delivers SIGINT ONLY to the wrapper,
    which forwards SIGINT ONLY to live_feeder_bybit.py so vortex-alfa
-   consumes EOF, closes open positions MTM, and flushes all 11 vaults +
+   consumes EOF, closes open positions MTM, and flushes all 6 vaults +
    market_1m.jsonl + summary_all.json + v4_168h_summary.json before exiting:
 
    sudo systemctl stop vortex-alfa4-tg.service vortex-alfa4-web.service vortex-alfa4-168h.service

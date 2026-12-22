@@ -1552,9 +1552,9 @@ fn golden_parity_frozen_m0_m1_m2_and_m3_5tiers_vaults() -> TestResult {
     let sum_def: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_def)?)?;
     check(
         sum_def.global_max_abs_drift_e8 == 0
-            && sum_def.portfolios.len() == 44
-            && sum_def.m_cum_ref == 329,
-        "default 44 portfolios (11 arms x 4 tiers), m_cum_ref=329, zero drift",
+            && sum_def.portfolios.len() == 24
+            && sum_def.m_cum_ref == 334,
+        "default 24 portfolios (6 arms x 4 tiers), m_cum_ref=334, zero drift",
     )?;
     for arm in ArmId::ALL {
         for tier in CapitalTier::ALL {
@@ -1578,7 +1578,7 @@ fn golden_parity_frozen_m0_m1_m2_and_m3_5tiers_vaults() -> TestResult {
             m3_trade_lines
         ),
     )?;
-    for arm in [ArmId::M3Ref, ArmId::M4Ref] {
+    for arm in [ArmId::M3Ref, ArmId::M5HeavyRef, ArmId::M4Ref] {
         for tier in CapitalTier::ALL {
             let p = sum_def
                 .portfolios
@@ -1612,15 +1612,15 @@ fn golden_parity_frozen_m0_m1_m2_and_m3_5tiers_vaults() -> TestResult {
         )?;
     }
     for p in &sum_def.portfolios {
-        check(p.max_abs_drift_e8 == 0, "all V4.1 portfolios zero drift")?;
-        let is_cycle = !matches!(p.arm, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref);
+        check(p.max_abs_drift_e8 == 0, "all V4.3 portfolios zero drift")?;
+        let is_cycle = !matches!(p.arm, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref);
         check(
             p.cycle_flush.is_some() == is_cycle,
             "CycleFlush telemetry attached iff Cycle arm",
         )?;
     }
 
-    // 1b. Explicit 2-tier (64,2000) -> 18 portfolios & exact frozen Tier64/Tier2000 golden parity
+    // 1b. Explicit 2-tier (64,2000) -> 12 portfolios & exact frozen Tier64/Tier2000 golden parity
     let p_64 = dir.0.join("pulses_64.jsonl");
     let s_64 = dir.0.join("summary_64.json");
     let t_64 = dir.0.join("trades_64.jsonl");
@@ -1645,9 +1645,9 @@ fn golden_parity_frozen_m0_m1_m2_and_m3_5tiers_vaults() -> TestResult {
     let sum_64: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_64)?)?;
     check(
         sum_64.global_max_abs_drift_e8 == 0
-            && sum_64.portfolios.len() == 22
-            && sum_64.m_cum_ref == 329,
-        "explicit 2-tier 22 portfolios, m_cum_ref=329, zero drift",
+            && sum_64.portfolios.len() == 12
+            && sum_64.m_cum_ref == 334,
+        "explicit 2-tier 12 portfolios, m_cum_ref=334, zero drift",
     )?;
     let m3_trade_lines_64 = fs::read_to_string(&t_64)?
         .lines()
@@ -1753,16 +1753,16 @@ fn golden_parity_frozen_m0_m1_m2_and_m3_5tiers_vaults() -> TestResult {
         serde_json::from_str(&fs::read_to_string(v_dir.join("summary_all.json"))?)?;
     check(
         sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.m_cum_ref == 329
-            && sum_all.summary.portfolios.len() == 55
-            && sum_all.arm_vaults.len() == 11,
-        "5-tier summary_all must hold 55 portfolios, 11 vaults, m_cum_ref=329, 0 drift",
+            && sum_all.summary.m_cum_ref == 334
+            && sum_all.summary.portfolios.len() == 30
+            && sum_all.arm_vaults.len() == 6,
+        "5-tier summary_all must hold 30 portfolios, 6 vaults, m_cum_ref=334, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
-        "latest_state 55 snaps",
+        latest.snapshots.len() == 30 && latest.global_max_abs_drift_e8 == 0,
+        "latest_state 30 snaps",
     )?;
 
     let m3_dir = v_dir.join("M3_Ref");

@@ -1,21 +1,17 @@
-"""Pure offline HTML5 <canvas> chart engine for V4.2.1 OHLC, FIFO capacity, and $100->$150 curves."""
+"""Pure offline HTML5 <canvas> chart engine for V4.3 OHLC, FIFO capacity, and $100->$150 curves."""
 
 from __future__ import annotations
 
 CHARTS_JS: str = r"""
 const ARM_COLORS = {
-  M1Ref: "#38bdf8",
-  M1CycleV1: "#f59e0b",
-  M1CycleV2: "#10b981",
-  M1FortressV3: "#eab308",
   M3Ref: "#94a3b8",
-  M3CycleV1: "#60a5fa",
   M3CycleV2: "#22d3ee",
+  M5HeavyRef: "#38bdf8",
+  M5HeavyCycleV2: "#10b981",
   M4Ref: "#a78bfa",
-  M4CycleV1: "#f472b6",
-  M4CycleV2: "#2dd4bf",
   M4FortressV3: "#fb7185",
 };
+const GOAL_FALLBACK_COLORS = ["#38bdf8", "#22d3ee", "#10b981", "#f59e0b", "#a78bfa", "#fb7185", "#eab308", "#60a5fa", "#f472b6", "#2dd4bf", "#94a3b8"];
 function prepCanvas(canvas) {
   if (!canvas) return null;
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -345,7 +341,7 @@ function drawGoalSeriesChart(canvas, goalData) {
   const colsPerRow = Math.min(5, Math.max(2, Math.ceil(seriesList.length / 2)));
   const tagStep = Math.max(94, Math.min(132, Math.floor((w - pad.l - 12) / colsPerRow)));
   seriesList.forEach((s, si) => {
-    const col = ARM_COLORS[s.arm] || "#38bdf8";
+    const col = ARM_COLORS[s.arm] || GOAL_FALLBACK_COLORS[si % GOAL_FALLBACK_COLORS.length];
     ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
     s.pts.forEach((p, i) => {
       const xx = s.pts.length === 1 ? pad.l + pw * 0.5 : pad.l + (i / (s.pts.length - 1)) * pw;

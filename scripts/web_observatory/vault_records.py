@@ -174,6 +174,8 @@ class _TradeRec:
         "u_bin_bps", "spread_bin_bps", "spread_byb_bps", "sigma_60s_bps",
         "queue_wait_ms", "l1_ratio_at_fill", "vetoes_caused_while_open",
         "tp_clamped_16", "age_at_max_mae_s",
+        "exit_tfi_10s", "exit_sigma_15m_bps", "exit_er_5m",
+        "exit_opp_l5_e8", "exit_queue_wait_ms",
     )
 
     def __init__(self, row: dict[str, Any], arm: str, tier: str) -> None:
@@ -219,6 +221,11 @@ class _TradeRec:
         raw_tc = row.get("tp_clamped_16")
         self.tp_clamped_16: int | None = _opt_i(int(raw_tc)) if raw_tc is not None else None
         self.age_at_max_mae_s: int | None = _opt_i(row.get("age_at_max_mae_s"))
+        self.exit_tfi_10s: float | None = _opt_f(row.get("exit_tfi_10s"))
+        self.exit_sigma_15m_bps: float | None = _opt_f(row.get("exit_sigma_15m_bps"))
+        self.exit_er_5m: float | None = _opt_f(row.get("exit_er_5m"))
+        self.exit_opp_l5_e8: int | None = _opt_i(row.get("exit_opp_l5_e8"))
+        self.exit_queue_wait_ms: int | None = _opt_i(row.get("exit_queue_wait_ms"))
 
     def to_dict(self, mk_tuple: tuple[float | None, float | None, float | None, float | None] | None = None) -> dict[str, Any]:
         mk = mk_tuple or (None, None, None, None)
@@ -240,6 +247,11 @@ class _TradeRec:
             "queue_wait_ms": self.queue_wait_ms, "l1_ratio_at_fill": self.l1_ratio_at_fill,
             "vetoes_caused_while_open": self.vetoes_caused_while_open,
             "tp_clamped_16": self.tp_clamped_16, "age_at_max_mae_s": self.age_at_max_mae_s,
+            "exit_tfi_10s": self.exit_tfi_10s,
+            "exit_sigma_15m_bps": self.exit_sigma_15m_bps,
+            "exit_er_5m": self.exit_er_5m,
+            "exit_opp_l5_e8": self.exit_opp_l5_e8,
+            "exit_queue_wait_ms": self.exit_queue_wait_ms,
             "markout_1s_bps": mk[0], "markout_5s_bps": mk[1], "markout_15s_bps": mk[2], "markout_60s_bps": mk[3],
         }
 

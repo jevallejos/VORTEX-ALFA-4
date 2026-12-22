@@ -9,7 +9,7 @@ use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_exits::ESCAPE_MAKER_TIMEOUT_NS;
 use crate::domain::signals::ablation_types::*;
 use crate::domain::types::Side;
-use ExitReason::{CycleFlushV1, CycleFlushV2, IsolatedLiquidation};
+use ExitReason::{CycleFlushV2, IsolatedLiquidation};
 
 pub type RedEntry = (String, Side, i64);
 
@@ -275,7 +275,7 @@ pub(crate) fn on_ledger_fill(
     prev: i128,
     ex: Option<(&str, ExitReason, bool)>,
 ) -> Result<bool, DomainError> {
-    let fl = ex.is_some_and(|(_, r, _)| matches!(r, CycleFlushV1 | CycleFlushV2));
+    let fl = ex.is_some_and(|(_, r, _)| r == CycleFlushV2);
     let Some(c) = cf else {
         return Ok(fl);
     };

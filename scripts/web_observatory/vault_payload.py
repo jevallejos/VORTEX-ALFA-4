@@ -7,13 +7,17 @@ from pathlib import Path
 from typing import Any
 
 from . import (
-    ARM_META, CAUSAL_DIFF_PAIRS, CLASSIFICATION, M_CUM_V4, T_CRIT_V4,
-    V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS, arm_badge_label, format_tier_label,
-    is_fortress_arm, norm_arm_any, norm_tier_or_empty, universe_for_arm,
+    ARM_META, CAUSAL_DIFF_SPECS, CLASSIFICATION, M_CUM_V4, T_CRIT_V4,
+    V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS, format_tier_label, norm_tier_or_empty,
 )
+from .bg01_metrics import aggregate_bg01_1t
 from .goal_metrics import compute_goal_100_to_150, fmt_utc
 from .vault_arm_cache import _ArmVaultCache
 from .vault_builders import _build_open_position, _build_portfolio_row
+from .vault_history import (
+    arm_badge_any, build_historical_diffs, canon_from_token,
+    is_fortress_any, sort_arms_canonical, synth_arm_meta, universe_any,
+)
 from .vault_records import MIB, TARGET_HOURS, _MarketBar1m, _f, _i
 
 
@@ -48,17 +52,23 @@ def assemble_audit_payload(
             ("WAITING" if has_dir else "OFFLINE"), [], [], 0, 0, 0, "", 0
         )
 
+    def _resolve_arm(raw_arm: Any) -> str:
+        c = canon_from_token(str(raw_arm or ""))
+        return c if c in arms else ""
+
     present_tiers = {t for r in raw_snaps if isinstance(r, dict) and (t := norm_tier_or_empty(r.get("tier")))}
     active_tiers = [t for t, _, _ in V4_TIERS if t in present_tiers] or list(V4_DEFAULT_TIERS)
-    present_arms = {a for r in raw_snaps if isinstance(r, dict) and (a := norm_arm_any(r.get("arm"))) in arms}
-    if not present_arms and mode == "vault_v4" and vault_dir is not None:
-        present_arms = {a for a, c in arms.items() if (vault_dir / c.vdir).is_dir()}
-    active_arms = [a for a, *_ in V4_ARMS if a in present_arms] or [a for a, *_ in V4_ARMS]
+    present_arms = {a for r in raw_snaps if isinstance(r, dict) and (a := _resolve_arm(r.get("arm")))}
+    if mode == "vault_v4" and vault_dir is not None:
+        disk_arms = {a for a, c in arms.items() if (vault_dir / c.vdir).is_dir()}
+        present_arms |= disk_arms
+    active_order = [a for a, *_ in V4_ARMS]
+    active_arms = sort_arms_canonical(present_arms, active_order)
 
-    snap_by_key = {(a, t): r for r in raw_snaps if isinstance(r, dict) and (a := norm_arm_any(r.get("arm"))) in arms and (t := norm_tier_or_empty(r.get("tier")))}
+    snap_by_key = {(a, t): r for r in raw_snaps if isinstance(r, dict) and (a := _resolve_arm(r.get("arm"))) and (t := norm_tier_or_empty(r.get("tier")))}
     slots: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
     for p in raw_open:
-        if isinstance(p, dict) and (a := norm_arm_any(p.get("arm"))) in arms and (t := norm_tier_or_empty(p.get("tier"))):
+        if isinstance(p, dict) and (a := _resolve_arm(p.get("arm"))) and (t := norm_tier_or_empty(p.get("tier"))):
             slots[(a, t)][0 if p.get("side") == "Long" else 1] += 1
     sum_tr = {(arm, t): tt for arm, av in av_map.items() for tt in av.get("treasury_tiers") or () if isinstance(tt, dict) and (t := norm_tier_or_empty(tt.get("tier")))}
     reg_tr = {
@@ -79,26 +89,30 @@ def assemble_audit_payload(
         [
             _build_open_position(p, a, t, by_key[(a, t)], arms[a])
             for p in raw_open
-            if isinstance(p, dict) and (a := norm_arm_any(p.get("arm"))) in arms
+            if isinstance(p, dict) and (a := _resolve_arm(p.get("arm")))
             and (t := norm_tier_or_empty(p.get("tier"))) and (a, t) in by_key
         ],
         key=lambda x: x["upnl_usd"],
     )
     diffs = [
         {
-            "pair": lbl, "arm_a": a, "arm_b": b, "tier": tier, "tier_label": format_tier_label(tier),
+            "id": did, "pair": lbl, "arm_a": a, "arm_b": b, "tier": tier, "tier_label": format_tier_label(tier),
             "d_mtm_usd": round(pa["e_total_mtm_usd"] - pb["e_total_mtm_usd"], 4),
+            "d_e_mtm_usd": round(pa["e_total_mtm_usd"] - pb["e_total_mtm_usd"], 4),
             "d_op_wallet_usd": round(pa["op_wallet_usd"] - pb["op_wallet_usd"], 4),
             "d_vault_locked_usd": round(pa["vault_locked_usd"] - pb["vault_locked_usd"], 4),
             "d_net_usd": round(pa["net_usd"] - pb["net_usd"], 4),
             "d_fees_usd": round(pa["fees_usd"] - pb["fees_usd"], 4),
             "d_mae95_bps": round(pa["mae_p95_bps"] - pb["mae_p95_bps"], 2),
             "d_mo15s_bps": round(pa["markout_15s_bps"] - pb["markout_15s_bps"], 2),
+            "d_wr_pct": round(pa["win_rate_pct"] - pb["win_rate_pct"], 2),
             "d_liq": pa["liquidations_count"] - pb["liquidations_count"],
         }
-        for tier in active_tiers for lbl, a, b in CAUSAL_DIFF_PAIRS
+        for tier in active_tiers for did, lbl, a, b in CAUSAL_DIFF_SPECS
         if (pa := by_key.get((a, tier))) and (pb := by_key.get((b, tier)))
     ]
+    existing_diff_keys = {(d["arm_a"], d["arm_b"], d["tier"]) for d in diffs}
+    diffs.extend(build_historical_diffs(active_arms, active_tiers, by_key, sum_all, existing_diff_keys, _resolve_arm))
     goal = compute_goal_100_to_150(
         vault_dir if mode == "vault_v4" else None,
         {k: v for k, v in by_key.items() if v["has_data"]},
@@ -109,11 +123,14 @@ def assemble_audit_payload(
     _, eng_rss = max(((c.last_engine_rss_ts_ns, c.last_engine_rss_kib) for c in arms.values()), default=(0, 0))
     _, feed_rss = max(((c.last_feeder_rss_ts_ns, c.last_feeder_rss_kib) for c in arms.values()), default=(0, 0))
     rss_kib = {"engine_rss_kib": eng_rss, "feeder_rss_kib": feed_rss}
+    bg01_1t = aggregate_bg01_1t(arms, active_arms)
     bg01_events = {
-        "total": sum(c.bg01_post_tp_count for c in arms.values()),
-        "plus20": sum(c.bg01_plus20 for c in arms.values()),
-        "minus10": sum(c.bg01_minus10 for c in arms.values()),
-        "timeout": sum(c.bg01_timeout for c in arms.values()),
+        "total": sum(arms[a].bg01_post_tp_count for a in active_arms if a in arms),
+        "plus20": sum(arms[a].bg01_plus20 for a in active_arms if a in arms),
+        "minus10": sum(arms[a].bg01_minus10 for a in active_arms if a in arms),
+        "timeout": sum(arms[a].bg01_timeout for a in active_arms if a in arms),
+        "plus_b": bg01_1t["plus_b"],
+        "minus_a": bg01_1t["minus_a"],
     }
     flight_bb = {
         "total": sum(c.flight_bb_total for c in arms.values()),
@@ -185,8 +202,8 @@ def assemble_audit_payload(
         {
             "arm": arm, "vault_dir": vdir, "short": short, "label": label,
             "treasury_enabled": tr_on, "cycle_variant": cyc_var,
-            "is_fortress": is_fortress_arm(arm), "arm_badge": arm_badge_label(arm),
-            "universe_name": univ, "universe_size": len(universe_for_arm(arm)),
+            "is_fortress": is_fortress_any(arm), "arm_badge": arm_badge_any(arm),
+            "universe_name": univ, "universe_size": len(universe_any(arm)),
             "dir_exists": bool(vp and vp.is_dir()),
             "files_mb": {
                 fn.replace(".", "_"): round((vp / fn).stat().st_size / MIB, 2) if (vp and (vp / fn).is_file()) else 0.0
@@ -208,7 +225,7 @@ def assemble_audit_payload(
             "feeder_status_count": c.event_counts.get(("", "feeder_status"), 0),
             "feeder_reconnects": c.feeder_reconnects,
         }
-        for arm in active_arms for vdir, short, label, tr_on, univ, cyc_var in (ARM_META[arm],)
+        for arm in active_arms for vdir, short, label, tr_on, univ, cyc_var in (ARM_META[arm] if arm in ARM_META else synth_arm_meta(arm, arms[arm].vdir),)
         for c in (arms[arm],) for vp in ((vault_dir / vdir) if vault_dir is not None else None,)
         for reg in (c.latest_regime or {},)
     ]
@@ -216,7 +233,7 @@ def assemble_audit_payload(
     payload = {
         "mode": mode, "status": status, "classification": CLASSIFICATION,
         "m_cum_ref": M_CUM_V4, "t_crit_ref": T_CRIT_V4,
-        "banner": f"VORTEX-ALFA-4.2.1 {CLASSIFICATION} ($0.00 | {len(active_arms)}x{len(active_tiers)} | M_cum={M_CUM_V4} | t_crit={T_CRIT_V4})",
+        "banner": f"VORTEX-ALFA-4.3 {CLASSIFICATION} ($0.00 | {len(active_arms)}x{len(active_tiers)} | M_cum={M_CUM_V4} | t_crit={T_CRIT_V4})",
         "active_arms": active_arms, "active_tiers": active_tiers, "run_id": run_id or "-",
         "utc_now": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "pulses": pulse_seq or max([c.regime_pulses for c in arms.values()] + [_i(market_state["pulses"]), leg_pulses]),
@@ -228,7 +245,7 @@ def assemble_audit_payload(
         "goal_100_to_150": goal, "feeder_health": feeder_health,
         "post_close_summary": post_close_summary, "mid_e8_coverage": mid_e8_coverage,
         "l5_bv01_present": l5_p, "l5_bv01_total": l5_t, "rss_kib": rss_kib,
-        "bg01_events": bg01_events, "flight_bb": flight_bb,
+        "bg01_events": bg01_events, "bg01_1t": bg01_1t, "flight_bb": flight_bb,
         "vaults_health": vaults_health,
     }
     return payload, active_arms, active_tiers

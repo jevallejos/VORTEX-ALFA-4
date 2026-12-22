@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4.2.1 Dedicated Anti-Spam Telegram Notifier (11 Vaults, Tier100, No Summary)
+Description=VORTEX-ALFA-4.3 Dedicated Anti-Spam Telegram Notifier (6 Vaults, Tier100, CycleV2+FortressV3 Alerts, No Summary)
 After=vortex-alfa4-168h.service network-online.target
 Wants=vortex-alfa4-168h.service network-online.target
 
@@ -11,7 +11,7 @@ WorkingDirectory=/home/ubuntu/vortex-alfa-4
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env
-ExecStart=/usr/bin/python3 -u -B scripts/vortex_alfa4_telegram.py --vault-dir data_local/vault_v4_168h --tiers Tier100 --heartbeat-secs 0 --include-tp-arm M1CycleV1,M1CycleV2,M1FortressV3,M3CycleV1,M3CycleV2,M4CycleV1,M4CycleV2,M4FortressV3 --state-file data_local/v4_tg_state.json
+ExecStart=/usr/bin/python3 -u -B scripts/vortex_alfa4_telegram.py --vault-dir data_local/vault_v4_168h --tiers Tier100 --heartbeat-secs 0 --include-tp-arm M3CycleV2,M5HeavyCycleV2,M4FortressV3 --state-file data_local/v4_tg_state.json
 Nice=15
 IOSchedulingClass=idle
 MemoryHigh=96M

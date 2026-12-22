@@ -246,7 +246,7 @@ fn t2_conservative_fifo_l1_queue_partial_postonly_and_price() -> TestResult {
 
 #[test]
 fn t3_i128_accounting_1000_fills_funding_isolated_liq_eof_zero_drift() -> TestResult {
-    let mut l = PortfolioLedger::new(ArmId::M1Ref, CapitalTier::tier2000());
+    let mut l = PortfolioLedger::new(ArmId::M5HeavyRef, CapitalTier::tier2000());
     let sched = FeeSchedule::bybit_vip0();
     let mut exp_fees = 0i128;
 
@@ -750,7 +750,7 @@ fn t8_m3_sprt_sl_dyn_timeout180_trailing_and_escape() -> TestResult {
             ArmSpec {
                 id: ArmId::M3Ref,
                 name: "TEST_SPRT_BOUNDED",
-                symbol_mask: SymbolMask::ALL_12,
+                symbol_mask: SymbolMask::ALL_11,
                 exit_mode: ExitMode::ActiveSprtEscape,
                 uses_anti_loss_entry: true,
                 uses_green_opt: false,
@@ -1168,34 +1168,29 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "classification",
     )?;
     check(
-        summary.m_cum_ref == 329 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
+        summary.m_cum_ref == 334 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
         "counts",
     )?;
     check(
-        summary.portfolios.len() == 44 && summary.global_max_abs_drift_e8 == 0,
-        "44 portfolios & zero drift",
+        summary.portfolios.len() == 24 && summary.global_max_abs_drift_e8 == 0,
+        "24 portfolios & zero drift",
     )?;
     check(
-        summary.m1_v1_minus_m1_ref.len() == 4
-            && summary.m1_v2_minus_m1_ref.len() == 4
-            && summary.m1_fortress_v3_minus_m1_ref.len() == 4
-            && summary.m1_fortress_v3_minus_m1_v1.len() == 4
-            && summary.m3_v1_minus_m3_ref.len() == 4
-            && summary.m3_v2_minus_m3_ref.len() == 4
-            && summary.m4_v1_minus_m4_ref.len() == 4
-            && summary.m4_v2_minus_m4_ref.len() == 4
+        summary.m3_v2_minus_m3_ref.len() == 4
+            && summary.m5_heavy_v2_minus_m5_heavy_ref.len() == 4
+            && summary.m5_heavy_v2_minus_m3_v2.len() == 4
+            && summary.m5_heavy_ref_minus_m3_ref.len() == 4
             && summary.m4_fortress_v3_minus_m4_ref.len() == 4
-            && summary.m4_fortress_v3_minus_m4_v1.len() == 4
-            && summary.m1_ref_minus_m3_ref.len() == 4
-            && summary.m4_ref_minus_m3_ref.len() == 4,
-        "12 diff pairs x 4 tiers",
+            && summary.m4_ref_minus_m3_ref.len() == 4
+            && summary.m4_fortress_v3_minus_m3_v2.len() == 4,
+        "7 diff pairs x 4 tiers",
     )?;
 
-    let m1_2k = summary
+    let m5_2k = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M1Ref && p.tier == CapitalTier::tier2000())
-        .ok_or("missing m1_2k")?;
+        .find(|p| p.arm == ArmId::M5HeavyRef && p.tier == CapitalTier::tier2000())
+        .ok_or("missing m5_2k")?;
     let m3_100 = summary
         .portfolios
         .iter()
@@ -1212,14 +1207,14 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         .find(|p| p.arm == ArmId::M4Ref && p.tier == CapitalTier::tier2000())
         .ok_or("missing m4_2k")?;
     check(
-        m3_2k.veto_breakdown.oracle >= 1 && m4_2k.veto_breakdown.oracle >= 1,
-        "M3Ref and M4Ref enforce Oracle veto on toxic SOLUSDT/SUIUSDT tape",
+        m3_2k.veto_breakdown.oracle >= 1
+            && m5_2k.veto_breakdown.oracle >= 1
+            && m4_2k.veto_breakdown.oracle >= 1,
+        "M3Ref, M5HeavyRef, and M4Ref enforce Oracle veto on toxic SOLUSDT/SUIUSDT tape",
     )?;
     check(
-        m1_2k.trades_closed == 0
-            && m1_2k.tranche_collapse_count == 0
-            && m1_2k.max_abs_drift_e8 == 0,
-        "M1 HiVol stays isolated from SOLUSDT/SUIUSDT standard-only tape",
+        m5_2k.tranche_collapse_count == 0 && m5_2k.max_abs_drift_e8 == 0,
+        "M5HeavyRef has zero tranche collapses and zero drift on SOLUSDT/SUIUSDT tape",
     )?;
     check(
         m3_100.tranche_collapse_count == 0 && m3_2k.tranche_collapse_count == 0,
@@ -1241,8 +1236,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         .map(serde_json::from_str)
         .collect::<Result<Vec<_>, _>>()?;
     check(
-        !pulses.is_empty() && pulses[0].snapshots.len() == 44,
-        "pulses.jsonl non-empty with 44 snapshots",
+        !pulses.is_empty() && pulses[0].snapshots.len() == 24,
+        "pulses.jsonl non-empty with 24 snapshots",
     )?;
     Ok(())
 }

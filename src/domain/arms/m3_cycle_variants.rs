@@ -1,6 +1,6 @@
 use crate::domain::arms::m2_steroids_core::{M2SteroidsConfig, HYPER1200_CAP_WOP_SCALED};
 use crate::domain::arms::m3_sprt_bounded::SprtTracker;
-use crate::domain::arms::universes::STANDARD_12;
+use crate::domain::arms::universes::M3_11;
 use crate::domain::arms::{ArmPolicy, ArmSpec, EntryVeto};
 use crate::domain::cycle_flush::CycleFlushVariant;
 use crate::domain::signals::ablation_types::{ArmId, EntrySignal, ExitReason, QueueAbortReason};
@@ -11,13 +11,13 @@ macro_rules! define_m3_cycle_arm {
         #[doc = $doc]
         pub struct $ty;
         pub static $stat: $ty = $ty;
-        const $cfg: M2SteroidsConfig = M2SteroidsConfig::standard_12_cycle(ArmId::$arm, $name);
+        const $cfg: M2SteroidsConfig = M2SteroidsConfig::m3_11_cycle(ArmId::$arm, $name);
         impl ArmPolicy for $ty {
             fn spec(&self) -> ArmSpec {
                 $cfg.spec()
             }
             fn allowed_symbols(&self) -> &'static [&'static str] {
-                &STANDARD_12
+                &M3_11
             }
             fn check_entry(
                 &self,
@@ -85,16 +85,7 @@ macro_rules! define_m3_cycle_arm {
 }
 
 define_m3_cycle_arm!(
-    "M3 Standard-12 Cycle-Flush V1 (24h lock + 1500 bps plateau + 100 bps/h to 3500 bps).",
-    M3CycleV1Policy,
-    M3_V1_POLICY,
-    M3_V1_CFG,
-    M3CycleV1,
-    "M3_CYCLE_V1",
-    V1
-);
-define_m3_cycle_arm!(
-    "M3 Standard-12 Cycle-Flush V2 (24h lock + 1000 bps start + 100 bps/h to 3500 bps).",
+    "M3_11 Cycle-Flush V2 (24h lock + 1000 bps start + 100 bps/h to 3500 bps).",
     M3CycleV2Policy,
     M3_V2_POLICY,
     M3_V2_CFG,

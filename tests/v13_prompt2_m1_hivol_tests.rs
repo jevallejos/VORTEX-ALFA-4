@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
@@ -12,10 +12,10 @@ use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultEventRecord, VaultLatestState, VaultRegimeRecord, VaultSummaryAll,
     VaultTradeRecord,
 };
-use vortex_alfa::domain::arms::m1_anti_loss_sv::M1_POLICY;
 use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
+use vortex_alfa::domain::arms::m5_heavy_variants::M5_HEAVY_REF_POLICY;
 use vortex_alfa::domain::arms::universes::{
-    build_mask_for_list, HIVOL_12, ORACLE_SYMBOL, STANDARD_12,
+    build_mask_for_list, M3_11, M5_HEAVY_17, M5_HEAVY_EXTRA_6, ORACLE_SYMBOL,
 };
 use vortex_alfa::domain::arms::{policy_for, ArmPolicy};
 use vortex_alfa::domain::signals::ablation_types::{
@@ -266,30 +266,26 @@ fn open_long_pos(
 }
 
 #[test]
-fn m1_hivol_universe_invariants() -> TestResult {
-    check(STANDARD_12.len() == 12, "STANDARD_12 len == 12")?;
-    check(HIVOL_12.len() == 12, "HIVOL_12 len == 12")?;
-    let uniq: BTreeSet<&str> = HIVOL_12.iter().copied().collect();
-    check(uniq.len() == 12, "HIVOL_12 must contain 12 unique symbols")?;
+fn m5_heavy_universe_invariants() -> TestResult {
+    check(M3_11.len() == 11, "M3_11 len == 11")?;
+    check(M5_HEAVY_EXTRA_6.len() == 6, "M5_HEAVY_EXTRA_6 len == 6")?;
+    check(M5_HEAVY_17.len() == 17, "M5_HEAVY_17 len == 17")?;
+    let uniq: BTreeSet<&str> = M5_HEAVY_17.iter().copied().collect();
+    check(
+        uniq.len() == 17,
+        "M5_HEAVY_17 must contain 17 unique symbols",
+    )?;
     check(
         !uniq.contains(ORACLE_SYMBOL),
-        "HIVOL_12 must not contain BTCUSDT",
+        "M5_HEAVY_17 must not contain BTCUSDT",
     )?;
-
-    let json_path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("DOCS/v13_hivol_universe_ex_ante.json");
-    let parsed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&json_path)?)?;
-    let selected = parsed["selected_symbols"]
-        .as_array()
-        .ok_or("missing selected_symbols array")?;
-    let json_syms: Vec<&str> = selected.iter().filter_map(|v| v.as_str()).collect();
     check(
-        json_syms == HIVOL_12,
-        "Rust HIVOL_12 must match DOCS/v13_hivol_universe_ex_ante.json 1:1",
+        M5_HEAVY_17[..11] == M3_11 && M5_HEAVY_17[11..] == M5_HEAVY_EXTRA_6,
+        "M5_HEAVY_17 must equal M3_11 + M5_HEAVY_EXTRA_6",
     )?;
 
     // build_mask_for_list must never enable BTCUSDT even if erroneously passed in allowed slice
-    let specs: Vec<InstrumentSpecE8> = ["BTCUSDT", "ZETAUSDT", "SOLUSDT"]
+    let specs: Vec<InstrumentSpecE8> = ["BTCUSDT", "LTCUSDT", "SOLUSDT"]
         .iter()
         .map(|&s| InstrumentSpecE8 {
             symbol: s.to_string(),
@@ -300,7 +296,7 @@ fn m1_hivol_universe_invariants() -> TestResult {
             funding_interval_mins: 480,
         })
         .collect();
-    let mask = build_mask_for_list(&specs, &["BTCUSDT", "ZETAUSDT"]);
+    let mask = build_mask_for_list(&specs, &["BTCUSDT", "LTCUSDT"]);
     check(
         !mask.contains(0) && mask.contains(1) && !mask.contains(2) && mask.count() == 1,
         "build_mask_for_list must strictly exclude ORACLE_SYMBOL BTCUSDT",
@@ -309,31 +305,33 @@ fn m1_hivol_universe_invariants() -> TestResult {
 }
 
 #[test]
-fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
-    let dir = TempDirGuard::new("va3_p2_iso25")?;
-    let tape_p = dir.0.join("multi25.ndjson");
+fn symbol_mask_strict_disjoint_isolation_20_specs() -> TestResult {
+    let dir = TempDirGuard::new("va3_p2_iso20")?;
+    let tape_p = dir.0.join("multi20.ndjson");
     let v_dir = dir.0.join("vaults");
     let p_out = dir.0.join("pulses.jsonl");
     let s_out = dir.0.join("summary.json");
 
-    let std_set: BTreeSet<&str> = STANDARD_12.iter().copied().collect();
-    let hi_set: BTreeSet<&str> = HIVOL_12.iter().copied().collect();
-    let hivol_only: BTreeSet<&str> = hi_set.difference(&std_set).copied().collect();
-    let std_only: BTreeSet<&str> = std_set.difference(&hi_set).copied().collect();
+    let m3_set: BTreeSet<&str> = M3_11.iter().copied().collect();
+    let m5_set: BTreeSet<&str> = M5_HEAVY_17.iter().copied().collect();
+    let m5_only: BTreeSet<&str> = m5_set.difference(&m3_set).copied().collect();
     check(
-        !hivol_only.is_empty() && !std_only.is_empty(),
-        "need non-empty exclusive sets",
+        m5_only.len() == 6 && m3_set.is_subset(&m5_set),
+        "M3_11 must be subset of M5_HEAVY_17 with 6 M5_HEAVY_EXTRA_6 exclusives",
     )?;
 
-    let mut all_syms: BTreeSet<&str> = std_set.union(&hi_set).copied().collect();
+    let mut all_syms: BTreeSet<&str> = m5_set.clone();
     all_syms.insert(ORACLE_SYMBOL);
     all_syms.insert("ETHUSDT");
     all_syms.insert("BNBUSDT");
-    check(all_syms.len() == 25, "test fixture requires exact 25 specs")?;
+    check(
+        all_syms.len() == 20,
+        "test fixture requires exact 20 specs (<= 24)",
+    )?;
 
     let mut evs = Vec::new();
     for (idx, sym) in all_syms.iter().enumerate() {
-        let (tk, st) = if *sym == "ZETAUSDT" || *sym == "IOTXUSDT" {
+        let (tk, st) = if *sym == "LTCUSDT" || *sym == "INJUSDT" {
             (10_000, 10_000_000)
         } else {
             (100_000, 10_000_000)
@@ -368,18 +366,18 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
     ]);
 
     let mut t = 2 * SEC;
-    // 1. HiVol-exclusive symbol ZETAUSDT ($1.00, 1000-coin clip -> only M1 trades & logs regime)
-    t = push_m2_steroids_long_cycle(&mut evs, t, "ZETAUSDT", E8, 10_000, 5_000 * E8);
-    // 2. Standard-exclusive symbol SOLUSDT ($100.00 -> only M0/M2/M3 trade & log regime)
+    // 1. M5Heavy-exclusive symbol LTCUSDT ($1.00, 1000-coin clip -> only M5Heavy* trades & logs)
+    t = push_m2_steroids_long_cycle(&mut evs, t, "LTCUSDT", E8, 10_000, 5_000 * E8);
+    // 2. Shared M3_11 symbol SOLUSDT ($100.00 -> M3*, M5Heavy*, M4* trade)
     t = push_m2_steroids_long_cycle(&mut evs, t, "SOLUSDT", 100 * E8, 100_000, 50 * E8);
-    // 3. Non-universe symbol ETHUSDT ($100.00 -> ignored by ALL 4 arms)
+    // 3. Non-universe symbol ETHUSDT ($100.00 -> ignored by ALL 6 arms)
     t = push_m2_steroids_long_cycle(&mut evs, t, "ETHUSDT", 100 * E8, 100_000, 50 * E8);
-    // 4. Second HiVol-exclusive symbol IOTXUSDT ($1.00) + trailing pulses across >30s
-    t = push_m2_steroids_long_cycle(&mut evs, t, "IOTXUSDT", E8, 10_000, 5_000 * E8);
+    // 4. Second M5Heavy-exclusive symbol INJUSDT ($1.00) + trailing pulses across >30s
+    t = push_m2_steroids_long_cycle(&mut evs, t, "INJUSDT", E8, 10_000, 5_000 * E8);
     for sec_off in [35_i64, 70_i64] {
         evs.push(j(ev_book(
             t + sec_off * SEC,
-            "ZETAUSDT",
+            "LTCUSDT",
             E8 + 30_000,
             E8 + 40_000,
             50 * E8,
@@ -419,50 +417,59 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
         serde_json::from_str(&fs::read_to_string(v_dir.join("summary_all.json"))?)?;
     check(
         sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.m_cum_ref == 329
-            && sum_all.summary.specs_loaded == 25
-            && sum_all.summary.portfolios.len() == 55
-            && sum_all.arm_vaults.len() == 11,
-        "25-spec 5-tier run must yield 55 portfolios, 11 vaults, m_cum_ref=329, 0 drift",
+            && sum_all.summary.m_cum_ref == 334
+            && sum_all.summary.specs_loaded == 20
+            && sum_all.summary.portfolios.len() == 30
+            && sum_all.arm_vaults.len() == 6,
+        "20-spec 5-tier run must yield 30 portfolios, 6 vaults, m_cum_ref=334, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
-        "latest_state 55 snaps",
+        latest.snapshots.len() == 30 && latest.global_max_abs_drift_e8 == 0,
+        "latest_state 30 snaps",
     )?;
 
-    let m1_dir = v_dir.join("M1_Ref");
-    let m1_sum: VaultArmSummary =
-        serde_json::from_str(&fs::read_to_string(m1_dir.join("summary.json"))?)?;
+    let m5_dir = v_dir.join("M5_Heavy_Ref");
+    let m5_sum: VaultArmSummary =
+        serde_json::from_str(&fs::read_to_string(m5_dir.join("summary.json"))?)?;
     check(
-        m1_sum.tiers.len() == 5 && m1_sum.treasury_tiers.len() == 5 && m1_sum.max_abs_drift_e8 == 0,
-        "M1 5 tiers",
+        m5_sum.tiers.len() == 5 && m5_sum.treasury_tiers.len() == 5 && m5_sum.max_abs_drift_e8 == 0,
+        "M5Heavy 5 tiers",
     )?;
     let mut locked_by_tier = BTreeMap::new();
-    for tt in &m1_sum.treasury_tiers {
-        check(tt.treasury_phase != "None", "M1 Option A+ treasury active")?;
+    for tt in &m5_sum.treasury_tiers {
+        check(
+            tt.treasury_phase != "None",
+            "M5Heavy Option A+ treasury active",
+        )?;
         locked_by_tier.insert(tt.tier, tt.vault_locked_e8);
     }
-    for t_snap in &m1_sum.tiers {
-        let vl = *locked_by_tier.get(&t_snap.tier).ok_or("missing M1 tier")?;
+    for t_snap in &m5_sum.tiers {
+        let vl = *locked_by_tier
+            .get(&t_snap.tier)
+            .ok_or("missing M5Heavy tier")?;
         check(
             t_snap.wallet_e8 + vl - t_snap.tier.initial_wallet_e8() == t_snap.realized_net_e8
                 && t_snap.max_abs_drift_e8 == 0,
-            "M1 Option A+ accounting identity failed",
+            "M5Heavy Option A+ accounting identity failed",
         )?;
     }
 
+    let empty_forbid: BTreeSet<&str> = BTreeSet::new();
     let vaults_spec = [
-        ("M3_Ref", "M3Ref", false, &std_set, &hivol_only),
-        ("M3_CycleV1", "M3CycleV1", false, &std_set, &hivol_only),
-        ("M3_CycleV2", "M3CycleV2", false, &std_set, &hivol_only),
-        ("M1_Ref", "M1Ref", true, &hi_set, &std_only),
-        ("M1_CycleV1", "M1CycleV1", true, &hi_set, &std_only),
-        ("M1_CycleV2", "M1CycleV2", true, &hi_set, &std_only),
-        ("M1_FortressV3", "M1FortressV3", true, &hi_set, &std_only),
+        ("M3_Ref", "M3Ref", false, &m3_set, &m5_only),
+        ("M3_CycleV2", "M3CycleV2", false, &m3_set, &m5_only),
+        ("M5_Heavy_Ref", "M5HeavyRef", true, &m5_set, &empty_forbid),
+        (
+            "M5_Heavy_CycleV2",
+            "M5HeavyCycleV2",
+            true,
+            &m5_set,
+            &empty_forbid,
+        ),
     ];
-    for (dir_name, arm_json, is_m1, allowed_set, forbidden_set) in vaults_spec {
+    for (dir_name, arm_json, is_m5, allowed_set, forbidden_set) in vaults_spec {
         let adir = v_dir.join(dir_name);
         let mut tr_syms = BTreeSet::new();
         let tr_raw = fs::read_to_string(adir.join("trades.jsonl"))?;
@@ -485,20 +492,24 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
             )?;
             tr_syms.insert(tr.symbol);
         }
-        if is_m1 {
+        if is_m5 {
             check(
-                tr_syms.contains("ZETAUSDT") && tr_syms.contains("IOTXUSDT"),
-                "M1 must trade ZETAUSDT & IOTXUSDT",
+                tr_syms.contains("LTCUSDT")
+                    && tr_syms.contains("INJUSDT")
+                    && tr_syms.contains("SOLUSDT"),
+                "M5Heavy must trade LTCUSDT, INJUSDT & SOLUSDT",
             )?;
         } else {
             check(
-                tr_syms.contains("SOLUSDT"),
-                &format!("{dir_name} must trade SOLUSDT"),
+                tr_syms.contains("SOLUSDT")
+                    && !tr_syms.contains("LTCUSDT")
+                    && !tr_syms.contains("INJUSDT"),
+                &format!("{dir_name} must trade SOLUSDT and exclude M5_HEAVY_EXTRA_6"),
             )?;
         }
 
         let ev_raw = fs::read_to_string(adir.join("events.jsonl"))?;
-        let mut has_fund_zeta = false;
+        let mut has_fund_ltc = false;
         for line in ev_raw.lines().filter(|l| !l.trim().is_empty()) {
             let v: serde_json::Value = serde_json::from_str(line)?;
             check(
@@ -512,15 +523,15 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
                     allowed_set.contains(symbol.as_str()),
                     "funding leaked across universe",
                 )?;
-                if symbol == "ZETAUSDT" {
-                    has_fund_zeta = true;
+                if symbol == "LTCUSDT" {
+                    has_fund_ltc = true;
                 }
             }
         }
-        if is_m1 {
+        if is_m5 {
             check(
-                has_fund_zeta,
-                "M1_HiVol must log FundingSettlement for ZETAUSDT",
+                has_fund_ltc,
+                "M5_Heavy must log FundingSettlement for LTCUSDT",
             )?;
         }
 
@@ -540,21 +551,21 @@ fn symbol_mask_strict_disjoint_isolation_25_specs() -> TestResult {
 }
 
 #[test]
-fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
-    let m1 = policy_for(ArmId::M1Ref);
+fn m5_heavy_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
+    let m5 = policy_for(ArmId::M5HeavyRef);
     check(
-        m1.funding_indexed_tp()
-            && m1.cancel_resting_entry_on_close()
-            && (m1.min_entry_clip_ratio() - 0.50).abs() < 1e-12
-            && m1.uses_treasury_option_a_plus()
-            && m1.uses_surgical_pruning_v13()
-            && m1.vault_dir_name() == "M1_Ref"
-            && m1.allowed_symbols() == HIVOL_12,
-        "M1Ref must enable all V1.3 hooks, treasury, pruning, M1_Ref vault, and HIVOL_12",
+        m5.funding_indexed_tp()
+            && m5.cancel_resting_entry_on_close()
+            && (m5.min_entry_clip_ratio() - 0.50).abs() < 1e-12
+            && m5.uses_treasury_option_a_plus()
+            && m5.uses_surgical_pruning_v13()
+            && m5.vault_dir_name() == "M5_Heavy_Ref"
+            && m5.allowed_symbols() == M5_HEAVY_17,
+        "M5HeavyRef must enable all V1.3 hooks, treasury, pruning, M5_Heavy_Ref vault, and M5_HEAVY_17",
     )?;
     for (u_bps, sc) in [(0.0, 0.50), (1.5, 0.45), (1.5, 0.55), (2.0, 0.65)] {
         let sig = EntrySignal {
-            symbol: "ZETAUSDT".into(),
+            symbol: "LTCUSDT".into(),
             side: Side::Long,
             score_3f: sc,
             ofi_l1: 0.6,
@@ -575,43 +586,43 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
             ask_qty_e8: 10 * E8,
         };
         check(
-            m1.check_entry(&sig, 3, 0, false) == M3_POLICY.check_entry(&sig, 3, 0, false),
-            "M1 check_entry must match M3 M2SteroidsConfig identically",
+            m5.check_entry(&sig, 3, 0, false) == M3_POLICY.check_entry(&sig, 3, 0, false),
+            "M5Heavy check_entry must match M3 M2SteroidsConfig identically",
         )?;
         check(
-            m1.should_abort_queue(Side::Long, 80, 100, 0.0, -u_bps - 0.6, 0.0)
+            m5.should_abort_queue(Side::Long, 80, 100, 0.0, -u_bps - 0.6, 0.0)
                 == M3_POLICY.should_abort_queue(Side::Long, 80, 100, 0.0, -u_bps - 0.6, 0.0),
-            "M1 should_abort_queue must match M3 identically",
+            "M5Heavy should_abort_queue must match M3 identically",
         )?;
     }
     check(
-        m1.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
+        m5.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
             == Some(QueueAbortReason::OracleToxic),
-        "M1 must use strict -0.6 bps Oracle queue abort",
+        "M5Heavy must use strict -0.6 bps Oracle queue abort",
     )?;
 
-    // Part A: Option A+ vault sweep + funding-indexed TP shift on HIVOL_12 ZETAUSDT
-    let dir_a = TempDirGuard::new("va3_p2_m1_a")?;
+    // Part A: Option A+ vault sweep + funding-indexed TP shift on M5_HEAVY_17 LTCUSDT
+    let dir_a = TempDirGuard::new("va3_p2_m5_a")?;
     let mut r_a = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
-        vec![&M1_POLICY],
+        vec![&M5_HEAVY_REF_POLICY],
         &[CapitalTier::from_usd(64)],
     );
     r_a.enable_vaults(dir_a.0.as_path())?;
-    r_a.process_event(&ev_spec(1, "ZETAUSDT", 100_000, 10_000_000))?;
+    r_a.process_event(&ev_spec(1, "LTCUSDT", 100_000, 10_000_000))?;
     let mut t = SEC;
     for _ in 0..120 {
-        t = open_long_pos(&mut r_a, t, "ZETAUSDT", 100 * E8, 20_000_000, true)?;
+        t = open_long_pos(&mut r_a, t, "LTCUSDT", 100 * E8, 20_000_000, true)?;
         t += SEC;
-        r_a.process_event(&ev_fund(t, "ZETAUSDT", 0.0002, 100 * E8))?;
+        r_a.process_event(&ev_fund(t, "LTCUSDT", 0.0002, 100 * E8))?;
         t += SEC;
         let sh = funding_tp_shift_e8((20_000_000_i128 * 100 * 2) / 10_000, 20_000_000);
         let tp_target = 100 * E8 + 16_000_000 + sh + 200_000;
-        r_a.process_event(&ev_obbo(t, "ZETAUSDT", tp_target, tp_target + 100_000))?;
+        r_a.process_event(&ev_obbo(t, "LTCUSDT", tp_target, tp_target + 100_000))?;
         r_a.process_event(&ev_book(
             t,
-            "ZETAUSDT",
+            "LTCUSDT",
             tp_target,
             tp_target + 100_000,
             20 * E8,
@@ -619,7 +630,7 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
         ))?;
         r_a.process_event(&ev_trade(
             t + 10 * MS,
-            "ZETAUSDT",
+            "LTCUSDT",
             Side::Long,
             tp_target + 100_000,
             50 * E8,
@@ -629,44 +640,45 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
     let sum_a = r_a.finish(0)?;
     check(
         sum_a.global_max_abs_drift_e8 == 0 && sum_a.portfolios[0].trades_closed == 120,
-        "M1 Part A 120 trades 0 drift",
+        "M5Heavy Part A 120 trades 0 drift",
     )?;
-    let m1_sum_a: VaultArmSummary =
-        serde_json::from_str(&fs::read_to_string(dir_a.0.join("M1_Ref/summary.json"))?)?;
-    let tt_a = &m1_sum_a.treasury_tiers[0];
-    let p_a = &m1_sum_a.tiers[0];
+    let m5_sum_a: VaultArmSummary = serde_json::from_str(&fs::read_to_string(
+        dir_a.0.join("M5_Heavy_Ref/summary.json"),
+    )?)?;
+    let tt_a = &m5_sum_a.treasury_tiers[0];
+    let p_a = &m5_sum_a.tiers[0];
     check(
         tt_a.sweeps_count >= 1
             && tt_a.vault_locked_e8 > 0
             && p_a.wallet_e8 + tt_a.vault_locked_e8 - CapitalTier::from_usd(64).initial_wallet_e8()
                 == p_a.realized_net_e8,
-        "M1 Option A+ must sweep vault_locked > 0 with exact accounting identity",
+        "M5Heavy Option A+ must sweep vault_locked > 0 with exact accounting identity",
     )?;
 
-    // Part B: Level 0 Anti-Stub + Level 1 >= 8h + Level 2 Emergency on ZETAUSDT / IOTXUSDT
-    let dir_b = TempDirGuard::new("va3_p2_m1_b")?;
+    // Part B: Level 0 Anti-Stub + Level 1 >= 8h + Level 2 Emergency on LTCUSDT / INJUSDT
+    let dir_b = TempDirGuard::new("va3_p2_m5_b")?;
     let mut r_b = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
-        vec![&M1_POLICY],
+        vec![&M5_HEAVY_REF_POLICY],
         &[CapitalTier::tier2000()],
     );
     r_b.enable_vaults(dir_b.0.as_path())?;
-    r_b.process_event(&ev_spec(1, "ZETAUSDT", 100_000, 10_000_000))?;
-    r_b.process_event(&ev_spec(2, "IOTXUSDT", 100_000, 10_000_000))?;
+    r_b.process_event(&ev_spec(1, "LTCUSDT", 100_000, 10_000_000))?;
+    r_b.process_event(&ev_spec(2, "INJUSDT", 100_000, 10_000_000))?;
     let mut tb = SEC;
     for _ in 0..45 {
-        tb = open_long_pos(&mut r_b, tb, "ZETAUSDT", 100 * E8, 650_000_000, true)?;
+        tb = open_long_pos(&mut r_b, tb, "LTCUSDT", 100 * E8, 650_000_000, true)?;
         tb += 2 * SEC;
         r_b.process_event(&ev_obbo(
             tb,
-            "ZETAUSDT",
+            "LTCUSDT",
             100 * E8 + 17_000_000,
             100 * E8 + 18_000_000,
         ))?;
         r_b.process_event(&ev_book(
             tb,
-            "ZETAUSDT",
+            "LTCUSDT",
             100 * E8 + 17_000_000,
             100 * E8 + 18_000_000,
             20 * E8,
@@ -674,19 +686,19 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
         ))?;
         r_b.process_event(&ev_trade(
             tb + 10 * MS,
-            "ZETAUSDT",
+            "LTCUSDT",
             Side::Long,
             100 * E8 + 18_000_000,
             1_000 * E8,
         ))?;
         tb += 70 * SEC;
     }
-    // Stub on IOTXUSDT (3.05% fill ratio -> Level 0 Anti-Stub after 31 min + 60s + 5ms wire RTT)
-    tb = open_long_pos(&mut r_b, tb, "IOTXUSDT", 100 * E8, 20_000_000, false)?;
+    // Stub on INJUSDT (3.05% fill ratio -> Level 0 Anti-Stub after 31 min + 60s + 5ms wire RTT)
+    tb = open_long_pos(&mut r_b, tb, "INJUSDT", 100 * E8, 20_000_000, false)?;
     tb += 31 * 60 * SEC;
     r_b.process_event(&ev_book(
         tb,
-        "IOTXUSDT",
+        "INJUSDT",
         99 * E8 + 98_000_000,
         99 * E8 + 99_000_000,
         20 * E8,
@@ -695,7 +707,7 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
     tb += 61 * SEC;
     r_b.process_event(&ev_book(
         tb,
-        "IOTXUSDT",
+        "INJUSDT",
         99 * E8 + 98_000_000,
         99 * E8 + 99_000_000,
         20 * E8,
@@ -704,19 +716,19 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
     tb += 5 * MS;
     r_b.process_event(&ev_book(
         tb,
-        "IOTXUSDT",
+        "INJUSDT",
         99 * E8 + 98_000_000,
         99 * E8 + 99_000_000,
         20 * E8,
         20 * E8,
     ))?;
-    // Level 1 + Level 2 position on ZETAUSDT
+    // Level 1 + Level 2 position on LTCUSDT
     tb += 10 * SEC;
-    tb = open_long_pos(&mut r_b, tb, "ZETAUSDT", 100 * E8, 120_000_000, false)?;
+    tb = open_long_pos(&mut r_b, tb, "LTCUSDT", 100 * E8, 120_000_000, false)?;
     tb += 9 * HOUR;
     r_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         98 * E8 + 50_000_000,
         98 * E8 + 51_000_000,
         20 * E8,
@@ -725,7 +737,7 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
     tb += 60 * SEC;
     r_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         90 * E8 + 5_000_000,
         90 * E8 + 6_000_000,
         20 * E8,
@@ -734,7 +746,7 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
     tb += 5 * MS;
     r_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         90 * E8 + 5_000_000,
         90 * E8 + 6_000_000,
         20 * E8,
@@ -742,11 +754,15 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
     ))?;
 
     let sum_b = r_b.finish(0)?;
-    check(sum_b.global_max_abs_drift_e8 == 0, "M1 Part B zero drift")?;
-    let tr_b: Vec<VaultTradeRecord> = fs::read_to_string(dir_b.0.join("M1_Ref/trades.jsonl"))?
-        .lines()
-        .map(serde_json::from_str)
-        .collect::<Result<_, _>>()?;
+    check(
+        sum_b.global_max_abs_drift_e8 == 0,
+        "M5Heavy Part B zero drift",
+    )?;
+    let tr_b: Vec<VaultTradeRecord> =
+        fs::read_to_string(dir_b.0.join("M5_Heavy_Ref/trades.jsonl"))?
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<Result<_, _>>()?;
     check(
         tr_b.iter().any(|r| {
             r.exit_reason == ExitReason::PruneAntiStub
@@ -755,12 +771,12 @@ fn m1_shares_m2_steroids_core_and_treasury_identity() -> TestResult {
             r.exit_reason == ExitReason::PruneEmergency
                 && r.prune_rule == PruneRule::Emergency.as_str()
         }),
-        "M1 must exercise Level 0 AntiStub & Level 2 Emergency pruning",
+        "M5Heavy must exercise Level 0 AntiStub & Level 2 Emergency pruning",
     )?;
-    let ev_b = fs::read_to_string(dir_b.0.join("M1_Ref/events.jsonl"))?;
+    let ev_b = fs::read_to_string(dir_b.0.join("M5_Heavy_Ref/events.jsonl"))?;
     check(
         ev_b.contains("\"BreakevenDecay\""),
-        "M1 must log Level 1 BreakevenDecay event",
+        "M5Heavy must log Level 1 BreakevenDecay event",
     )?;
     Ok(())
 }
@@ -1501,9 +1517,9 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_p)?)?;
     check(
         summary.global_max_abs_drift_e8 == 0
-            && summary.portfolios.len() == 44
-            && summary.m_cum_ref == 329,
-        "default 44 portfolios (11 arms x 4 tiers), m_cum_ref=329, 0 drift",
+            && summary.portfolios.len() == 24
+            && summary.m_cum_ref == 334,
+        "default 24 portfolios (6 arms x 4 tiers), m_cum_ref=334, 0 drift",
     )?;
     for arm in ArmId::ALL {
         for tier in CapitalTier::ALL {
@@ -1527,7 +1543,7 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
         slot_cap: 0,
         imbalance_penalty: 0,
     };
-    for arm in [ArmId::M3Ref, ArmId::M4Ref] {
+    for arm in [ArmId::M3Ref, ArmId::M5HeavyRef, ArmId::M4Ref] {
         for tier in CapitalTier::ALL {
             let p = summary
                 .portfolios
@@ -1564,17 +1580,9 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     }
     for p in &summary.portfolios {
         check(p.max_abs_drift_e8 == 0, "all portfolios 0 drift")?;
-        if p.arm == ArmId::M1Ref {
-            check(
-                p.trades_closed == 1 && p.veto_breakdown.vol_cap == 0,
-                &format!(
-                    "expected 1 HiVol trade for {:?}, got {}",
-                    p.arm, p.trades_closed
-                ),
-            )?;
-        } else if matches!(
+        if matches!(
             p.arm,
-            ArmId::M1CycleV1 | ArmId::M1CycleV2 | ArmId::M1FortressV3
+            ArmId::M3CycleV2 | ArmId::M5HeavyCycleV2 | ArmId::M4FortressV3
         ) {
             check(
                 p.trades_closed == 0 && p.veto_breakdown.vol_cap >= 1,
@@ -1613,9 +1621,9 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     let summary_64: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_64)?)?;
     check(
         summary_64.global_max_abs_drift_e8 == 0
-            && summary_64.portfolios.len() == 22
-            && summary_64.m_cum_ref == 329,
-        "2-tier 22 portfolios, m_cum_ref=329, 0 drift",
+            && summary_64.portfolios.len() == 12
+            && summary_64.m_cum_ref == 334,
+        "2-tier 12 portfolios, m_cum_ref=334, 0 drift",
     )?;
     let expected = [
         (
@@ -1632,6 +1640,30 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
         ),
         (
             ArmId::M3Ref,
+            CapitalTier::tier2000(),
+            199_596_107_060,
+            -403_892_940,
+            93_092_940,
+            0,
+            3,
+            0,
+            2,
+            v_m3,
+        ),
+        (
+            ArmId::M5HeavyRef,
+            CapitalTier::from_usd(64),
+            6_385_151_989,
+            -14_848_011,
+            3_668_011,
+            0,
+            3,
+            0,
+            1,
+            v_m3,
+        ),
+        (
+            ArmId::M5HeavyRef,
             CapitalTier::tier2000(),
             199_596_107_060,
             -403_892_940,

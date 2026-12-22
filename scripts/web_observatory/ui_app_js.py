@@ -6,31 +6,42 @@ from .ui_common_js import COMMON_JS
 from .ui_legacy_js import LEGACY_JS
 
 APP_JS: str = r"""
-const ST = { tier: "Tier100", arm: "M1CycleV1", tab: "tab1", kSym: "", kIv: "5m", evType: "", trSym: "", trSide: "", trReason: "", trPnl: "", trStub: "", trSortBy: "ts", trSortDir: "desc", trSize: 50, trOff: 0, trTotal: 0, trUnfiltered: 0, auto: true, status: null, audit: null, klines: null, fifo: null };
+const ST = { tier: "Tier100", arm: "M3CycleV2", tab: "tab1", kSym: "", kIv: "5m", evType: "", trSym: "", trSide: "", trReason: "", trPnl: "", trStub: "", trSortBy: "ts", trSortDir: "desc", trSize: 50, trOff: 0, trTotal: 0, trUnfiltered: 0, auto: true, status: null, audit: null, klines: null, fifo: null };
 const DIFF_SPECS = [
-  ["M1V1 - M1Ref", "M1CycleV1", "M1Ref"], ["M1V2 - M1Ref", "M1CycleV2", "M1Ref"],
-  ["M1FortressV3 - M1Ref", "M1FortressV3", "M1Ref"], ["M1FortressV3 - M1CycleV1", "M1FortressV3", "M1CycleV1"],
-  ["M3V1 - M3Ref", "M3CycleV1", "M3Ref"], ["M3V2 - M3Ref", "M3CycleV2", "M3Ref"],
-  ["M4V1 - M4Ref", "M4CycleV1", "M4Ref"], ["M4V2 - M4Ref", "M4CycleV2", "M4Ref"],
-  ["M4FortressV3 - M4Ref", "M4FortressV3", "M4Ref"], ["M4FortressV3 - M4CycleV1", "M4FortressV3", "M4CycleV1"],
-  ["M1Ref - M3Ref", "M1Ref", "M3Ref"], ["M4Ref - M3Ref", "M4Ref", "M3Ref"],
+  ["m3_v2_minus_m3_ref", "M3V2 - M3Ref", "M3CycleV2", "M3Ref"],
+  ["m5_heavy_v2_minus_m5_heavy_ref", "M5V2 - M5Ref", "M5HeavyCycleV2", "M5HeavyRef"],
+  ["m5_heavy_v2_minus_m3_v2", "M5V2 - M3V2", "M5HeavyCycleV2", "M3CycleV2"],
+  ["m5_heavy_ref_minus_m3_ref", "M5Ref - M3Ref", "M5HeavyRef", "M3Ref"],
+  ["m4_fortress_v3_minus_m4_ref", "M4FortressV3 - M4Ref", "M4FortressV3", "M4Ref"],
+  ["m4_ref_minus_m3_ref", "M4Ref - M3Ref", "M4Ref", "M3Ref"],
+  ["m4_fortress_v3_minus_m3_v2", "M4FortressV3 - M3V2", "M4FortressV3", "M3CycleV2"],
 ];
 function computeDifferentials(d, tier) {
   const activeSet = new Set(getActiveArms(d));
   const raw = (d.differentials || []).filter((x) => x.tier === tier), byArm = {};
   (d.portfolios || []).filter((p) => p.tier === tier).forEach((p) => { byArm[p.arm] = normPort(p); });
-  return DIFF_SPECS.filter(([, ak, bk]) => activeSet.has(ak) && activeSet.has(bk)).map(([lbl, ak, bk]) => {
-    const a = byArm[ak], b = byArm[bk], f = raw.find((x) => String(x.pair || "").replace(/\s+/g, "") === lbl.replace(/\s+/g, ""));
+  const seen = new Set();
+  const res = DIFF_SPECS.filter(([, , ak, bk]) => activeSet.has(ak) && activeSet.has(bk)).map(([did, lbl, ak, bk]) => {
+    const a = byArm[ak], b = byArm[bk], f = raw.find((x) => x.id === did || (x.arm_a === ak && x.arm_b === bk) || String(x.pair || "").replace(/\s+/g, "") === lbl.replace(/\s+/g, ""));
+    seen.add(`${ak}|${bk}`);
     const wrD = (a && b) ? Number(a.win_rate_pct || 0) - Number(b.win_rate_pct || 0) : 0;
-    if (f) return { ...f, pair: lbl, d_e_mtm_usd: Number(f.d_e_mtm_usd ?? f.d_mtm_usd ?? 0), d_wr_pct: f.d_wr_pct ?? wrD };
-    if (!a || !b) return { pair: lbl, d_e_mtm_usd: 0, d_net_usd: 0, d_fees_usd: 0, d_liq: 0, d_wr_pct: 0 };
-    return { pair: lbl, d_e_mtm_usd: a.e_total_mtm_usd - b.e_total_mtm_usd, d_net_usd: a.realized_net_usd - b.realized_net_usd, d_fees_usd: Number(a.fees_usd || 0) - Number(b.fees_usd || 0), d_liq: a.liquidations - b.liquidations, d_wr_pct: wrD };
+    if (f) return { ...f, id: f.id || did, pair: lbl, d_e_mtm_usd: Number(f.d_e_mtm_usd ?? f.d_mtm_usd ?? 0), d_wr_pct: f.d_wr_pct ?? wrD };
+    if (!a || !b) return { id: did, pair: lbl, d_e_mtm_usd: 0, d_net_usd: 0, d_fees_usd: 0, d_liq: 0, d_wr_pct: 0 };
+    return { id: did, pair: lbl, d_e_mtm_usd: a.e_total_mtm_usd - b.e_total_mtm_usd, d_net_usd: a.realized_net_usd - b.realized_net_usd, d_fees_usd: Number(a.fees_usd || 0) - Number(b.fees_usd || 0), d_liq: a.liquidations - b.liquidations, d_wr_pct: wrD };
   });
+  for (const x of raw) {
+    const key = `${x.arm_a || x.pair}|${x.arm_b || ""}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      res.push({ ...x, d_e_mtm_usd: Number(x.d_e_mtm_usd ?? x.d_mtm_usd ?? 0), d_wr_pct: Number(x.d_wr_pct ?? 0) });
+    }
+  }
+  return res;
 }
 function renderTab1(d) {
   const activeArms = getActiveArms(d), activeTiers = getActiveTiers(d);
   const capTxt = `${ST.tier} (${TIER_LBL[ST.tier] || "$" + (TIER_W0[ST.tier] || 100)})`;
-  const ports = (d.portfolios || []).filter((p) => p.tier === ST.tier).map(normPort).sort((a, b) => ARMS_ORDER.indexOf(a.arm) - ARMS_ORDER.indexOf(b.arm));
+  const ports = (d.portfolios || []).filter((p) => p.tier === ST.tier).map(normPort).sort((a, b) => activeArms.indexOf(a.arm) - activeArms.indexOf(b.arm));
   if (byId("tab1ArmCnt")) byId("tab1ArmCnt").textContent = String(activeArms.length);
   if (byId("t1ArmCnt")) byId("t1ArmCnt").textContent = String(activeArms.length);
   if (byId("t1GoalCnt")) byId("t1GoalCnt").textContent = String(activeArms.length);
@@ -127,13 +138,15 @@ function renderTab5(d) {
   }).join("");
   drawGoalSeriesChart(byId("goalCanvas"), g);
   const au = ST.audit || {}, cls = au.classification || d.classification || "DIAGNOSTIC_ABLATION_ONLY";
-  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 329)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1705)}</span>`;
+  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 334)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1739)}</span>`;
   const fh = au.feeder_health || d.feeder_health || {}, pc = au.post_close_summary || d.post_close_summary || {}, mc = au.mid_e8_coverage || d.mid_e8_coverage || {};
-  const rss = au.rss_kib || d.rss_kib || {}, bg = au.bg01_events || d.bg01_events || {}, fbb = au.flight_bb || d.flight_bb || {};
+  const rss = au.rss_kib || d.rss_kib || {}, bg = au.bg01_events || d.bg01_events || {}, b1t = au.bg01_1t || d.bg01_1t || {}, fbb = au.flight_bb || d.flight_bb || {};
+  const r10 = b1t.run_10_20 || {}, bg4 = b1t.bg04 || {}, bg6 = b1t.bg06 || {};
+  const b4Txt = ["tp_p4_hit", "tp_p8_hit", "tp_p12_hit", "run_5_15_hit", "run_8_15_hit", "run_10_15_hit"].map((k, i) => `${["p4", "p8", "p12", "r5", "r8", "r10"][i]}=${(bg4[k] && bg4[k].count) ?? 0}(${fmtNum((bg4[k] && bg4[k].pct) ?? 0, 0)}%)`).join(" ");
   const l5p = au.l5_bv01_present ?? d.l5_bv01_present ?? mc.l5_bv01_present ?? 0, l5t = au.l5_bv01_total ?? d.l5_bv01_total ?? mc.l5_bv01_total ?? 0;
   if (byId("epistemicSummary")) {
     byId("epistemicSummary").innerHTML = `<div class="card"><div class="lbl">Feeder Health &amp; RSS (BV-06)</div><div class="val ${Number(fh.reconnects_count || 0) > 0 ? "warn" : "pos"}">${esc(fh.last_status || "OK")} <span class="sub">(${esc(fh.events_count ?? 0)} ev)</span></div><div class="sub">last_ts_ns: ${esc(fh.last_ts_ns || 0)} (${esc(fh.last_utc || "-")}) | rss_kib(eng=${esc(rss.engine_rss_kib ?? fh.engine_rss_kib ?? 0)}, feed=${esc(rss.feeder_rss_kib ?? fh.feeder_rss_kib ?? 0)})</div><div class="sub">reconnects_count: ${esc(fh.reconnects_count ?? 0)} | ${esc(fh.last_detail || "-")}</div></div>`
-      + `<div class="card"><div class="lbl">Post-Close &amp; BG-01 [1T] / Flight BB (BV-04)</div><div class="val info">${esc(pc.completed ?? 0)} / ${esc(pc.total ?? 0)} <span class="sub">| BG01=${esc(bg.total ?? 0)}</span></div><div class="sub">BG01_1T: +20=${esc(bg.plus20 ?? 0)} / -10=${esc(bg.minus10 ?? 0)} / to=${esc(bg.timeout ?? 0)} | p8Up=${fmtNum(pc.hit_p8_up_pct ?? 0, 1)}%</div><div class="sub">flight_bb: fast500=${esc(fbb.fast_dd_500bp ?? 0)} | near10=${esc(fbb.near_liq_10pct ?? 0)} | liq=${esc(fbb.isolated_liquidation ?? 0)}</div></div>`
+      + `<div class="card"><div class="lbl">BG-01 [1T] / BG-04 / BG-06 &amp; Flight BB</div><div class="val info">${esc(pc.completed ?? 0)} / ${esc(pc.total ?? 0)} <span class="sub">| BG01_1T=${esc(b1t.total ?? bg.total ?? 0)}</span></div><div class="sub">10_20: +B=${esc(r10.plus_b ?? bg.plus20 ?? 0)}(${fmtNum(r10.plus_b_pct ?? 0, 1)}%) / -A=${esc(r10.minus_a ?? bg.minus10 ?? 0)}(${fmtNum(r10.minus_a_pct ?? 0, 1)}%) / to=${esc(r10.timeout ?? bg.timeout ?? 0)}</div><div class="sub">BG04: ${esc(b4Txt)}</div><div class="sub">BG06: stop10=${esc(bg6.stop10_hit_count ?? 0)} | spr=${bg6.stop10_hit_spread_bps_avg != null ? fmtNum(bg6.stop10_hit_spread_bps_avg, 2) + "bp" : "-"} | eq=${bg6.exit_queue_wait_ms_avg != null ? fmtNum(bg6.exit_queue_wait_ms_avg, 1) + "ms" : "-"} | fbb=${esc(fbb.total ?? 0)}</div></div>`
       + `<div class="card"><div class="lbl">Cobertura mid_e8 &amp; L5_BV01 (${esc(mc.source || "market_1m.jsonl")})</div><div class="val ${Number(mc.coverage_pct || 0) >= 95 ? "pos" : "warn"}">${fmtNum(mc.coverage_pct ?? 0, 2)}% <span class="sub">| L5=${esc(l5p)}/${esc(l5t)}</span></div><div class="sub">Slots con mid_e8: ${esc(mc.present ?? 0)} / ${esc(mc.total ?? 0)} | Pulsos: ${esc(mc.market_1m_pulses ?? 0)} (${esc(mc.market_1m_mb ?? 0)} MB)</div><div class="sub">Simbolos con historial RAM: ${esc(mc.symbols_with_history ?? 0)} | L5_BV01=${fmtNum(mc.l5_bv01_pct ?? (l5t > 0 ? (100 * l5p / l5t) : 0), 1)}%</div></div>`;
   }
   byId("vaultsGrid").innerHTML = (au.vaults_health || d.vaults_health || []).map((v) => {
@@ -174,8 +187,9 @@ async function loadTrades() {
     syncSortHeaders("#trHead", ST.trSortBy, ST.trSortDir);
     updatePagerUi("trRange", "trPageInfo", "btnTrPrev", "btnTrNext", ST.trOff, ST.trSize, ST.trTotal, res.items.length, ST.trUnfiltered);
     byId("tradesBody").innerHTML = res.items.length ? res.items.map((t) => {
-      const qTip = `L1Ratio=${t.l1_ratio_at_fill ?? "-"} | VetoesOpen=${t.vetoes_caused_while_open ?? "-"} | TPClamp16=${t.tp_clamped_16 ?? "-"} | AgeMaxMAE=${t.age_at_max_mae_s ?? "-"}s`;
-      return `<tr><td class="l">${esc(fmtChile(t.ts_ns))}</td><th scope="row">${esc(t.symbol)}</th><td class="l"><span class="${t.side === "Long" ? "b-long" : "b-short"}">${esc(t.side)}</span></td><td class="l">${fmtPx(t.entry_px)} &rarr; ${fmtPx(t.exit_px)}</td><td>${fmtHms(t.hold_secs)}</td><td>${fmtNum(t.fill_ratio * 100, 1)}%${t.is_stub ? '<span class="b-stub">STUB &lt;15%</span>' : ""}</td><td title="${esc(qTip)}">${t.queue_wait_ms != null ? esc(t.queue_wait_ms) + "ms" : "-"}</td><td class="${clsNum(t.gross_usd)}">${fmtUsd(t.gross_usd, true)}</td><td>${fmtUsd(t.fee_in_usd)} / ${fmtUsd(t.fee_out_usd)}</td><td class="${clsNum(t.funding_usd)}">${fmtUsd(t.funding_usd, true)}</td><td class="${clsNum(t.net_bps)}">${fmtNum(t.net_bps, 1, true)}bp</td><td class="${clsNum(t.net_usd)}">${fmtUsd(t.net_usd, true)}</td><td>${fmtNum(t.mfe_bps, 1)}</td><td>${fmtNum(t.mae_bps, 1)}</td><td>${[t.mo1s, t.mo5s, t.mo15s, t.mo60s].map((x) => (x != null ? fmtNum(x, 1, true) : "-")).join(" / ")}</td><td class="l">${esc(t.exit_reason)}</td><td class="l">${esc(t.prune_rule)}</td><td class="${t.drift_e8 === 0 ? "pos" : "neg"}">${t.drift_e8}</td></tr>`;
+      const qTip = `L1Ratio=${t.l1_ratio_at_fill ?? "-"} | VetoesOpen=${t.vetoes_caused_while_open ?? "-"} | TPClamp16=${t.tp_clamped_16 ?? "-"} | AgeMaxMAE=${t.age_at_max_mae_s ?? "-"}s | ExitQWait=${t.exit_queue_wait_ms ?? "-"}ms | ExitTFI10s=${t.exit_tfi_10s ?? "-"} | ExitSig15m=${t.exit_sigma_15m_bps ?? "-"}bp | ExitER5m=${t.exit_er_5m ?? "-"} | ExitOppL5=${t.exit_opp_l5_e8 ?? "-"}`;
+      const qwTxt = `${t.queue_wait_ms != null ? esc(t.queue_wait_ms) + "ms" : "-"}${t.exit_queue_wait_ms != null ? " / " + esc(t.exit_queue_wait_ms) + "ms" : ""}`;
+      return `<tr><td class="l">${esc(fmtChile(t.ts_ns))}</td><th scope="row">${esc(t.symbol)}</th><td class="l"><span class="${t.side === "Long" ? "b-long" : "b-short"}">${esc(t.side)}</span></td><td class="l">${fmtPx(t.entry_px)} &rarr; ${fmtPx(t.exit_px)}</td><td>${fmtHms(t.hold_secs)}</td><td>${fmtNum(t.fill_ratio * 100, 1)}%${t.is_stub ? '<span class="b-stub">STUB &lt;15%</span>' : ""}</td><td title="${esc(qTip)}">${qwTxt}</td><td class="${clsNum(t.gross_usd)}">${fmtUsd(t.gross_usd, true)}</td><td>${fmtUsd(t.fee_in_usd)} / ${fmtUsd(t.fee_out_usd)}</td><td class="${clsNum(t.funding_usd)}">${fmtUsd(t.funding_usd, true)}</td><td class="${clsNum(t.net_bps)}">${fmtNum(t.net_bps, 1, true)}bp</td><td class="${clsNum(t.net_usd)}">${fmtUsd(t.net_usd, true)}</td><td>${fmtNum(t.mfe_bps, 1)}</td><td>${fmtNum(t.mae_bps, 1)}</td><td>${[t.mo1s, t.mo5s, t.mo15s, t.mo60s].map((x) => (x != null ? fmtNum(x, 1, true) : "-")).join(" / ")}</td><td class="l">${esc(t.exit_reason)}</td><td class="l">${esc(t.prune_rule)}</td><td class="${t.drift_e8 === 0 ? "pos" : "neg"}">${t.drift_e8}</td></tr>`;
     }).join("") : '<tr><td colspan="18" class="l mut">Sin trades cerrados para este filtro.</td></tr>';
   } catch (e) {}
 }
@@ -223,7 +237,7 @@ function pickSymbol(sym) { ST.kSym = sym; byId("kSym").value = sym; ST.klines = 
 function initApp() {
   const qp = new URLSearchParams(window.location.search || "");
   const qArm = qp.get("arm"), qTier = qp.get("tier");
-  if (qArm && ARMS_ORDER.includes(qArm)) { ST.arm = qArm; if (byId("gArm")) byId("gArm").value = qArm; }
+  if (qArm && !/^(|all|todos|todas|\*)$/i.test(qArm)) { ST.arm = qArm; if (byId("gArm")) byId("gArm").value = qArm; }
   if (qTier && TIER_W0[qTier]) { ST.tier = qTier; if (byId("gTier")) byId("gTier").value = qTier; }
   onEvt("gTier", "change", (e) => { ST.tier = e.target.value; ST.trOff = 0; refreshTabData(); });
   onEvt("gArm", "change", (e) => { ST.arm = e.target.value; ST.trOff = 0; ST.trSym = ""; ST.trReason = ""; ST.klines = null; refreshTabData(); });

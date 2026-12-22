@@ -17,14 +17,12 @@ use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultEventRecord, VaultLatestState, VaultRegimeRecord, VaultSummaryAll,
     VaultTradeRecord,
 };
-use vortex_alfa::domain::arms::fortress_v3_variants::{
-    M1_FORTRESS_V3_POLICY, M4_FORTRESS_V3_POLICY,
-};
-use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
 use vortex_alfa::domain::arms::m2_steroids_core::HYPER1200_CAP_WOP_SCALED;
-use vortex_alfa::domain::arms::m4_cycle_variants::M4_V1_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
+use vortex_alfa::domain::arms::m5_heavy_variants::M5_HEAVY_V2_POLICY;
 use vortex_alfa::domain::arms::universes::{
-    all_v13_tradeable_union, HIVOL_12, ORACLE_SYMBOL, STANDARD_12, UNIVERSE_18,
+    all_v43_tradeable_union, M3_11, M5_HEAVY_17, ORACLE_SYMBOL, UNIVERSE_18,
 };
 use vortex_alfa::domain::arms::{active_arm_registry, policy_for, ArmPolicy, ACTIVE_ARMS};
 use vortex_alfa::domain::cycle_flush::CycleFlushVariant;
@@ -123,8 +121,8 @@ fn ev_otrade(t: i64, sym: &str, side: Side, px: i64, qty: i64) -> LiveEvent {
 
 fn seed_24_specs(run: &mut AblationRunner) -> TestResult {
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
-    for (idx, sym) in all_v13_tradeable_union().iter().enumerate() {
-        let tk = if *sym == "ZETAUSDT" || *sym == "1000PEPEUSDT" {
+    for (idx, sym) in all_v43_tradeable_union().iter().enumerate() {
+        let tk = if *sym == "1000PEPEUSDT" {
             10_000
         } else {
             100_000
@@ -320,23 +318,23 @@ fn py_compute_shield_flags(sigmas: &[f64], release_bps: f64) -> Vec<u8> {
 }
 
 #[test]
-fn test_arm_matrix_11_arms_canonical_order_m1_m3_m4_and_m3_no_fortress() -> TestResult {
+fn test_arm_matrix_6_arms_canonical_order_m3_m5_m4_and_only_m4_fortress() -> TestResult {
     let reg = active_arm_registry();
     check(
-        ACTIVE_ARMS.len() == 11 && reg.len() == 11 && ArmId::ALL.len() == 11,
-        "expected exactly 11 arms",
+        ACTIVE_ARMS.len() == 6 && reg.len() == 6 && ArmId::ALL.len() == 6,
+        "expected exactly 6 arms",
     )?;
     let expected = [
-        (ArmId::M1Ref, "M1_REF", "M1_Ref", false),
-        (ArmId::M1CycleV1, "M1_CYCLE_V1", "M1_CycleV1", false),
-        (ArmId::M1CycleV2, "M1_CYCLE_V2", "M1_CycleV2", false),
-        (ArmId::M1FortressV3, "M1_FORTRESS_V3", "M1_FortressV3", true),
         (ArmId::M3Ref, "M3_REF", "M3_Ref", false),
-        (ArmId::M3CycleV1, "M3_CYCLE_V1", "M3_CycleV1", false),
         (ArmId::M3CycleV2, "M3_CYCLE_V2", "M3_CycleV2", false),
+        (ArmId::M5HeavyRef, "M5_HEAVY_REF", "M5_Heavy_Ref", false),
+        (
+            ArmId::M5HeavyCycleV2,
+            "M5_HEAVY_CYCLE_V2",
+            "M5_Heavy_CycleV2",
+            false,
+        ),
         (ArmId::M4Ref, "M4_REF", "M4_Ref", false),
-        (ArmId::M4CycleV1, "M4_CYCLE_V1", "M4_CycleV1", false),
-        (ArmId::M4CycleV2, "M4_CYCLE_V2", "M4_CycleV2", false),
         (ArmId::M4FortressV3, "M4_FORTRESS_V3", "M4_FortressV3", true),
     ];
     for (idx, &(id, name, vdir, exp_shield)) in expected.iter().enumerate() {
@@ -352,60 +350,47 @@ fn test_arm_matrix_11_arms_canonical_order_m1_m3_m4_and_m3_no_fortress() -> Test
                 && p.uses_storm_shield_a24() == exp_shield,
             &format!("canonical matrix mismatch at idx {idx}: {id:?}"),
         )?;
-        if id.as_str().starts_with("M3") {
+        if id.as_str().starts_with("M3") || id.as_str().starts_with("M5") {
             check(
                 !p.uses_storm_shield_a24()
                     && !name.contains("FORTRESS")
                     && !vdir.contains("Fortress"),
-                "SCAR-LOCK: 0 FortressV3 allowed in M3",
+                "SCAR-LOCK: 0 FortressV3 allowed in M3 or M5",
             )?;
         }
     }
 
-    for (f3, v1, exp_syms) in [
-        (
-            &M1_FORTRESS_V3_POLICY as &dyn ArmPolicy,
-            &M1_V1_POLICY as &dyn ArmPolicy,
-            &HIVOL_12[..],
-        ),
-        (
-            &M4_FORTRESS_V3_POLICY as &dyn ArmPolicy,
-            &M4_V1_POLICY as &dyn ArmPolicy,
-            &UNIVERSE_18[..],
-        ),
-    ] {
+    let f3: &dyn ArmPolicy = &M4_FORTRESS_V3_POLICY;
+    let v2: &dyn ArmPolicy = &M3_V2_POLICY;
+    check(
+        f3.allowed_symbols() == UNIVERSE_18
+            && f3.stub_hyper_cap_wop_scaled() == Some(HYPER1200_CAP_WOP_SCALED)
+            && f3.stub_hyper_cap_wop_scaled() == Some(120_000)
+            && f3.cycle_flush_variant() == Some(CycleFlushVariant::V2)
+            && f3.max_entry_sigma_60s_bps() == Some(120.0)
+            && !f3.uses_treasury_option_a_plus()
+            && f3.uses_surgical_pruning_v13()
+            && !f3.uses_emergency_pruning_2a_2b()
+            && f3.funding_indexed_tp()
+            && f3.cancel_resting_entry_on_close()
+            && (f3.min_entry_clip_ratio() - 0.50).abs() < 1e-12
+            && f3.uses_storm_shield_a24()
+            && !v2.uses_storm_shield_a24(),
+        "M4FortressV3 inheritance from CycleV2 + Hyper1200 + A2.4 failed",
+    )?;
+    for sigma in [15.0, 25.0, 90.0, 120.0, 125.0] {
+        let sig = sample_sig(UNIVERSE_18[0], 0.65, sigma);
         check(
-            f3.allowed_symbols() == exp_syms
-                && f3.allowed_symbols() == v1.allowed_symbols()
-                && f3.symbol_mask() == v1.symbol_mask()
-                && f3.stub_hyper_cap_wop_scaled() == Some(HYPER1200_CAP_WOP_SCALED)
-                && f3.stub_hyper_cap_wop_scaled() == Some(120_000)
-                && f3.cycle_flush_variant() == Some(CycleFlushVariant::V1)
-                && f3.max_entry_sigma_60s_bps() == Some(120.0)
-                && !f3.uses_treasury_option_a_plus()
-                && f3.uses_surgical_pruning_v13()
-                && !f3.uses_emergency_pruning_2a_2b()
-                && f3.funding_indexed_tp()
-                && f3.cancel_resting_entry_on_close()
-                && (f3.min_entry_clip_ratio() - 0.50).abs() < 1e-12
-                && f3.uses_storm_shield_a24()
-                && !v1.uses_storm_shield_a24(),
-            "FortressV3 1:1 inheritance from V1 + Hyper1200 + A2.4 failed",
+            f3.check_entry(&sig, 0, 0, false) == v2.check_entry(&sig, 0, 0, false)
+                && f3.check_entry(&sig, 3, 0, false) == v2.check_entry(&sig, 3, 0, false)
+                && f3.resolve_tp_bps(sigma, None) == v2.resolve_tp_bps(sigma, None)
+                && f3.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
+                    == v2.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0),
+            "M4FortressV3 domain hooks must match CycleV2 identically",
         )?;
-        for sigma in [15.0, 25.0, 90.0, 120.0, 125.0] {
-            let sig = sample_sig(exp_syms[0], 0.65, sigma);
-            check(
-                f3.check_entry(&sig, 0, 0, false) == v1.check_entry(&sig, 0, 0, false)
-                    && f3.check_entry(&sig, 3, 0, false) == v1.check_entry(&sig, 3, 0, false)
-                    && f3.resolve_tp_bps(sigma, None) == v1.resolve_tp_bps(sigma, None)
-                    && f3.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
-                        == v1.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0),
-                "FortressV3 domain hooks must match V1 identically",
-            )?;
-        }
     }
     check(
-        STANDARD_12.len() == 12 && HIVOL_12.len() == 12 && UNIVERSE_18.len() == 18,
+        M3_11.len() == 11 && M5_HEAVY_17.len() == 17 && UNIVERSE_18.len() == 18,
         "universe constants intact",
     )?;
     Ok(())
@@ -541,32 +526,32 @@ fn test_storm_shield_a24_hysteresis_exact_parity_72_to_40_zero_lookahead() -> Te
 }
 
 #[test]
-fn test_fortress_v3_parity_with_v1_when_calm_and_divergence_on_storm() -> TestResult {
-    // Part A: Calm parity across all 11 arms x 4 tiers
+fn test_fortress_v3_parity_with_v2_when_calm_and_divergence_on_storm() -> TestResult {
+    // Part A: Calm parity across all 6 arms x 4 tiers on M3_11 intersection
     let mut r_calm = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);
     seed_24_specs(&mut r_calm)?;
     let mut t = 10 * SEC;
     for _ in 0..3 {
-        t = push_long_tp_win(&mut r_calm, t, "ZETAUSDT", E8, 10_000, 5_000 * E8)?;
+        t = push_long_tp_win(&mut r_calm, t, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
         t = push_long_tp_win(&mut r_calm, t, "DOGEUSDT", E8, 10_000, 5_000 * E8)?;
     }
     let sum_calm = r_calm.finish(0)?;
     check(sum_calm.global_max_abs_drift_e8 == 0, "calm drift != 0")?;
     for tier in CapitalTier::ALL {
-        for (v1_id, f3_id) in [
-            (ArmId::M1CycleV1, ArmId::M1FortressV3),
-            (ArmId::M4CycleV1, ArmId::M4FortressV3),
+        for (v2_id, f3_id) in [
+            (ArmId::M3CycleV2, ArmId::M5HeavyCycleV2),
+            (ArmId::M3CycleV2, ArmId::M4FortressV3),
         ] {
             let a = sum_calm
                 .portfolios
                 .iter()
-                .find(|p| p.arm == v1_id && p.tier == tier)
-                .ok_or("missing V1")?;
+                .find(|p| p.arm == v2_id && p.tier == tier)
+                .ok_or("missing V2")?;
             let b = sum_calm
                 .portfolios
                 .iter()
                 .find(|p| p.arm == f3_id && p.tier == tier)
-                .ok_or("missing FortressV3")?;
+                .ok_or("missing FortressV3/M5V2")?;
             check(
                 a.wallet_e8 == b.wallet_e8
                     && a.equity_mtm_e8 == b.equity_mtm_e8
@@ -583,22 +568,17 @@ fn test_fortress_v3_parity_with_v1_when_calm_and_divergence_on_storm() -> TestRe
         }
     }
 
-    // Part B: Storm divergence on DOGEUSDT (sigma in [72, 120] bps -> V1 enters, FortressV3 vetoes cleanly)
+    // Part B: Storm divergence on DOGEUSDT (sigma in [72, 120] bps -> CycleV2 enters, M4FortressV3 vetoes cleanly)
     let dir = TempDirGuard::new("v42_f3_storm_div")?;
     let mut r_st = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![
-            &M1_V1_POLICY,
-            &M1_FORTRESS_V3_POLICY,
-            &M4_V1_POLICY,
-            &M4_FORTRESS_V3_POLICY,
-        ],
+        vec![&M3_V2_POLICY, &M5_HEAVY_V2_POLICY, &M4_FORTRESS_V3_POLICY],
         &[CapitalTier::tier2000()],
     );
     r_st.enable_vaults(&dir.0)?;
     seed_24_specs(&mut r_st)?;
-    let doge_si = all_v13_tradeable_union()
+    let doge_si = all_v43_tradeable_union()
         .iter()
         .position(|&s| s == "DOGEUSDT")
         .ok_or("missing DOGEUSDT")?
@@ -616,26 +596,26 @@ fn test_fortress_v3_parity_with_v1_when_calm_and_divergence_on_storm() -> TestRe
     let sum_st = r_st.finish(0)?;
     check(sum_st.global_max_abs_drift_e8 == 0, "storm drift != 0")?;
 
-    for (v1_id, f3_id, f3_dir) in [
-        (ArmId::M1CycleV1, ArmId::M1FortressV3, "M1_FortressV3"),
-        (ArmId::M4CycleV1, ArmId::M4FortressV3, "M4_FortressV3"),
+    for (v2_id, f3_id, f3_dir) in [
+        (ArmId::M3CycleV2, ArmId::M4FortressV3, "M4_FortressV3"),
+        (ArmId::M5HeavyCycleV2, ArmId::M4FortressV3, "M4_FortressV3"),
     ] {
-        let v1_s = sum_st
+        let v2_s = sum_st
             .portfolios
             .iter()
-            .find(|p| p.arm == v1_id)
-            .ok_or("missing V1 storm")?;
+            .find(|p| p.arm == v2_id)
+            .ok_or("missing V2 storm")?;
         let f3_s = sum_st
             .portfolios
             .iter()
             .find(|p| p.arm == f3_id)
             .ok_or("missing F3 storm")?;
         check(
-            v1_s.trades_closed >= 1
-                && v1_s.veto_breakdown.storm_shield == 0
+            v2_s.trades_closed >= 1
+                && v2_s.veto_breakdown.storm_shield == 0
                 && f3_s.trades_closed == 0
                 && f3_s.veto_breakdown.storm_shield >= 1,
-            &format!("storm divergence failed: v1={v1_s:?} f3={f3_s:?}"),
+            &format!("storm divergence failed: v2={v2_s:?} f3={f3_s:?}"),
         )?;
         let evs: Vec<VaultEventRecord> = read_jsonl(&dir.0.join(f3_dir).join("events.jsonl"))?;
         check(
@@ -661,14 +641,14 @@ fn test_fortress_v3_drain_only_preserves_open_exits_tp_hyper1200_and_cycle_flush
     let dir = TempDirGuard::new("v42_f3_drain_only")?;
     let tier = CapitalTier::tier100();
     let mut run =
-        AblationRunner::with_policies_and_tiers(0.0, 0, vec![&M1_FORTRESS_V3_POLICY], &[tier]);
+        AblationRunner::with_policies_and_tiers(0.0, 0, vec![&M4_FORTRESS_V3_POLICY], &[tier]);
     run.enable_vaults(&dir.0)?;
     seed_24_specs(&mut run)?;
 
     let t_anchor = 10 * SEC;
     let mut t = t_anchor;
-    for _ in 0..25 {
-        t = push_long_tp_win(&mut run, t, "ZETAUSDT", E8, 10_000, 5_000 * E8)?;
+    for _ in 0..40 {
+        t = push_long_tp_win(&mut run, t, "EDENUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     }
     // Open 3 positions BEFORE storm activation:
     // 1. DOGEUSDT (full fill -> will exit via TakeProfitSv during storm)
@@ -689,48 +669,48 @@ fn test_fortress_v3_drain_only_preserves_open_exits_tp_hyper1200_and_cycle_flush
         100_000,
         4_000_000,
     )?;
-    // 3. IOTXUSDT (mature red -40 bps -> will exit via CycleFlushV1 NET_50_50 during storm)
+    // 3. AVAXUSDT (mature red -40 bps -> will exit via CycleFlushV2 NET_50_50 during storm)
     t = open_long(
         &mut run,
         t_uni + 5 * SEC,
-        "IOTXUSDT",
+        "AVAXUSDT",
         100 * E8,
         100_000,
         30_000_000,
     )?;
     run.process_event(&ev_book(
         t + 2 * SEC,
-        "IOTXUSDT",
+        "AVAXUSDT",
         99 * E8 + 60_000_000,
         99 * E8 + 60_100_000,
         1_000 * E8,
         1_000 * E8,
     ))?;
 
-    // Activate StormShield A2.4 across DOGEUSDT, UNIUSDT, IOTXUSDT, and FILUSDT (~93 bps/min for 122 min)
+    // Activate StormShield A2.4 across DOGEUSDT, UNIUSDT, AVAXUSDT, and ENAUSDT (~93 bps/min for 122 min)
     t = inject_storm_minutes(
         &mut run,
         t + 5 * SEC,
         &[
             ("DOGEUSDT", 100 * E8, 10_000),
             ("UNIUSDT", 100 * E8, 100_000),
-            ("IOTXUSDT", 99 * E8 + 60_000_000, 100_000),
-            ("FILUSDT", 10 * E8, 100_000),
+            ("AVAXUSDT", 99 * E8 + 60_000_000, 100_000),
+            ("ENAUSDT", 10 * E8, 100_000),
         ],
         122,
     )?;
-    // Re-anchor IOTXUSDT at -40 bps (99.60) and UNIUSDT at $97.30 (Hyper1200 <= $0.12)
+    // Re-anchor AVAXUSDT at -40 bps (99.60) and UNIUSDT at $97.30 (Hyper1200 <= $0.12)
     run.process_event(&ev_book(
         t + SEC,
-        "IOTXUSDT",
+        "AVAXUSDT",
         99 * E8 + 60_000_000,
         99 * E8 + 60_100_000,
         1_000 * E8,
         1_000 * E8,
     ))?;
 
-    // 0. Probe new entry on shielded FILUSDT during active storm -> must be vetoed by StormShield!
-    let _ = push_long_tp_win(&mut run, t + 5 * SEC, "FILUSDT", 10 * E8, 100_000, 500 * E8)?;
+    // 0. Probe new entry on shielded ENAUSDT during active storm -> must be vetoed by StormShield!
+    let _ = push_long_tp_win(&mut run, t + 5 * SEC, "ENAUSDT", 10 * E8, 100_000, 500 * E8)?;
 
     // 1. Trigger TakeProfitSv on open DOGEUSDT while shield is active
     let doge_tp = 100 * E8 + 17_000_000;
@@ -770,11 +750,11 @@ fn test_fortress_v3_drain_only_preserves_open_exits_tp_hyper1200_and_cycle_flush
         1_000 * E8,
     ))?;
 
-    // 3. Cross 24h boundary -> triggers CycleFlushV1 on mature red IOTXUSDT + NET_50_50 vault transfer!
+    // 3. Cross 24h boundary -> triggers CycleFlushV2 on mature red AVAXUSDT + NET_50_50 vault transfer!
     let t24 = (t_anchor + HOUR_24 + 5 * SEC).max(t_evict + 70 * SEC);
     run.process_event(&ev_book(
         t24,
-        "IOTXUSDT",
+        "AVAXUSDT",
         99 * E8 + 60_000_000,
         99 * E8 + 60_100_000,
         1_000 * E8,
@@ -782,9 +762,9 @@ fn test_fortress_v3_drain_only_preserves_open_exits_tp_hyper1200_and_cycle_flush
     ))?;
     run.process_event(&ev_book(
         t24 + SEC,
-        "ZETAUSDT",
-        E8,
-        E8 + 10_000,
+        "EDENUSDT",
+        100 * E8,
+        100 * E8 + 100_000,
         1_000 * E8,
         1_000 * E8,
     ))?;
@@ -792,10 +772,10 @@ fn test_fortress_v3_drain_only_preserves_open_exits_tp_hyper1200_and_cycle_flush
     let sum = run.finish(0)?;
     check(
         sum.global_max_abs_drift_e8 == 0 && sum.portfolios[0].veto_breakdown.storm_shield >= 1,
-        "drain-only drift != 0 or missing StormShield veto on FILUSDT",
+        "drain-only drift != 0 or missing StormShield veto on ENAUSDT",
     )?;
-    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M1_FortressV3/trades.jsonl"))?;
-    let evs = fs::read_to_string(dir.0.join("M1_FortressV3/events.jsonl"))?;
+    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M4_FortressV3/trades.jsonl"))?;
+    let evs = fs::read_to_string(dir.0.join("M4_FortressV3/events.jsonl"))?;
     check(
         trades
             .iter()
@@ -805,8 +785,8 @@ fn test_fortress_v3_drain_only_preserves_open_exits_tp_hyper1200_and_cycle_flush
                 .any(|tr| tr.symbol == "UNIUSDT" && tr.exit_reason == ExitReason::PruneAntiStub)
             && trades
                 .iter()
-                .any(|tr| tr.symbol == "IOTXUSDT" && tr.exit_reason == ExitReason::CycleFlushV1)
-            && !trades.iter().any(|tr| tr.symbol == "FILUSDT")
+                .any(|tr| tr.symbol == "AVAXUSDT" && tr.exit_reason == ExitReason::CycleFlushV2)
+            && !trades.iter().any(|tr| tr.symbol == "ENAUSDT")
             && trades.iter().all(|tr| tr.drift_e8 == 0),
         &format!("drain-only exit preservation failed: {trades:?}"),
     )?;
@@ -825,57 +805,55 @@ fn test_fortress_v3_drain_only_preserves_open_exits_tp_hyper1200_and_cycle_flush
 }
 
 #[test]
-fn test_m_cum_329_t_crit_41705_and_12_causal_differentials() -> TestResult {
-    check(M_CUM_REF == 329, "M_CUM_REF must equal 329")?;
+fn test_m_cum_334_t_crit_41739_and_7_causal_differentials() -> TestResult {
+    check(M_CUM_REF == 334, "M_CUM_REF must equal 334")?;
     let tc = t_crit_holm(M_CUM_REF)?;
     check(
-        (tc - 4.1705).abs() < 0.0002,
-        &format!("t_crit_holm(329) mismatch: {tc}"),
+        (tc - 4.1739).abs() < 0.0002,
+        &format!("t_crit_holm(334) mismatch: {tc}"),
     )?;
 
     let mut run = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);
     seed_24_specs(&mut run)?;
     let mut t = 10 * SEC;
-    for sym in ["SOLUSDT", "ZETAUSDT", "AAVEUSDT"] {
-        let tk = if sym == "ZETAUSDT" { 10_000 } else { 100_000 };
-        t = push_long_tp_win(&mut run, t, sym, 10 * E8, tk, 500 * E8)?;
+    for sym in ["SOLUSDT", "LTCUSDT", "EDENUSDT"] {
+        t = push_long_tp_win(&mut run, t, sym, 10 * E8, 100_000, 500 * E8)?;
     }
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 329
-            && summary.portfolios.len() == 44
+        summary.m_cum_ref == 334
+            && summary.portfolios.len() == 24
             && summary.global_max_abs_drift_e8 == 0,
-        "summary 11x4 header mismatch",
+        "summary 6x4 header mismatch",
     )?;
     let diffs = [
-        (ArmId::M1CycleV1, ArmId::M1Ref, &summary.m1_v1_minus_m1_ref),
-        (ArmId::M1CycleV2, ArmId::M1Ref, &summary.m1_v2_minus_m1_ref),
-        (
-            ArmId::M1FortressV3,
-            ArmId::M1Ref,
-            &summary.m1_fortress_v3_minus_m1_ref,
-        ),
-        (
-            ArmId::M1FortressV3,
-            ArmId::M1CycleV1,
-            &summary.m1_fortress_v3_minus_m1_v1,
-        ),
-        (ArmId::M3CycleV1, ArmId::M3Ref, &summary.m3_v1_minus_m3_ref),
         (ArmId::M3CycleV2, ArmId::M3Ref, &summary.m3_v2_minus_m3_ref),
-        (ArmId::M4CycleV1, ArmId::M4Ref, &summary.m4_v1_minus_m4_ref),
-        (ArmId::M4CycleV2, ArmId::M4Ref, &summary.m4_v2_minus_m4_ref),
+        (
+            ArmId::M5HeavyCycleV2,
+            ArmId::M5HeavyRef,
+            &summary.m5_heavy_v2_minus_m5_heavy_ref,
+        ),
+        (
+            ArmId::M5HeavyCycleV2,
+            ArmId::M3CycleV2,
+            &summary.m5_heavy_v2_minus_m3_v2,
+        ),
+        (
+            ArmId::M5HeavyRef,
+            ArmId::M3Ref,
+            &summary.m5_heavy_ref_minus_m3_ref,
+        ),
         (
             ArmId::M4FortressV3,
             ArmId::M4Ref,
             &summary.m4_fortress_v3_minus_m4_ref,
         ),
+        (ArmId::M4Ref, ArmId::M3Ref, &summary.m4_ref_minus_m3_ref),
         (
             ArmId::M4FortressV3,
-            ArmId::M4CycleV1,
-            &summary.m4_fortress_v3_minus_m4_v1,
+            ArmId::M3CycleV2,
+            &summary.m4_fortress_v3_minus_m3_v2,
         ),
-        (ArmId::M1Ref, ArmId::M3Ref, &summary.m1_ref_minus_m3_ref),
-        (ArmId::M4Ref, ArmId::M3Ref, &summary.m4_ref_minus_m3_ref),
     ];
     for (arm_a, arm_b, dvec) in diffs {
         check(dvec.len() == 4, "each differential must cover 4 tiers")?;
@@ -903,17 +881,17 @@ fn test_m_cum_329_t_crit_41705_and_12_causal_differentials() -> TestResult {
 }
 
 #[test]
-fn test_full_e2e_11_arms_44_portfolios_zero_drift() -> TestResult {
-    let dir = TempDirGuard::new("v42_f3_e2e_11x4")?;
+fn test_full_e2e_6_arms_24_portfolios_zero_drift() -> TestResult {
+    let dir = TempDirGuard::new("v43_f3_e2e_6x4")?;
     let tape_p = dir.0.join("tape.ndjson");
     let pulses_p = dir.0.join("pulses.jsonl");
     let sum_p = dir.0.join("summary.json");
     let vault_dir = dir.0.join("vaults");
 
-    let union = all_v13_tradeable_union();
+    let union = all_v43_tradeable_union();
     let mut evs = vec![ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000)];
     for (i, s) in union.iter().enumerate() {
-        let tk = if *s == "ZETAUSDT" || *s == "1000PEPEUSDT" {
+        let tk = if *s == "1000PEPEUSDT" {
             10_000
         } else {
             100_000
@@ -947,7 +925,7 @@ fn test_full_e2e_11_arms_44_portfolios_zero_drift() -> TestResult {
         ));
     }
     let mut t = 5 * SEC;
-    for sym in ["SOLUSDT", "ZETAUSDT", "AAVEUSDT"] {
+    for sym in ["SOLUSDT", "LTCUSDT", "EDENUSDT"] {
         let (px, tk) = (100 * E8, 10_000);
         let (jump, obump, tp_px) = (px / 500, px / 250, px + (px * 17) / 10_000);
         evs.extend([
@@ -1031,18 +1009,18 @@ fn test_full_e2e_11_arms_44_portfolios_zero_drift() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_txt)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_txt)?;
     check(
-        sum.m_cum_ref == 329
-            && sum.portfolios.len() == 44
+        sum.m_cum_ref == 334
+            && sum.portfolios.len() == 24
             && sum.global_max_abs_drift_e8 == 0
-            && sum_all.arm_vaults.len() == 11
-            && latest.snapshots.len() == 44
+            && sum_all.arm_vaults.len() == 6
+            && latest.snapshots.len() == 24
             && latest.global_max_abs_drift_e8 == 0,
-        "11x4 summary / summary_all / latest_state count or drift failed",
+        "6x4 summary / summary_all / latest_state count or drift failed",
     )?;
     let got_arms: Vec<ArmId> = sum.portfolios.iter().step_by(4).map(|p| p.arm).collect();
     check(
         got_arms == ArmId::ALL,
-        "portfolio ordering must follow canonical M1 -> M3 -> M4 order",
+        "portfolio ordering must follow canonical M3 -> M5 -> M4 order",
     )?;
     check(
         !vault_dir.join("M3_FortressV3").exists(),

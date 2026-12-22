@@ -118,7 +118,7 @@ impl ArmRuntime {
         let prev = self.ledger.realized_net_e8()?;
         let mut res = self.ledger.check_isolated_liquidation(s, px, ts_ns)?;
         if let Some(ref mut rec) = res {
-            rec.record.exit_snap = capture_exit_micro_snap(st, ts_ns);
+            rec.record.exit_snap = capture_exit_micro_snap(st, rec.record.side, ts_ns);
         }
         let ex = res.as_ref().map(|r| (s, r.reason, true));
         on_ledger_fill(self.cycle_flush.as_mut(), &self.ledger, prev, ex)?;
@@ -184,7 +184,9 @@ impl ArmRuntime {
                     }
                     let sync = !self.pruning.is_evicting(s) && !self.is_flushing(s);
                     if let Some(mut rec) = res {
-                        rec.record.exit_snap = capture_exit_micro_snap(st_s, t);
+                        rec.record.exit_snap = capture_exit_micro_snap(st_s, rec.record.side, t);
+                        rec.record.exit_queue_wait_ms =
+                            resolve_exit_queue_wait_ms(r, tk, f.queue_wait_ms);
                         self.on_closed(s, rec, ts, out);
                     } else if let Some(p) = self.ledger.positions.get(s).filter(|_| sync) {
                         let rt = (&mut self.fifo, &mut self.green_tp, &mut self.forensics);

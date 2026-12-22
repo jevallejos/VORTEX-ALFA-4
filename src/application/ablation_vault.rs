@@ -171,14 +171,18 @@ impl AblationVaultHub {
                     write_slot(avs, syms, &ev, ts.max(ev.close_ts_ns), false)?;
                 }
             }
-            if r.arm == ArmId::M4FortressV3 && r.tier == CapitalTier::tier100() {
+            if r.tier == CapitalTier::tier100() {
                 if let Some(si) = rsi {
                     let a8 = u8::try_from(ai).map_err(|_| BAD_IDX)?;
                     let (ts, px) = (f.close_ts_ns, r.markout_ref_px_e8());
-                    if let Some(ev) =
-                        self.bg01
-                            .push_tp((a8, si), tid, r.side, ts, px, r.tp_diag.tp_target_bps)
-                    {
+                    if let Some(ev) = self.bg01.push_tp(
+                        (a8, si),
+                        tid,
+                        r.side,
+                        ts,
+                        (r.entry_px_e8, px),
+                        r.tp_diag.tp_target_bps,
+                    ) {
                         let (avs, syms) = (&mut self.arm_vaults, &self.spec_syms);
                         write_bg01_slot(avs, syms, &ev, ts.max(ev.close_ts_ns), true)?;
                     }
@@ -190,7 +194,14 @@ impl AblationVaultHub {
     pub fn on_book_l2(&mut self, si: usize, bid: (i64, i64), ask: (i64, i64)) {
         self.market_1m.on_book_l2(si, bid, ask);
     }
-    pub fn on_book_mid(&mut self, si: usize, mid_e8: i64, now_ns: i64) -> Res {
+    pub fn on_book_bbo_l5(
+        &mut self,
+        si: usize,
+        bbo: (i64, i64),
+        mid_e8: i64,
+        l5_e8: (i128, i128),
+        now_ns: i64,
+    ) -> Res {
         for v in &mut self.arm_vaults {
             if v.mask.contains(si) {
                 for ev in v.markouts.on_book_mid(si, mid_e8, now_ns) {
@@ -204,10 +215,14 @@ impl AblationVaultHub {
                 write_slot(avs, syms, s, ts, ok)
             })?;
         }
-        self.bg01.on_book_mid(si, mid_e8, now_ns, |s, ts, eof| {
-            write_bg01_slot(avs, syms, s, ts, eof)
-        })?;
+        self.bg01
+            .on_book_bbo_l5(si, bbo, mid_e8, l5_e8, now_ns, |s, ts, eof| {
+                write_bg01_slot(avs, syms, s, ts, eof)
+            })?;
         Ok(())
+    }
+    pub fn on_book_mid(&mut self, si: usize, mid_e8: i64, now_ns: i64) -> Res {
+        self.on_book_bbo_l5(si, (0, 0), mid_e8, (0, 0), now_ns)
     }
     pub(super) fn log_ev(&mut self, ai: usize, ts: i64, ev: &VaultEventRecord, ctx: &str) -> Res {
         self.observe_event_ts(ts);

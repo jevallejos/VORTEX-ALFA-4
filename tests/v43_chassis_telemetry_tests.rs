@@ -23,14 +23,12 @@ use vortex_alfa::application::ablation_v43_sensors::{
     TpCeilingDiag,
 };
 use vortex_alfa::application::ablation_vault_types::{VaultEventRecord, VaultTradeRecord};
-use vortex_alfa::domain::arms::fortress_v3_variants::{
-    M1_FORTRESS_V3_POLICY, M4_FORTRESS_V3_POLICY,
-};
-use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
-use vortex_alfa::domain::arms::m4_cycle_variants::M4_V1_POLICY;
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
 use vortex_alfa::domain::arms::m4_m2_steroids_18::M4_POLICY;
+use vortex_alfa::domain::arms::m5_heavy_variants::{M5_HEAVY_REF_POLICY, M5_HEAVY_V2_POLICY};
 use vortex_alfa::domain::arms::policy_for;
-use vortex_alfa::domain::arms::universes::{all_v13_tradeable_union, ORACLE_SYMBOL};
+use vortex_alfa::domain::arms::universes::{all_v43_tradeable_union, ORACLE_SYMBOL};
 use vortex_alfa::domain::signals::ablation_types::{ArmId, CapitalTier, ExitReason, LiveEvent};
 use vortex_alfa::domain::types::{Side, SCALE_E8};
 
@@ -151,7 +149,7 @@ fn ev_funding(
 }
 
 fn sym_tick(sym: &str) -> i64 {
-    if sym == "ZETAUSDT" || sym == "1000PEPEUSDT" {
+    if sym == "1000PEPEUSDT" {
         10_000
     } else {
         100_000
@@ -160,7 +158,7 @@ fn sym_tick(sym: &str) -> i64 {
 
 fn seed_24_specs(run: &mut AblationRunner) -> TestResult {
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
-    for (idx, sym) in all_v13_tradeable_union().iter().enumerate() {
+    for (idx, sym) in all_v43_tradeable_union().iter().enumerate() {
         run.process_event(&ev_spec((idx as i64) + 2, sym, sym_tick(sym), 1_000_000))?;
     }
     run.process_event(&ev_obbo(100, ORACLE_SYMBOL, 50_000 * E8, 50_001 * E8))?;
@@ -317,14 +315,14 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
     const _: () = assert!(size_of::<EntryMicroSnap>() == 32);
     const _: () = assert!(size_of::<QueueFillRealism>() == 12);
     const _: () = assert!(size_of::<TradeTrajectory5>() <= 64);
-    const _: () = assert!(size_of::<ExitMicroSnap>() == 16);
+    const _: () = assert!(size_of::<ExitMicroSnap>() == 48);
     const _: () = assert!(size_of::<TpCeilingDiag>() <= 16);
     const _: () = assert!(size_of::<TpCeilingDiag>() == 12);
     const _: () = assert!(size_of::<FlightSample1s>() <= 96);
     const _: () = assert!(size_of::<FlightSample1s>() == 72);
-    const _: () = assert!(size_of::<Bg01Slot>() == 64);
-    const _: () = assert!(size_of::<[Bg01Slot; BG01_RING_CAP]>() == 8192);
-    const _: () = assert!(size_of::<[Bg01Slot; BG01_RING_CAP]>() <= 12288);
+    const _: () = assert!(size_of::<Bg01Slot>() == 128);
+    const _: () = assert!(size_of::<[Bg01Slot; BG01_RING_CAP]>() == 16_384);
+    const _: () = assert!(size_of::<[Bg01Slot; BG01_RING_CAP]>() <= 20_480);
 
     check(
         size_of::<MarketBar1mSlot>() == 240 && size_of::<MarketBar1mSlot>() <= 256,
@@ -343,7 +341,7 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
         &format!("TradeTrajectory5 size {}", size_of::<TradeTrajectory5>()),
     )?;
     check(
-        size_of::<ExitMicroSnap>() == 16,
+        size_of::<ExitMicroSnap>() == 48,
         &format!("ExitMicroSnap size {}", size_of::<ExitMicroSnap>()),
     )?;
     check(
@@ -355,7 +353,7 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
         &format!("FlightSample1s size {}", size_of::<FlightSample1s>()),
     )?;
     check(
-        size_of::<Bg01Slot>() == 64 && BG01_RING_CAP == 128,
+        size_of::<Bg01Slot>() == 128 && BG01_RING_CAP == 128,
         &format!(
             "Bg01Slot size {} cap {}",
             size_of::<Bg01Slot>(),
@@ -363,7 +361,7 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
         ),
     )?;
     check(
-        size_of::<[Bg01Slot; 128]>() == 8192 && size_of::<[Bg01Slot; 128]>() <= 12288,
+        size_of::<[Bg01Slot; 128]>() == 16_384 && size_of::<[Bg01Slot; 128]>() <= 20_480,
         &format!("[Bg01Slot; 128] size {}", size_of::<[Bg01Slot; 128]>()),
     )?;
 
@@ -388,14 +386,14 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
     runner.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
     let summary = runner.finish(0)?;
     check(
-        summary.portfolios.len() == 44 && summary.global_max_abs_drift_e8 == 0,
+        summary.portfolios.len() == 24 && summary.global_max_abs_drift_e8 == 0,
         "AblationRunner::new(0.0, u64::MAX) summary mismatch",
     )?;
     Ok(())
 }
 
 fn build_rich_24_symbol_parity_stream() -> Vec<LiveEvent> {
-    let union = all_v13_tradeable_union();
+    let union = all_v43_tradeable_union();
     let mut evs = vec![ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000)];
     for (idx, &sym) in union.iter().enumerate() {
         evs.push(ev_spec((idx as i64) + 2, sym, sym_tick(sym), 1_000_000));
@@ -509,10 +507,10 @@ fn build_rich_24_symbol_parity_stream() -> Vec<LiveEvent> {
         ),
     ]);
 
-    // 2. SOLUSDT (M3/M4) & ZETAUSDT (M1): Short with partial fills -> TakeProfitSv win
+    // 2. SOLUSDT (M3/M5/M4) & LTCUSDT (M5Heavy): Short with partial fills -> TakeProfitSv win
     t += 70 * SEC;
     let tp_short = px - (px * 18) / 10_000;
-    for (sym, tk) in [("SOLUSDT", 100_000), ("ZETAUSDT", 10_000)] {
+    for (sym, tk) in [("SOLUSDT", 100_000), ("LTCUSDT", 100_000)] {
         let te = push_open_partial(
             &mut evs,
             t,
@@ -537,12 +535,12 @@ fn build_rich_24_symbol_parity_stream() -> Vec<LiveEvent> {
         t = te + 10 * SEC;
     }
 
-    // 3. ADAUSDT (M3/M4), AAVEUSDT (M4), IOTXUSDT (M1): open Long/Short + funding -> EOF closes
+    // 3. ADAUSDT (M3/M5/M4), AAVEUSDT (M5/M4), INJUSDT (M5): open Long/Short + funding -> EOF closes
     t += 65 * SEC;
     for (sym, sd) in [
         ("ADAUSDT", Side::Long),
         ("AAVEUSDT", Side::Short),
-        ("IOTXUSDT", Side::Long),
+        ("INJUSDT", Side::Long),
     ] {
         let te = push_open_partial(&mut evs, t, sym, sd, px, 100_000, 5_000 * E8, 0);
         evs.push(ev_funding(te + 2 * SEC, sym, -0.00015, px, px, true));
@@ -616,16 +614,16 @@ fn test_strategy_invariance_11x4_zero_drift_exact_parity() -> TestResult {
     )?;
     check(
         sum_a.m_cum_ref == M_CUM_REF
-            && M_CUM_REF == 329
-            && sum_b.m_cum_ref == 329
-            && sum_c.m_cum_ref == 329
+            && M_CUM_REF == 334
+            && sum_b.m_cum_ref == 334
+            && sum_c.m_cum_ref == 334
             && sum_a.global_max_abs_drift_e8 == 0
             && sum_b.global_max_abs_drift_e8 == 0
             && sum_c.global_max_abs_drift_e8 == 0
-            && sum_a.portfolios.len() == 44
-            && sum_b.portfolios.len() == 44
-            && sum_c.portfolios.len() == 44,
-        "44 portfolios / m_cum_ref==329 / zero drift invariant failed",
+            && sum_a.portfolios.len() == 24
+            && sum_b.portfolios.len() == 24
+            && sum_c.portfolios.len() == 24,
+        "24 portfolios / m_cum_ref==334 / zero drift invariant failed",
     )?;
 
     for ((pa, pb), pc) in sum_a
@@ -1001,32 +999,32 @@ fn test_eng01_and_bv04_flight_recorder_per_tier_dedup_trade_id_fast_dd_500bp_zer
         "FlightRecorder per-tier dedup mismatch",
     )?;
 
-    // Part B (E2E): M1_V1_POLICY with [Tier100, Tier200] -> fast_dd_500bp + near_liq_10pct + isolated_liquidation
+    // Part B (E2E): M3_V2_POLICY with [Tier100, Tier200] -> fast_dd_500bp + near_liq_10pct + isolated_liquidation
     let dir_b = TempDirGuard::new("v43_flight_fastdd")?;
     let mut run_b = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY],
+        vec![&M3_V2_POLICY],
         &[CapitalTier::tier100(), CapitalTier::tier200()],
     );
     run_b.enable_vaults(&dir_b.0)?;
     seed_24_specs(&mut run_b)?;
 
     let px = 100 * E8;
-    let tick = 10_000;
-    let (_, t_entry) = open_long(&mut run_b, 10 * SEC, "ZETAUSDT", px, tick, 5_000 * E8)?;
+    let tick = 100_000;
+    let (_, t_entry) = open_long(&mut run_b, 10 * SEC, "SOLUSDT", px, tick, 5_000 * E8)?;
 
     let step_dd = |r: &mut AblationRunner, t_ev: i64, drop_px: i64| -> TestResult {
         r.process_event(&ev_trade(
             t_ev - 200 * MS,
-            "ZETAUSDT",
+            "SOLUSDT",
             Side::Short,
             drop_px,
             2 * E8,
         ))?;
         r.process_event(&ev_book(
             t_ev,
-            "ZETAUSDT",
+            "SOLUSDT",
             drop_px,
             drop_px + tick,
             5 * E8,
@@ -1042,9 +1040,9 @@ fn test_eng01_and_bv04_flight_recorder_per_tier_dedup_trade_id_fast_dd_500bp_zer
     check(sum_b.global_max_abs_drift_e8 == 0, "Part B drift != 0")?;
 
     let trades_b: Vec<VaultTradeRecord> =
-        read_jsonl(&dir_b.0.join("M1_CycleV1").join("trades.jsonl"))?;
+        read_jsonl(&dir_b.0.join("M3_CycleV2").join("trades.jsonl"))?;
     let evs_b: Vec<VaultEventRecord> =
-        read_jsonl(&dir_b.0.join("M1_CycleV1").join("events.jsonl"))?;
+        read_jsonl(&dir_b.0.join("M3_CycleV2").join("events.jsonl"))?;
 
     let bbs: Vec<&FlightBlackboxRecord> = evs_b
         .iter()
@@ -1113,15 +1111,15 @@ fn test_eng01_and_bv04_flight_recorder_per_tier_dedup_trade_id_fast_dd_500bp_zer
     let mut run_c = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY],
+        vec![&M3_V2_POLICY],
         &[CapitalTier::tier100()],
     );
     run_c.enable_vaults(&dir_c.0)?;
     seed_24_specs(&mut run_c)?;
-    let (_, t_c) = open_long(&mut run_c, 10 * SEC, "ZETAUSDT", px, tick, 5_000 * E8)?;
+    let (_, t_c) = open_long(&mut run_c, 10 * SEC, "SOLUSDT", px, tick, 5_000 * E8)?;
     run_c.process_event(&ev_book(
         t_c + 605 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         94 * E8 + 50_000_000,
         94 * E8 + 50_000_000 + tick,
         5 * E8,
@@ -1130,9 +1128,9 @@ fn test_eng01_and_bv04_flight_recorder_per_tier_dedup_trade_id_fast_dd_500bp_zer
     run_c.finish(0)?;
 
     let trades_c: Vec<VaultTradeRecord> =
-        read_jsonl(&dir_c.0.join("M1_CycleV1").join("trades.jsonl"))?;
+        read_jsonl(&dir_c.0.join("M3_CycleV2").join("trades.jsonl"))?;
     let evs_c: Vec<VaultEventRecord> =
-        read_jsonl(&dir_c.0.join("M1_CycleV1").join("events.jsonl"))?;
+        read_jsonl(&dir_c.0.join("M3_CycleV2").join("events.jsonl"))?;
     check(
         trades_c.len() == 1 && trades_c[0].sec_to_mae_500_bp.is_some_and(|s| s > 600),
         &format!("expected sec_to_mae_500_bp > 600, got {:?}", trades_c),
@@ -1562,8 +1560,9 @@ fn test_bg01_post_tp_first_hit_60s_only_m4f3_tier100_plus20_minus10_timeout_unde
         0.0,
         60,
         vec![
-            &M1_FORTRESS_V3_POLICY,
-            &M4_V1_POLICY,
+            &M3_V2_POLICY,
+            &M5_HEAVY_REF_POLICY,
+            &M5_HEAVY_V2_POLICY,
             &M4_FORTRESS_V3_POLICY,
         ],
         &[CapitalTier::tier100(), CapitalTier::tier200()],
@@ -1588,20 +1587,8 @@ fn test_bg01_post_tp_first_hit_60s_only_m4f3_tier100_plus20_minus10_timeout_unde
             Ok(())
         };
 
-    // Also close 1 TakeProfitSv on ZETAUSDT (M1_FortressV3 only) to prove M1_FortressV3 emits 0 BG01 events
-    let (tz_end, _) = open_long(&mut run, 10 * SEC, "ZETAUSDT", px, 10_000, 5_000 * E8)?;
-    let tz_close = close_long_tp(&mut run, tz_end + 2 * SEC, "ZETAUSDT", tp_px, 10_000)?;
-    send_mid(&mut run, tz_close + 61 * SEC, "ZETAUSDT", 10_000, 25.0)?;
-
     // 1. SOLUSDT: +5bp@5s, +22bp@12s (Plus20 @ 12000ms), +10bp@15s, -15bp@30s, +8bp@60s
-    let (t1_end, _) = open_long(
-        &mut run,
-        tz_close + 70 * SEC,
-        "SOLUSDT",
-        px,
-        tick,
-        5_000 * E8,
-    )?;
+    let (t1_end, _) = open_long(&mut run, 10 * SEC, "SOLUSDT", px, tick, 5_000 * E8)?;
     let t1_close = close_long_tp(&mut run, t1_end + 2 * SEC, "SOLUSDT", tp_px, tick)?;
     for (dt_s, bps) in [(5, 5.0), (12, 22.0), (15, 10.0), (30, -15.0), (60, 8.0)] {
         send_mid(&mut run, t1_close + dt_s * SEC, "SOLUSDT", tick, bps)?;
@@ -1650,7 +1637,12 @@ fn test_bg01_post_tp_first_hit_60s_only_m4f3_tier100_plus20_minus10_timeout_unde
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "BG01 drift != 0")?;
 
-    for arm in [ArmId::M1FortressV3, ArmId::M4CycleV1, ArmId::M4FortressV3] {
+    for arm in [
+        ArmId::M3CycleV2,
+        ArmId::M5HeavyRef,
+        ArmId::M5HeavyCycleV2,
+        ArmId::M4FortressV3,
+    ] {
         let path = dir
             .0
             .join(policy_for(arm).vault_dir_name())
@@ -1668,12 +1660,10 @@ fn test_bg01_post_tp_first_hit_60s_only_m4f3_tier100_plus20_minus10_timeout_unde
             .iter()
             .filter(|v| v["event_type"].as_str() == Some("post_tp_first_hit_60s"))
             .count();
-        if arm != ArmId::M4FortressV3 {
-            check(
-                bg_cnt == 0,
-                &format!("{arm:?} must emit 0 post_tp_first_hit_60s events, got {bg_cnt}"),
-            )?;
-        }
+        check(
+            bg_cnt == 4,
+            &format!("{arm:?} must emit 4 Tier100 post_tp_first_hit_60s events, got {bg_cnt}"),
+        )?;
     }
 
     let m4f3_evs: Vec<VaultEventRecord> =

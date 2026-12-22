@@ -10,12 +10,12 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import (
-    E8, M_CUM_V4, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
-    arm_badge_label, is_fortress_arm, universe_for_arm, vault_dir_for_arm,
+    ARM_META, E8, M_CUM_V4, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
 )
 from .klines_cache import KlinesCache
 from .ui_matrix import render_matrix_html
 from .ui_templates import render_dashboard_html, render_legacy_html
+from .vault_history import arm_badge_any, is_fortress_any, sort_arms_canonical, synth_arm_meta, universe_any
 from .vault_store import VaultObservatoryStore
 
 _TIER_META_MAP = {t: (lbl, usd) for t, lbl, usd in V4_TIERS}
@@ -58,17 +58,18 @@ def _status_disk_sig(store: Any) -> tuple[tuple[int, int], ...]:
     return (_file_sig(getattr(store, "summary_path", None)), _file_sig(getattr(store, "events_path", None)))
 
 
-def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
-    """Return status payload enriched with V4.2.1/V4.3 UI/API aliases and dynamic NxT heatmap without mutating input."""
+def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
+    """Return status payload enriched with V4.3 UI/API aliases and dynamic NxT heatmap without mutating input."""
     out = dict(raw)
     ports: list[dict[str, Any]] = []
+    meta_for = lambda arm: (ARM_META[arm] if arm in ARM_META else synth_arm_meta(arm, store.vault_dir_for(arm) if store is not None else ""))
     for p in raw.get("portfolios") or ():
         row = dict(p)
         arm = str(row.get("arm") or "")
         if arm:
-            row.setdefault("vault_dir", vault_dir_for_arm(arm))
-            row.setdefault("is_fortress", is_fortress_arm(arm))
-            row.setdefault("arm_badge", arm_badge_label(arm))
+            row.setdefault("vault_dir", meta_for(arm)[0])
+            row.setdefault("is_fortress", is_fortress_any(arm))
+            row.setdefault("arm_badge", arm_badge_any(arm))
         row.setdefault("e_total_mtm_usd", row.get("equity_mtm_usd", 0.0))
         row.setdefault("e_mtm_pct_w0", row.get("mtm_pct", 0.0))
         row.setdefault("realized_net_usd", row.get("net_usd", 0.0))
@@ -83,14 +84,13 @@ def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
         row.setdefault("active_slots", act_l + act_s)
         ports.append(row)
 
+    active_order = [a for a, *_ in V4_ARMS]
     raw_active_arms = raw.get("active_arms")
     if raw_active_arms:
-        arm_set = set(raw_active_arms)
-        active_arms = [a for a, *_ in V4_ARMS if a in arm_set] or [a for a, *_ in V4_ARMS]
+        active_arms = sort_arms_canonical(set(raw_active_arms), active_order)
     else:
         present = {str(p.get("arm") or "") for p in ports if p.get("arm")}
-        active_arms = [a for a, *_ in V4_ARMS if a in present] or [a for a, *_ in V4_ARMS]
-    active_arms_set = set(active_arms)
+        active_arms = sort_arms_canonical(present, active_order) if present else active_order
 
     active_set = set(raw.get("active_tiers") or V4_DEFAULT_TIERS)
     active_tiers = [t for t, _, _ in V4_TIERS if t in active_set] or list(V4_DEFAULT_TIERS)
@@ -99,7 +99,11 @@ def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
     ts_cands.extend(int(v.get("latest_ts_ns") or 0) for v in (raw.get("vaults_health") or ()))
 
     heatmap: list[dict[str, Any]] = []
-    for arm, vdir, short, label, _, _, cyc_var in [row for row in V4_ARMS if row[0] in active_arms_set]:
+    arms_meta: list[dict[str, Any]] = []
+    for arm in active_arms:
+        vdir, short, label, tr_on, univ_name, cyc_var = meta_for(arm)
+        is_fort = is_fortress_any(arm)
+        badge = arm_badge_any(arm)
         cells = []
         for tier in active_tiers:
             _, usd = _TIER_META_MAP[tier]
@@ -129,13 +133,19 @@ def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
                 "cycles_completed": int(p.get("cycles_completed", 0)),
                 "vol_cap_vetoes": int(p.get("vol_cap_vetoes", 0)),
                 "storm_shield_vetoes": int(p.get("storm_shield_vetoes", 0)),
-                "is_fortress": is_fortress_arm(arm),
-                "arm_badge": arm_badge_label(arm),
+                "is_fortress": is_fort,
+                "arm_badge": badge,
             })
         heatmap.append({
             "arm": arm, "short": short, "label": label, "vault_dir": vdir,
-            "cycle_variant": cyc_var, "is_fortress": is_fortress_arm(arm),
-            "arm_badge": arm_badge_label(arm), "cells": cells,
+            "cycle_variant": cyc_var, "is_fortress": is_fort,
+            "arm_badge": badge, "cells": cells,
+        })
+        arms_meta.append({
+            "arm": arm, "vault_dir": vdir, "short": short, "label": label,
+            "treasury_enabled": tr_on, "universe_name": univ_name, "cycle_variant": cyc_var,
+            "is_fortress": is_fort, "arm_badge": badge,
+            "symbols": list(universe_any(arm)),
         })
 
     out["portfolios"] = ports
@@ -145,17 +155,8 @@ def _enrich_status(raw: dict[str, Any]) -> dict[str, Any]:
     out["m_cum"] = raw.get("m_cum_ref", M_CUM_V4)
     out["t_crit"] = raw.get("t_crit_ref", T_CRIT_V4)
     out["server_health"] = raw.get("health", {})
-    out["universes"] = {a: list(universe_for_arm(a)) for a in active_arms}
-    out["arms_meta"] = [
-        {
-            "arm": a, "vault_dir": vd, "short": sh, "label": lb,
-            "treasury_enabled": tr, "universe_name": un, "cycle_variant": cv,
-            "is_fortress": is_fortress_arm(a), "arm_badge": arm_badge_label(a),
-            "symbols": list(universe_for_arm(a)),
-        }
-        for a, vd, sh, lb, tr, un, cv in V4_ARMS
-        if a in active_arms_set
-    ]
+    out["universes"] = {a: list(universe_any(a)) for a in active_arms}
+    out["arms_meta"] = arms_meta
     out["tiers_meta"] = [
         {"tier": t, "label": _TIER_META_MAP[t][0], "w0_usd": float(_TIER_META_MAP[t][1]), "w0_e8": _TIER_META_MAP[t][1] * E8}
         for t in active_tiers
@@ -189,6 +190,7 @@ def _build_audit_json(raw: dict[str, Any]) -> dict[str, Any]:
         "l5_bv01_total": raw.get("l5_bv01_total"),
         "rss_kib": raw.get("rss_kib"),
         "bg01_events": raw.get("bg01_events"),
+        "bg01_1t": raw.get("bg01_1t"),
         "flight_bb": raw.get("flight_bb"),
         "summary_meta": {
             "mode": raw.get("mode"),
@@ -225,7 +227,7 @@ def make_observatory_handler(
                 and status_cache["sig"] == sig
             ):
                 return status_cache["body"]
-            body = _json_bytes(_enrich_status(store.get_audit_payload()))
+            body = _json_bytes(_enrich_status(store.get_audit_payload(), store=store))
             status_cache["ts"] = time.monotonic()
             status_cache["sig"] = _status_disk_sig(store)
             status_cache["body"] = body
@@ -288,7 +290,7 @@ def make_observatory_handler(
                         arm_raw, sub = parts
                         if sub == "trades":
                             res = _query_trades(arm_raw, qs, _qint(qs, "limit", 100), _qint(qs, "offset", 0))
-                            res["vault_dir"] = vault_dir_for_arm(res["arm"])
+                            res["vault_dir"] = store.vault_dir_for(res["arm"])
                             res["total"] = res["total_matched"]
                             self._send_json(200, res)
                             return
@@ -297,13 +299,13 @@ def make_observatory_handler(
                                 arm_raw, _qstr(qs, "tier"),
                                 limit=_qint(qs, "limit", 100), event_type=_qstr(qs, "event_type"),
                             )
-                            res["vault_dir"] = vault_dir_for_arm(res["arm"])
+                            res["vault_dir"] = store.vault_dir_for(res["arm"])
                             res["total"] = res["total_matched"]
                             self._send_json(200, res)
                             return
                         if sub == "fifo":
                             res = store.get_arm_fifo_curve(arm_raw)
-                            res["vault_dir"] = vault_dir_for_arm(res["arm"])
+                            res["vault_dir"] = store.vault_dir_for(res["arm"])
                             res["scales"] = res["tiers"]
                             self._send_json(200, res)
                             return
@@ -324,7 +326,7 @@ def make_observatory_handler(
                     res = _query_trades(_qstr(qs, "arm"), qs, lim, off)
                     tot = res["total_matched"]
                     items = res["items"]
-                    res["vault_dir"] = vault_dir_for_arm(res["arm"])
+                    res["vault_dir"] = store.vault_dir_for(res["arm"])
                     res["total"] = tot
                     res["page"] = (off // lim) + 1
                     res["page_size"] = lim

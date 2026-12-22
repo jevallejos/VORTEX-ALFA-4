@@ -11,11 +11,11 @@ use vortex_alfa::application::ablation_runner::{AblationRunner, ClosedTradeRecor
 use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultLatestState, VaultSummaryAll, VaultTradeRecord,
 };
-use vortex_alfa::domain::arms::m1_anti_loss_sv::M1_POLICY;
-use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
 use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
-use vortex_alfa::domain::arms::m4_cycle_variants::M4_V1_POLICY;
 use vortex_alfa::domain::arms::m4_m2_steroids_18::M4_POLICY;
+use vortex_alfa::domain::arms::m5_heavy_variants::M5_HEAVY_REF_POLICY;
 use vortex_alfa::domain::arms::ArmPolicy;
 use vortex_alfa::domain::signals::ablation_types::{ArmId, CapitalTier, ExitReason, LiveEvent};
 use vortex_alfa::domain::types::{Side, SCALE_E8};
@@ -265,13 +265,13 @@ fn is_chr_prune(e: &serde_json::Value) -> bool {
 
 #[test]
 fn redteam_1_flash_gap_liquidation_precedence_zero_disguise() -> TestResult {
-    // Part A: Single flash-gap BookL2 from dist_liq=+12.045% straight to -2.05% across M1/M3/M4 (Tier64, Tier200).
+    // Part A: Single flash-gap BookL2 from dist_liq=+12.045% straight to -2.05% across M5Heavy/M3/M4 (Tier64, Tier200).
     let dir_a = TempDirGuard::new("va3_rt1a")?;
     let tiers_a = [CapitalTier::from_usd(64), CapitalTier::from_usd(200)];
     let mut run_a = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
-        vec![&M1_POLICY, &M3_POLICY, &M4_POLICY],
+        vec![&M5_HEAVY_REF_POLICY, &M3_POLICY, &M4_POLICY],
         &tiers_a,
     );
     run_a.enable_vaults(&dir_a.0)?;
@@ -332,7 +332,7 @@ fn redteam_1_flash_gap_liquidation_precedence_zero_disguise() -> TestResult {
 
     let sum_a = run_a.finish(0)?;
     check(sum_a.global_max_abs_drift_e8 == 0, "RT1A: drift must be 0")?;
-    for vdir in ["M1_Ref", "M3_Ref", "M4_Ref"] {
+    for vdir in ["M5_Heavy_Ref", "M3_Ref", "M4_Ref"] {
         let trs = read_vault_trades(&dir_a.0, vdir)?;
         let evs = read_vault_events(&dir_a.0, vdir)?;
         let arm = read_arm_summary(&dir_a.0, vdir)?;
@@ -696,7 +696,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
     let mut run = AblationRunner::with_policies_and_tiers(
         4.0,
         0,
-        vec![&M1_POLICY, &M1_V1_POLICY, &M4_V1_POLICY],
+        vec![&M5_HEAVY_REF_POLICY, &M3_V2_POLICY, &M4_FORTRESS_V3_POLICY],
         &tiers,
     );
     run.enable_vaults(&dir.0)?;
@@ -925,13 +925,13 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
 
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "RT3: drift must be 0")?;
-    let m1_trs = read_vault_trades(&dir.0, "M1_Ref")?;
-    let m1_sum = read_arm_summary(&dir.0, "M1_Ref")?;
-    let t200: Vec<_> = m1_trs
+    let m5_trs = read_vault_trades(&dir.0, "M5_Heavy_Ref")?;
+    let m5_sum = read_arm_summary(&dir.0, "M5_Heavy_Ref")?;
+    let t200: Vec<_> = m5_trs
         .iter()
         .filter(|x| x.tier == CapitalTier::from_usd(200))
         .collect();
-    let c2000: Vec<_> = m1_trs
+    let c2000: Vec<_> = m5_trs
         .iter()
         .filter(|x| x.tier == CapitalTier::tier2000())
         .collect();
@@ -943,8 +943,10 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
             && t200[1].exit_reason == ExitReason::TakeProfitSv
             && t200[1].signal_ts_ns == t_emg + 1_800 * SEC
             && t200[1].first_fill_ts_ns >= t_emg + 1_800 * SEC
-            && m1_sum.tiers[0].veto_breakdown.slot_cap >= 2,
-        &format!("RT3: M1 Tier200 expected Short PruneEmergency + Long TP >=1800s, got {t200:?}"),
+            && m5_sum.tiers[0].veto_breakdown.slot_cap >= 2,
+        &format!(
+            "RT3: M5Heavy Tier200 expected Short PruneEmergency + Long TP >=1800s, got {t200:?}"
+        ),
     )?;
     check(
         !c2000
@@ -956,12 +958,12 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
                     && x.signal_ts_ns == t_emg + 4 * SEC
                     && x.first_fill_ts_ns < t_emg + 10 * SEC
             })
-            && m1_sum.tiers[1].veto_breakdown.slot_cap == 0,
+            && m5_sum.tiers[1].veto_breakdown.slot_cap == 0,
         &format!(
-            "RT3: M1 Tier2000 must accept Long at t_emg+4s without tier leakage, got {c2000:?}"
+            "RT3: M5Heavy Tier2000 must accept Long at t_emg+4s without tier leakage, got {c2000:?}"
         ),
     )?;
-    for vdir in ["M1_CycleV1", "M4_CycleV1"] {
+    for vdir in ["M3_CycleV2", "M4_FortressV3"] {
         let trs = read_vault_trades(&dir.0, vdir)?;
         let evs = read_vault_events(&dir.0, vdir)?;
         let asum = read_arm_summary(&dir.0, vdir)?;
@@ -979,7 +981,7 @@ fn redteam_3_bidirectional_30m_cooldown_short_to_long_and_tier_isolation() -> Te
 #[test]
 fn redteam_4_hourly_funding_settlement_and_level2ab_reconciliation() -> TestResult {
     let tiers = [CapitalTier::from_usd(64), CapitalTier::from_usd(500)];
-    let policies: Vec<&'static dyn ArmPolicy> = vec![&M1_POLICY, &M3_POLICY];
+    let policies: Vec<&'static dyn ArmPolicy> = vec![&M5_HEAVY_REF_POLICY, &M3_POLICY];
 
     // Branch A: 4 hourly settlements paying -0.80%/h (+0.0080 on Long) -> closed via Level 2A emergency_taker_close.
     let dir_a = TempDirGuard::new("va3_rt4a")?;
@@ -1012,7 +1014,7 @@ fn redteam_4_hourly_funding_settlement_and_level2ab_reconciliation() -> TestResu
     let sum_a = run_a.finish(0)?;
     check(sum_a.global_max_abs_drift_e8 == 0, "RT4A: drift must be 0")?;
 
-    for vdir in ["M1_Ref", "M3_Ref"] {
+    for vdir in ["M5_Heavy_Ref", "M3_Ref"] {
         let trs = read_vault_trades(&dir_a.0, vdir)?;
         let evs = read_vault_events(&dir_a.0, vdir)?;
         let arm = read_arm_summary(&dir_a.0, vdir)?;
@@ -1095,7 +1097,7 @@ fn redteam_4_hourly_funding_settlement_and_level2ab_reconciliation() -> TestResu
     let sum_b = run_b.finish(0)?;
     check(sum_b.global_max_abs_drift_e8 == 0, "RT4B: drift must be 0")?;
 
-    for vdir in ["M1_Ref", "M3_Ref"] {
+    for vdir in ["M5_Heavy_Ref", "M3_Ref"] {
         let trs = read_vault_trades(&dir_b.0, vdir)?;
         let evs = read_vault_events(&dir_b.0, vdir)?;
         let arm = read_arm_summary(&dir_b.0, vdir)?;
@@ -1152,8 +1154,8 @@ fn build_redteam_5_tape() -> Vec<LiveEvent> {
     let syms_std = [
         "SOLUSDT", "AVAXUSDT", "LINKUSDT", "SUIUSDT", "NEARUSDT", "ADAUSDT", "XRPUSDT", "DOTUSDT",
     ];
-    let syms_hi = ["ZETAUSDT", "IOTXUSDT"];
-    for (i, s) in syms_std.iter().chain(syms_hi.iter()).enumerate() {
+    let syms_m5 = ["LTCUSDT", "INJUSDT"];
+    for (i, s) in syms_std.iter().chain(syms_m5.iter()).enumerate() {
         evs.push(ev_spec(i as i64 + 1, s, 10_000, 10_000));
     }
     let mut t = SEC;
@@ -1163,13 +1165,30 @@ fn build_redteam_5_tape() -> Vec<LiveEvent> {
         t = nt;
     }
     for _ in 0..80 {
-        let (sq, nt) = seq_long_tp_win(t, "ZETAUSDT", E8_64, 1_000 * E8_64);
+        let (sq, nt) = seq_long_tp_win(t, "LTCUSDT", E8_64, 1_000 * E8_64);
         evs.extend(sq);
         t = nt;
     }
-    let (isq, nt) = seq_open_side(t, "IOTXUSDT", Side::Long, E8_64, 1_000 * E8_64, false);
+    let (isq, nt) = seq_open_side(t, "INJUSDT", Side::Long, E8_64, 1_000 * E8_64, false);
     evs.extend(isq);
-    t = nt;
+    t = nt + 25 * HOUR;
+    evs.push(ev_book(
+        t,
+        "INJUSDT",
+        93_500_000,
+        93_510_000,
+        5_000 * E8_64,
+        5_000 * E8_64,
+    ));
+    evs.push(ev_book(
+        t + 5 * MS,
+        "INJUSDT",
+        93_500_000,
+        93_510_000,
+        5_000 * E8_64,
+        5_000 * E8_64,
+    ));
+    t += 1200 * SEC;
     for sym in &syms_std[..6] {
         let (sq, nt) = seq_open_side(t, sym, Side::Long, E8_64, 1_000 * E8_64, false);
         evs.extend(sq);
@@ -1197,23 +1216,6 @@ fn build_redteam_5_tape() -> Vec<LiveEvent> {
         evs.extend(sq);
         t = nt;
     }
-    t += 25 * HOUR;
-    evs.push(ev_book(
-        t,
-        "IOTXUSDT",
-        93_500_000,
-        93_510_000,
-        5_000 * E8_64,
-        5_000 * E8_64,
-    ));
-    evs.push(ev_book(
-        t + 5 * MS,
-        "IOTXUSDT",
-        93_500_000,
-        93_510_000,
-        5_000 * E8_64,
-        5_000 * E8_64,
-    ));
     t += 65 * SEC;
     evs.push(ev_book(
         t,
@@ -1243,30 +1245,25 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     let s = &sum_all.summary;
     let diff_count: usize = [
-        &s.m1_v1_minus_m1_ref,
-        &s.m1_v2_minus_m1_ref,
-        &s.m1_fortress_v3_minus_m1_ref,
-        &s.m1_fortress_v3_minus_m1_v1,
-        &s.m3_v1_minus_m3_ref,
         &s.m3_v2_minus_m3_ref,
-        &s.m4_v1_minus_m4_ref,
-        &s.m4_v2_minus_m4_ref,
+        &s.m5_heavy_v2_minus_m5_heavy_ref,
+        &s.m5_heavy_v2_minus_m3_v2,
+        &s.m5_heavy_ref_minus_m3_ref,
         &s.m4_fortress_v3_minus_m4_ref,
-        &s.m4_fortress_v3_minus_m4_v1,
-        &s.m1_ref_minus_m3_ref,
         &s.m4_ref_minus_m3_ref,
+        &s.m4_fortress_v3_minus_m3_v2,
     ]
     .iter()
     .map(|v| v.len())
     .sum();
     check(
-        s.m_cum_ref == 329
-            && sum_all.arm_vaults.len() == 11
-            && s.portfolios.len() == 55
-            && latest.snapshots.len() == 55
+        s.m_cum_ref == 334
+            && sum_all.arm_vaults.len() == 6
+            && s.portfolios.len() == 30
+            && latest.snapshots.len() == 30
             && sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && diff_count == 60,
+            && diff_count == 35,
         &format!(
             "RT5 vault summary check failed: m_cum_ref={} vaults={} portfolios={} latest={} diffs={}",
             s.m_cum_ref,
@@ -1284,22 +1281,23 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
     }
 
     let expected_dirs = [
-        "M1_Ref",
-        "M1_CycleV1",
-        "M1_CycleV2",
-        "M1_FortressV3",
         "M3_Ref",
-        "M3_CycleV1",
         "M3_CycleV2",
+        "M5_Heavy_Ref",
+        "M5_Heavy_CycleV2",
         "M4_Ref",
-        "M4_CycleV1",
-        "M4_CycleV2",
         "M4_FortressV3",
     ];
-    for leg in ["M1_CycleV3", "M4_CycleV3"] {
+    for leg in [
+        "M1_Ref",
+        "M3_CycleV1",
+        "M4_CycleV1",
+        "M4_CycleV2",
+        "M4_CycleV3",
+    ] {
         check(
             !vault_dir.join(leg).exists(),
-            &format!("RT5: removed V3 dir {leg} must not exist"),
+            &format!("RT5: removed dir {leg} must not exist"),
         )?;
     }
     for dname in expected_dirs {
@@ -1326,12 +1324,12 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
         )?;
     }
 
-    let m1_evs = read_vault_events(vault_dir, "M1_Ref")?;
+    let m5_evs = read_vault_events(vault_dir, "M5_Heavy_Ref")?;
     check(
-        m1_evs
+        m5_evs
             .iter()
             .any(|e| e["tier"] == "Tier64" && e["action"] == "chronic_taker_close"),
-        "RT5: M1_Ref Tier64 events.jsonl missing chronic_taker_close",
+        "RT5: M5_Heavy_Ref Tier64 events.jsonl missing chronic_taker_close",
     )?;
     let m3_evs = read_vault_events(vault_dir, "M3_Ref")?;
     check(
@@ -1404,7 +1402,7 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
     check(
         sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 55
+            && sum_all.summary.portfolios.len() == 30
             && sum_all.summary.malformed_lines == 0
             && sum_all.summary.portfolios.iter().all(|p| p.wallet_e8 > 0),
         "RT5: summary_all / latest_state failed drift, count, or positive-wallet check",
@@ -1464,15 +1462,15 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
         )?;
     }
 
-    let m1_evs = read_vault_events(&vault_dir, "M1_Ref")?;
-    let m1_chr_m64 = m1_evs
+    let m5_evs = read_vault_events(&vault_dir, "M5_Heavy_Ref")?;
+    let m5_chr_m64 = m5_evs
         .iter()
         .filter(|e| is_chr_prune(e) && e["tier"] == "Tier64")
         .count();
-    let m1_chr_all = m1_evs.iter().filter(|e| is_chr_prune(e)).count();
+    let m5_chr_all = m5_evs.iter().filter(|e| is_chr_prune(e)).count();
     check(
-        m1_chr_m64 == 1 && m1_chr_all == 5,
-        &format!("RT5 M1_Ref: expected 1 Tier64 / 5 total chronic_taker_close, got {m1_chr_m64}/{m1_chr_all}"),
+        m5_chr_m64 == 1 && m5_chr_all == 5,
+        &format!("RT5 M5_Heavy_Ref: expected 1 Tier64 / 5 total chronic_taker_close, got {m5_chr_m64}/{m5_chr_all}"),
     )?;
 
     verify_v4_observatory_store(&vault_dir)?;

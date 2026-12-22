@@ -46,12 +46,12 @@ impl Drop for TempDirGuard {
 }
 
 #[test]
-fn arm_policy_matrix_11_arms_hyper1200_parity() {
+fn arm_policy_matrix_6_arms_hyper1200_parity() {
     assert_eq!(HYPER1200_CAP_WOP_SCALED, 120_000);
-    assert_eq!(ACTIVE_ARMS.len(), 11);
-    assert_eq!(active_arm_registry().len(), 11);
+    assert_eq!(ACTIVE_ARMS.len(), 6);
+    assert_eq!(active_arm_registry().len(), 6);
 
-    let ref_arms = [ArmId::M1Ref, ArmId::M3Ref, ArmId::M4Ref];
+    let ref_arms = [ArmId::M3Ref, ArmId::M5HeavyRef, ArmId::M4Ref];
     for arm in ref_arms {
         assert_eq!(
             policy_for(arm).stub_hyper_cap_wop_scaled(),
@@ -60,16 +60,7 @@ fn arm_policy_matrix_11_arms_hyper1200_parity() {
         );
     }
 
-    let cycle_arms = [
-        ArmId::M1CycleV1,
-        ArmId::M1CycleV2,
-        ArmId::M1FortressV3,
-        ArmId::M3CycleV1,
-        ArmId::M3CycleV2,
-        ArmId::M4CycleV1,
-        ArmId::M4CycleV2,
-        ArmId::M4FortressV3,
-    ];
+    let cycle_arms = [ArmId::M3CycleV2, ArmId::M5HeavyCycleV2, ArmId::M4FortressV3];
     for arm in cycle_arms {
         assert_eq!(
             policy_for(arm).stub_hyper_cap_wop_scaled(),
@@ -86,18 +77,11 @@ fn arm_policy_matrix_11_arms_hyper1200_parity() {
     let mut seen_cycle = 0usize;
     for pol in active_arm_registry() {
         match pol.spec().id {
-            ArmId::M1Ref | ArmId::M3Ref | ArmId::M4Ref => {
+            ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref => {
                 assert_eq!(pol.stub_hyper_cap_wop_scaled(), None);
                 seen_ref += 1;
             }
-            ArmId::M1CycleV1
-            | ArmId::M1CycleV2
-            | ArmId::M1FortressV3
-            | ArmId::M3CycleV1
-            | ArmId::M3CycleV2
-            | ArmId::M4CycleV1
-            | ArmId::M4CycleV2
-            | ArmId::M4FortressV3 => {
+            ArmId::M3CycleV2 | ArmId::M5HeavyCycleV2 | ArmId::M4FortressV3 => {
                 assert_eq!(
                     pol.stub_hyper_cap_wop_scaled(),
                     Some(HYPER1200_CAP_WOP_SCALED)
@@ -107,7 +91,7 @@ fn arm_policy_matrix_11_arms_hyper1200_parity() {
         }
     }
     assert_eq!(seen_ref, 3);
-    assert_eq!(seen_cycle, 8);
+    assert_eq!(seen_cycle, 3);
 }
 
 #[test]
@@ -392,20 +376,20 @@ fn run_e2e_tape(tag: &str, events: &[Value]) -> StubCaseResult {
     }
 }
 
-fn find_non_overlapping_hivol_sym() -> &'static str {
+fn find_non_overlapping_m5_sym() -> &'static str {
     let m4_syms = policy_for(ArmId::M4Ref).allowed_symbols();
-    let m1_syms = policy_for(ArmId::M1Ref).allowed_symbols();
-    for &s in m1_syms {
+    let m5_syms = policy_for(ArmId::M5HeavyRef).allowed_symbols();
+    for &s in m5_syms {
         if !m4_syms.contains(&s) {
             return s;
         }
     }
-    "ZETAUSDT"
+    "LTCUSDT"
 }
 
 #[test]
 fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
-    let m1_sym = find_non_overlapping_hivol_sym();
+    let m5_sym = find_non_overlapping_m5_sym();
     let m34_sym = "SOLUSDT";
     let entry_px = 100 * E8_I64;
     let tick = 10_000;
@@ -421,7 +405,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         let mut evs = vec![
             spec_ev("BTCUSDT", 1, 10_000_000, 100_000),
             spec_ev(m34_sym, 2, tick, step),
-            spec_ev(m1_sym, 3, tick, step),
+            spec_ev(m5_sym, 3, tick, step),
             bbo_ev(
                 "BTCUSDT",
                 500_000_000,
@@ -442,7 +426,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
             m34_sym, entry_px, tick, t0, fill_qty,
         ));
         evs.extend(build_stub_open_and_abort(
-            m1_sym, entry_px, tick, t0, fill_qty,
+            m5_sym, entry_px, tick, t0, fill_qty,
         ));
         if let Some((tp_ts, tp_qty)) = partial_tp_ts_qty {
             let tp_cross_px = entry_px + 50_000_000; // $100.50 (+50 bps > 16 bps max TP)
@@ -457,7 +441,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
                 100_000,
             ));
             evs.push(book_ev(
-                m1_sym,
+                m5_sym,
                 pre_tp_ts,
                 entry_px + 15_000_000,
                 tp_ask,
@@ -465,8 +449,24 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
                 100_000,
             ));
             evs.push(trade_ev(m34_sym, tp_ts, "Long", tp_cross_px, tp_qty));
-            evs.push(trade_ev(m1_sym, tp_ts, "Long", tp_cross_px, tp_qty));
+            evs.push(trade_ev(m5_sym, tp_ts, "Long", tp_cross_px, tp_qty));
         }
+        evs.push(book_ev(
+            m34_sym,
+            drop_ts - 70_000_000_000,
+            drop_px,
+            drop_px + tick,
+            100 * E8_I64,
+            100 * E8_I64,
+        ));
+        evs.push(book_ev(
+            m5_sym,
+            drop_ts - 70_000_000_000,
+            drop_px,
+            drop_px + tick,
+            100 * E8_I64,
+            100 * E8_I64,
+        ));
         evs.push(book_ev(
             m34_sym,
             drop_ts,
@@ -476,7 +476,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
             100 * E8_I64,
         ));
         evs.push(book_ev(
-            m1_sym,
+            m5_sym,
             drop_ts,
             drop_px,
             drop_px + tick,
@@ -508,7 +508,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
                 100 * E8_I64,
             ),
             book_ev(
-                m1_sym,
+                m5_sym,
                 t_fallback,
                 px_4a,
                 px_4a + tick,
@@ -524,7 +524,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
                 100 * E8_I64,
             ),
             book_ev(
-                m1_sym,
+                m5_sym,
                 t_exec,
                 px_4a,
                 px_4a + tick,
@@ -606,7 +606,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         }
     }
 
-    // 4b: cost=$0.132 > $0.12 => 0/11 evict
+    // 4b: cost=$0.132 > $0.12 => 0/6 evict
     let evs_4b = build_events(
         4_000_000,
         None,
@@ -622,7 +622,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
                 100 * E8_I64,
             ),
             book_ev(
-                m1_sym,
+                m5_sym,
                 t_fallback,
                 9_675_000_000,
                 9_675_000_000 + tick,
@@ -638,7 +638,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
                 100 * E8_I64,
             ),
             book_ev(
-                m1_sym,
+                m5_sym,
                 t_exec,
                 9_675_000_000,
                 9_675_000_000 + tick,
@@ -664,13 +664,13 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         );
     }
 
-    // 4c: FR==0.15 exact (qty=0.75 @ $6.5625 -> $4.921875 / $32.8125 = 0.15 exact), cost=$0.1125 <= $0.12 => 0/11 evict
+    // 4c: FR==0.15 exact (qty=0.75 @ $6.5625 -> $4.921875 / $32.8125 = 0.15 exact), cost=$0.1125 <= $0.12 => 0/6 evict
     let px_4c = 656_250_000i64;
     let drop_4c = 641_250_000i64; // -$0.15 * 0.75 = -$0.1125 <= $0.12
     let mut evs_4c = vec![
         spec_ev("BTCUSDT", 1, 10_000_000, 100_000),
         spec_ev(m34_sym, 2, tick, step),
-        spec_ev(m1_sym, 3, tick, step),
+        spec_ev(m5_sym, 3, tick, step),
         bbo_ev(
             "BTCUSDT",
             500_000_000,
@@ -691,7 +691,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         m34_sym, px_4c, tick, t0, 75_000_000,
     ));
     evs_4c.extend(build_stub_open_and_abort(
-        m1_sym, px_4c, tick, t0, 75_000_000,
+        m5_sym, px_4c, tick, t0, 75_000_000,
     ));
     evs_4c.push(book_ev(
         m34_sym,
@@ -702,7 +702,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         100 * E8_I64,
     ));
     evs_4c.push(book_ev(
-        m1_sym,
+        m5_sym,
         t_30m_plus_1,
         drop_4c,
         drop_4c + tick,
@@ -718,7 +718,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         100 * E8_I64,
     ));
     evs_4c.push(book_ev(
-        m1_sym,
+        m5_sym,
         t_fallback,
         drop_4c,
         drop_4c + tick,
@@ -734,7 +734,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         100 * E8_I64,
     ));
     evs_4c.push(book_ev(
-        m1_sym,
+        m5_sym,
         t_exec,
         drop_4c,
         drop_4c + tick,
@@ -760,7 +760,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         );
     }
 
-    // 4d: closed_qty_e8 > 0 (0.02 closed via partial TP, 0.02 open, total FR=0.1219<0.15, cost=$0.11) => 0/11 evict
+    // 4d: closed_qty_e8 > 0 (0.02 closed via partial TP, 0.02 open, total FR=0.1219<0.15, cost=$0.11) => 0/6 evict
     let evs_4d = build_events(
         4_000_000,
         Some((t0 + 5_000_000_000, 2_000_000)),
@@ -776,7 +776,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
                 100 * E8_I64,
             ),
             book_ev(
-                m1_sym,
+                m5_sym,
                 t_fallback,
                 9_450_000_000,
                 9_450_000_000 + tick,
@@ -792,7 +792,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
                 100 * E8_I64,
             ),
             book_ev(
-                m1_sym,
+                m5_sym,
                 t_exec,
                 9_450_000_000,
                 9_450_000_000 + tick,
@@ -829,7 +829,7 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
         );
     }
 
-    // 4e: age == 30m exact (entry_ts + STUB_MIN_AGE_NS) => 0/11 evict
+    // 4e: age == 30m exact (entry_ts + STUB_MIN_AGE_NS) => 0/6 evict
     let t_30m_exact = entry_ts + STUB_MIN_AGE_NS;
     let evs_4e = build_events(4_000_000, None, t_30m_exact, 9_725_000_000, vec![]);
     let res_4e = run_e2e_tape("4e", &evs_4e);
@@ -855,7 +855,7 @@ fn non_regression_baby_immunity_stub_age_and_prune_antistub_to_gc() {
     assert_eq!(BABY_IMMUNITY_MAX_AGE_NS, 30 * 60 * 1_000_000_000);
     assert_eq!(STUB_MIN_AGE_NS, 30 * 60 * 1_000_000_000);
 
-    let m1_sym = find_non_overlapping_hivol_sym();
+    let m5_sym = find_non_overlapping_m5_sym();
     let m34_sym = "SOLUSDT";
     let entry_px = 100 * E8_I64;
     let tick = 10_000;
@@ -870,7 +870,7 @@ fn non_regression_baby_immunity_stub_age_and_prune_antistub_to_gc() {
     let mut evs = vec![
         spec_ev("BTCUSDT", 1, 10_000_000, 100_000),
         spec_ev(m34_sym, 2, tick, step),
-        spec_ev(m1_sym, 3, tick, step),
+        spec_ev(m5_sym, 3, tick, step),
         bbo_ev(
             "BTCUSDT",
             500_000_000,
@@ -891,7 +891,7 @@ fn non_regression_baby_immunity_stub_age_and_prune_antistub_to_gc() {
         m34_sym, entry_px, tick, t0, 4_000_000,
     ));
     evs.extend(build_stub_open_and_abort(
-        m1_sym, entry_px, tick, t0, 4_000_000,
+        m5_sym, entry_px, tick, t0, 4_000_000,
     ));
     for ts in [t_30m_plus_1, t_fallback, t_exec] {
         evs.push(book_ev(
@@ -903,7 +903,7 @@ fn non_regression_baby_immunity_stub_age_and_prune_antistub_to_gc() {
             100 * E8_I64,
         ));
         evs.push(book_ev(
-            m1_sym,
+            m5_sym,
             ts,
             px,
             px + tick,

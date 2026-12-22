@@ -7,6 +7,7 @@ import sys
 from typing import Any
 
 from . import E8_F, norm_tier_or_empty
+from .bg01_metrics import Bg01Tracker, parse_run_10_20
 from .goal_metrics import compress_compact_series, tier100_compact_from_tier
 from .vault_records import (
     _BG01_RECENT_MAXLEN, _EVENTS_MAXLEN, _FEEDER_MAXLEN, _MARKOUTS_MAXLEN,
@@ -50,6 +51,8 @@ class _ArmVaultCache:
         self.post_close_sum_mfe = self.post_close_sum_mae = 0.0
         self.bg01_post_tp_count = self.bg01_plus20 = self.bg01_minus10 = self.bg01_timeout = 0
         self.bg01_recent: deque[dict[str, Any]] = deque(maxlen=_BG01_RECENT_MAXLEN)
+        self.bg01_1t: Bg01Tracker = Bg01Tracker()
+        self.seen_symbols: set[str] = set()
         self.flight_bb_total = self.flight_bb_fast500 = self.flight_bb_near10 = self.flight_bb_liq = 0
         self.mid_e8_present_total = self.mid_e8_slots_total = 0
 
@@ -70,6 +73,7 @@ class _ArmVaultCache:
             self.feeder_events, self.bg01_recent,
         ):
             c.clear()
+        self.bg01_1t.reset()
         self.events_total = 0
         self.feeder_last_ts_ns = 0
         self.feeder_last_status = ""
@@ -97,6 +101,8 @@ class _ArmVaultCache:
             return
         rec = _TradeRec(row, self.arm, tier)
         self.trades.append(rec)
+        if rec.symbol and len(self.seen_symbols) < 128:
+            self.seen_symbols.add(rec.symbol)
         self.fifo_by_tier[tier].record(rec.fill_ratio, rec.exit_reason, rec.net_bps, rec.net_usd)
         self.latest_trade_by_tier[tier] = {
             k: row[k]
@@ -130,13 +136,16 @@ class _ArmVaultCache:
 
         if et == "post_tp_first_hit_60s":
             self.bg01_post_tp_count += 1
-            hit = str(row.get("first_hit_10_20") or "").strip()
-            if hit == "Plus20":
+            hit = str(row.get("first_hit_10_20") or row.get("run_10_20") or "").strip()
+            outcome = parse_run_10_20(row)
+            if outcome == "plus_b":
                 self.bg01_plus20 += 1
-            elif hit == "Minus10":
+            elif outcome == "minus_a":
                 self.bg01_minus10 += 1
-            elif hit == "Timeout":
+            elif outcome == "timeout":
                 self.bg01_timeout += 1
+            if tier == "Tier100":
+                self.bg01_1t.record(row)
             self.bg01_recent.append({
                 "ts_ns": ts_ns,
                 "tier": tier,

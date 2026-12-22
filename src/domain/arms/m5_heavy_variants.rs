@@ -1,23 +1,33 @@
 use crate::domain::arms::m2_steroids_core::{M2SteroidsConfig, HYPER1200_CAP_WOP_SCALED};
 use crate::domain::arms::m3_sprt_bounded::SprtTracker;
-use crate::domain::arms::universes::UNIVERSE_18;
+use crate::domain::arms::universes::M5_HEAVY_17;
 use crate::domain::arms::{ArmPolicy, ArmSpec, EntryVeto};
 use crate::domain::cycle_flush::CycleFlushVariant;
 use crate::domain::signals::ablation_types::{ArmId, EntrySignal, ExitReason, QueueAbortReason};
 use crate::domain::types::Side;
 
-macro_rules! define_m4_cycle_arm {
-    ($doc:literal, $ty:ident, $stat:ident, $cfg:ident, $arm:ident, $name:literal, $var:ident) => {
+macro_rules! define_m5_heavy_arm {
+    (
+        $doc:literal,
+        $ty:ident,
+        $stat:ident,
+        $cfg:ident,
+        $ctor:ident,
+        $arm:ident,
+        $name:literal,
+        $cycle:expr,
+        $hyper:expr
+    ) => {
         #[doc = $doc]
         pub struct $ty;
         pub static $stat: $ty = $ty;
-        const $cfg: M2SteroidsConfig = M2SteroidsConfig::universe_18_cycle(ArmId::$arm, $name);
+        const $cfg: M2SteroidsConfig = M2SteroidsConfig::$ctor(ArmId::$arm, $name);
         impl ArmPolicy for $ty {
             fn spec(&self) -> ArmSpec {
                 $cfg.spec()
             }
             fn allowed_symbols(&self) -> &'static [&'static str] {
-                &UNIVERSE_18
+                &M5_HEAVY_17
             }
             fn check_entry(
                 &self,
@@ -70,35 +80,39 @@ macro_rules! define_m4_cycle_arm {
             fn uses_surgical_pruning_v13(&self) -> bool {
                 $cfg.uses_pruning
             }
-            /// Returns the cycle-flush physics variant governing portfolio settlement.
             fn cycle_flush_variant(&self) -> Option<CycleFlushVariant> {
-                Some(CycleFlushVariant::$var)
+                $cycle
             }
             fn max_entry_sigma_60s_bps(&self) -> Option<f64> {
                 $cfg.max_entry_sigma_60s_bps
             }
             fn stub_hyper_cap_wop_scaled(&self) -> Option<i128> {
-                Some(HYPER1200_CAP_WOP_SCALED)
+                $hyper
             }
         }
     };
 }
 
-define_m4_cycle_arm!(
-    "M4 Universe-18 Cycle-Flush V1 (24h lock + 1500 bps plateau + 100 bps/h to 3500 bps).",
-    M4CycleV1Policy,
-    M4_V1_POLICY,
-    M4_V1_CFG,
-    M4CycleV1,
-    "M4_CYCLE_V1",
-    V1
+define_m5_heavy_arm!(
+    "V4.3 M5_HEAVY 17-pair frozen Ref control arm (Option A+ + L0/L1/L2A/L2B pruning).",
+    M5HeavyRefPolicy,
+    M5_HEAVY_REF_POLICY,
+    M5_HEAVY_REF_CFG,
+    m5_heavy_17,
+    M5HeavyRef,
+    "M5_HEAVY_REF",
+    None,
+    None
 );
-define_m4_cycle_arm!(
-    "M4 Universe-18 Cycle-Flush V2 (24h lock + 1000 bps start + 100 bps/h to 3500 bps).",
-    M4CycleV2Policy,
-    M4_V2_POLICY,
-    M4_V2_CFG,
-    M4CycleV2,
-    "M4_CYCLE_V2",
-    V2
+
+define_m5_heavy_arm!(
+    "V4.3 M5_HEAVY 17-pair CycleV2 BASE_V2_35 + Hyper1200 + VolCap 120 + NET_50_50 + KEEP_30M.",
+    M5HeavyCycleV2Policy,
+    M5_HEAVY_V2_POLICY,
+    M5_HEAVY_V2_CFG,
+    m5_heavy_17_cycle,
+    M5HeavyCycleV2,
+    "M5_HEAVY_CYCLE_V2",
+    Some(CycleFlushVariant::V2),
+    Some(HYPER1200_CAP_WOP_SCALED)
 );

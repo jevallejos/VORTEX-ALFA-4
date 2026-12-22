@@ -7,14 +7,12 @@ pub const NS_PER_MIN: i64 = 60 * NS_PER_SEC;
 pub const NS_PER_HOUR: i64 = 3_600 * NS_PER_SEC;
 pub const LOCKED_24H_NS: i64 = 24 * NS_PER_HOUR;
 pub const THETA_CAP_BPS: i64 = 3_500;
-pub const THETA_V1_PLATEAU_BPS: i64 = 1_500;
 pub const THETA_V2_START_BPS: i64 = 1_000;
 pub const BABY_IMMUNITY_MAX_AGE_NS: i64 = 30 * NS_PER_MIN;
 pub const BABY_IMMUNITY_MIN_UPNL_BPS: f64 = -250.0;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CycleFlushVariant {
-    V1,
     V2,
 }
 
@@ -23,16 +21,14 @@ impl CycleFlushVariant {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::V1 => "V1",
             Self::V2 => "V2",
         }
     }
 
-    /// Maps each cycle-flush variant to its corresponding domain `ExitReason`.
+    /// Maps the cycle-flush variant to its corresponding domain `ExitReason`.
     #[must_use]
     pub const fn exit_reason(self) -> ExitReason {
         match self {
-            Self::V1 => ExitReason::CycleFlushV1,
             Self::V2 => ExitReason::CycleFlushV2,
         }
     }
@@ -227,12 +223,6 @@ const fn theta_hourly_schedule_bps(
     } else {
         val
     })
-}
-
-/// V1 loss-tolerance schedule: locked `<24h`, `1500` bps `[24h, 36h)`, `+100` bps/h to `3500` at `56h`.
-#[must_use]
-pub const fn theta_v1_bps(elapsed_ns: i64) -> Option<i64> {
-    theta_hourly_schedule_bps(elapsed_ns, THETA_V1_PLATEAU_BPS, 36)
 }
 
 /// V2 loss-tolerance schedule: locked `<24h`, `1000 + 100 * floor(h - 24)` bps capped at `3500` at `49h`.

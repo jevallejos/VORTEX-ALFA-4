@@ -68,8 +68,11 @@ impl ArmRuntime {
         Ok(recs
             .into_iter()
             .map(|mut r| {
-                r.record.exit_snap =
-                    capture_exit_micro_snap(sig_eng.symbol_state(&r.record.symbol), ts);
+                r.record.exit_snap = capture_exit_micro_snap(
+                    sig_eng.symbol_state(&r.record.symbol),
+                    r.record.side,
+                    ts,
+                );
                 self.build_bundle(&mut r)
             })
             .collect())

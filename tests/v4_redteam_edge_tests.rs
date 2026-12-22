@@ -8,12 +8,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use vortex_alfa::application::ablation_runner::AblationRunner;
 use vortex_alfa::application::ablation_vault_types::{VaultArmSummary, VaultTradeRecord};
-use vortex_alfa::domain::arms::m1_anti_loss_sv::M1_POLICY;
-use vortex_alfa::domain::arms::m1_cycle_variants::{M1_V1_POLICY, M1_V2_POLICY};
-use vortex_alfa::domain::arms::m3_cycle_variants::{M3_V1_POLICY, M3_V2_POLICY};
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
 use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
-use vortex_alfa::domain::arms::m4_cycle_variants::{M4_V1_POLICY, M4_V2_POLICY};
 use vortex_alfa::domain::arms::m4_m2_steroids_18::M4_POLICY;
+use vortex_alfa::domain::arms::m5_heavy_variants::{M5_HEAVY_REF_POLICY, M5_HEAVY_V2_POLICY};
 use vortex_alfa::domain::arms::universes::ORACLE_SYMBOL;
 use vortex_alfa::domain::arms::ArmPolicy;
 use vortex_alfa::domain::cycle_flush::{
@@ -300,26 +299,16 @@ fn read_arm_summary(dir: &Path, vdir: &str) -> Result<VaultArmSummary, Box<dyn E
 fn redteam_1_no_zombie_stops_cycle_arms_vs_ref_control() -> TestResult {
     let policies: Vec<&'static dyn ArmPolicy> = vec![
         &M3_POLICY,
-        &M3_V1_POLICY,
         &M3_V2_POLICY,
-        &M1_POLICY,
-        &M1_V1_POLICY,
-        &M1_V2_POLICY,
+        &M5_HEAVY_REF_POLICY,
+        &M5_HEAVY_V2_POLICY,
         &M4_POLICY,
-        &M4_V1_POLICY,
-        &M4_V2_POLICY,
+        &M4_FORTRESS_V3_POLICY,
     ];
-    let cycle_dirs = [
-        "M3_CycleV1",
-        "M3_CycleV2",
-        "M1_CycleV1",
-        "M1_CycleV2",
-        "M4_CycleV1",
-        "M4_CycleV2",
-    ];
-    let ref_dirs = ["M3_Ref", "M1_Ref", "M4_Ref"];
+    let cycle_dirs = ["M3_CycleV2", "M5_Heavy_CycleV2", "M4_FortressV3"];
+    let ref_dirs = ["M3_Ref", "M5_Heavy_Ref", "M4_Ref"];
 
-    // Branch A: Same-tick crash on DOGEUSDT (traded by M3/M1/M4) to dist_liq = 8.0% (-1144.5 bps -> 0.8855 * E8)
+    // Branch A: Same-tick crash on DOGEUSDT (traded by M3/M5/M4) to dist_liq = 8.0% (-1144.5 bps -> 0.8855 * E8)
     let dir_a = TempDirGuard::new("v4_rt1a")?;
     let mut r_a = AblationRunner::with_policies_and_tiers(
         0.0,
@@ -453,15 +442,15 @@ fn redteam_1_no_zombie_stops_cycle_arms_vs_ref_control() -> TestResult {
         )?;
     }
 
-    // Branch C: Universe isolation across M3_* (SOLUSDT), M1_* (ZETAUSDT), M4_* (EDENUSDT)
+    // Branch C: Universe isolation across M3_* (SOLUSDT), M5_* (LTCUSDT), M4_* (EDENUSDT)
     let dir_c = TempDirGuard::new("v4_rt1c")?;
     let univ_policies: Vec<&'static dyn ArmPolicy> = vec![
-        &M3_V1_POLICY,
+        &M3_POLICY,
         &M3_V2_POLICY,
-        &M1_V1_POLICY,
-        &M1_V2_POLICY,
-        &M4_V1_POLICY,
-        &M4_V2_POLICY,
+        &M5_HEAVY_REF_POLICY,
+        &M5_HEAVY_V2_POLICY,
+        &M4_POLICY,
+        &M4_FORTRESS_V3_POLICY,
     ];
     let mut r_c = AblationRunner::with_policies_and_tiers(
         0.0,
@@ -472,7 +461,7 @@ fn redteam_1_no_zombie_stops_cycle_arms_vs_ref_control() -> TestResult {
     r_c.enable_vaults(&dir_c.0)?;
     r_c.process_event(&ev_spec(1, "BTCUSDT", 100_000, 100_000))?;
     r_c.process_event(&ev_spec(2, "SOLUSDT", 100_000, 10_000_000))?;
-    r_c.process_event(&ev_spec(3, "ZETAUSDT", 10_000, 10_000_000))?;
+    r_c.process_event(&ev_spec(3, "LTCUSDT", 100_000, 10_000_000))?;
     r_c.process_event(&ev_spec(4, "EDENUSDT", 100_000, 10_000_000))?;
     r_c.process_event(&ev_obbo(5, ORACLE_SYMBOL, 50_000 * E8, 50_001 * E8))?;
     r_c.process_event(&ev_otrade(
@@ -485,18 +474,18 @@ fn redteam_1_no_zombie_stops_cycle_arms_vs_ref_control() -> TestResult {
 
     let mut tc = 10 * SEC;
     tc = push_long_tp_win(&mut r_c, tc, "SOLUSDT", 100 * E8, 100_000, 100 * E8)?;
-    tc = push_long_tp_win(&mut r_c, tc, "ZETAUSDT", E8, 10_000, 1_000 * E8)?;
+    tc = push_long_tp_win(&mut r_c, tc, "LTCUSDT", 100 * E8, 100_000, 100 * E8)?;
     let _ = push_long_tp_win(&mut r_c, tc, "EDENUSDT", 10 * E8, 100_000, 100 * E8)?;
     let sum_c = r_c.finish(0)?;
     check(sum_c.global_max_abs_drift_e8 == 0, "RT1C zero drift")?;
 
     for (cdir, exp_sym, forbidden_sym) in [
-        ("M3_CycleV1", "SOLUSDT", "ZETAUSDT"),
+        ("M3_Ref", "SOLUSDT", "LTCUSDT"),
         ("M3_CycleV2", "SOLUSDT", "EDENUSDT"),
-        ("M1_CycleV1", "ZETAUSDT", "SOLUSDT"),
-        ("M1_CycleV2", "ZETAUSDT", "SOLUSDT"),
-        ("M4_CycleV1", "EDENUSDT", "ZETAUSDT"),
-        ("M4_CycleV2", "SOLUSDT", "ZETAUSDT"),
+        ("M5_Heavy_Ref", "LTCUSDT", "EDENUSDT"),
+        ("M5_Heavy_CycleV2", "LTCUSDT", "EDENUSDT"),
+        ("M4_Ref", "EDENUSDT", "LTCUSDT"),
+        ("M4_FortressV3", "EDENUSDT", "LTCUSDT"),
     ] {
         let trs = read_arm_trades(&dir_c.0, cdir)?;
         check(
@@ -513,14 +502,8 @@ fn redteam_1_no_zombie_stops_cycle_arms_vs_ref_control() -> TestResult {
 fn redteam_2_real_5x_liq_and_isolated_bidirectional_30m_cooldown() -> TestResult {
     let dir = TempDirGuard::new("v4_rt2")?;
     let tiers = [CapitalTier::from_usd(500), CapitalTier::tier2000()];
-    let cycle_policies: Vec<&'static dyn ArmPolicy> = vec![
-        &M3_V1_POLICY,
-        &M3_V2_POLICY,
-        &M1_V1_POLICY,
-        &M1_V2_POLICY,
-        &M4_V1_POLICY,
-        &M4_V2_POLICY,
-    ];
+    let cycle_policies: Vec<&'static dyn ArmPolicy> =
+        vec![&M3_V2_POLICY, &M5_HEAVY_V2_POLICY, &M4_FORTRESS_V3_POLICY];
     let mut run = AblationRunner::with_policies_and_tiers(0.0, 0, cycle_policies, &tiers);
     run.enable_vaults(&dir.0)?;
     run.process_event(&ev_spec(1, "BTCUSDT", 100_000, 100_000))?;
@@ -710,14 +693,7 @@ fn redteam_2_real_5x_liq_and_isolated_bidirectional_30m_cooldown() -> TestResult
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "RT2 zero drift")?;
 
-    for cdir in [
-        "M3_CycleV1",
-        "M3_CycleV2",
-        "M1_CycleV1",
-        "M1_CycleV2",
-        "M4_CycleV1",
-        "M4_CycleV2",
-    ] {
+    for cdir in ["M3_CycleV2", "M5_Heavy_CycleV2", "M4_FortressV3"] {
         let trs = read_arm_trades(&dir.0, cdir)?;
         let asum = read_arm_summary(&dir.0, cdir)?;
         let t500_doge: Vec<_> = trs
@@ -754,24 +730,11 @@ fn redteam_2_real_5x_liq_and_isolated_bidirectional_30m_cooldown() -> TestResult
 
 #[test]
 fn redteam_3_preserved_l0_antistub_and_l1_breakeven_decay_on_cycle_arms() -> TestResult {
-    let cycle_policies: Vec<&'static dyn ArmPolicy> = vec![
-        &M3_V1_POLICY,
-        &M3_V2_POLICY,
-        &M1_V1_POLICY,
-        &M1_V2_POLICY,
-        &M4_V1_POLICY,
-        &M4_V2_POLICY,
-    ];
-    let cycle_dirs = [
-        "M3_CycleV1",
-        "M3_CycleV2",
-        "M1_CycleV1",
-        "M1_CycleV2",
-        "M4_CycleV1",
-        "M4_CycleV2",
-    ];
+    let cycle_policies: Vec<&'static dyn ArmPolicy> =
+        vec![&M3_V2_POLICY, &M5_HEAVY_V2_POLICY, &M4_FORTRESS_V3_POLICY];
+    let cycle_dirs = ["M3_CycleV2", "M5_Heavy_CycleV2", "M4_FortressV3"];
 
-    // Part A: L0 AntiStub across all 6 V4.1 Cycle arms (10% fill < 15%, age > 30m -> PruneAntiStub)
+    // Part A: L0 AntiStub across all 3 V4.3 CycleV2/Fortress arms (10% fill < 15%, age > 30m -> PruneAntiStub)
     let dir_a = TempDirGuard::new("v4_rt3a")?;
     let mut r_a = AblationRunner::with_policies_and_tiers(
         0.0,
@@ -944,49 +907,48 @@ fn redteam_4_v41_two_state_fsm_no_entry_freeze_and_baby_vs_mature_flush() -> Tes
     // enforces Baby Immunity on all-baby books, and settles directly via StartTakerExec.
     let w_op = 2_000 * E8_128; // G_min = $20
     let t0 = 1_000 * SEC;
-    for var in [CycleFlushVariant::V1, CycleFlushVariant::V2] {
-        let mut fsm = CycleFlushState::new(var);
-        fsm.on_operational_delta(200 * E8_128);
-        check(
-            fsm.evaluate(t0, w_op, 0, 0, 0, false) == CycleEvalAction::None
-                && fsm.phase == CyclePhase::Locked24h,
-            "init must stay Locked24h",
-        )?;
-        // Even with 10% W_op gain and 0 reds before 24h, stays strictly Locked24h
-        check(
-            fsm.evaluate(t0 + HOUR_24 - MIN, w_op, 0, 0, 0, false) == CycleEvalAction::None
-                && fsm.phase == CyclePhase::Locked24h,
-            "pre-24h must remain Locked24h without early exit",
-        )?;
-        let t24 = t0 + HOUR_24;
-        // At >=24h with ONLY baby reds (total_reds=1, mature_reds=0) -> Watching, CycleEvalAction::None
-        check(
-            fsm.evaluate(t24, w_op, 1, 0, 0, false) == CycleEvalAction::None
-                && fsm.phase == CyclePhase::Watching,
-            "all-baby red book must stay Watching without flush",
-        )?;
-        // With flush_in_progress=true, does not re-trigger StartTakerExec
-        check(
-            fsm.evaluate(t24 + SEC, w_op, 1, 1, 4 * E8_128, true) == CycleEvalAction::None
-                && fsm.phase == CyclePhase::Watching,
-            "flush_in_progress=true must suppress duplicate StartTakerExec",
-        )?;
-        // Mature red within theta triggers StartTakerExec while remaining in Watching
-        check(
-            fsm.evaluate(t24 + 2 * SEC, w_op, 1, 1, 4 * E8_128, false)
-                == CycleEvalAction::StartTakerExec
-                && fsm.phase == CyclePhase::Watching,
-            "mature red within theta must trigger StartTakerExec",
-        )?;
-        let cset = fsm.settle_and_complete(t24 + 3 * SEC, w_op, w_op + 196 * E8_128, -4 * E8_128);
-        check(
-            fsm.phase == CyclePhase::Locked24h
-                && fsm.cycles_completed == 1
-                && fsm.cycle_op_gain_e8 == 0
-                && cset.vault_transfer_e8 == 98 * E8_128,
-            "settle_and_complete must reset to Locked24h and transfer 50% of net_post",
-        )?;
-    }
+    let var = CycleFlushVariant::V2;
+    let mut fsm = CycleFlushState::new(var);
+    fsm.on_operational_delta(200 * E8_128);
+    check(
+        fsm.evaluate(t0, w_op, 0, 0, 0, false) == CycleEvalAction::None
+            && fsm.phase == CyclePhase::Locked24h,
+        "init must stay Locked24h",
+    )?;
+    // Even with 10% W_op gain and 0 reds before 24h, stays strictly Locked24h
+    check(
+        fsm.evaluate(t0 + HOUR_24 - MIN, w_op, 0, 0, 0, false) == CycleEvalAction::None
+            && fsm.phase == CyclePhase::Locked24h,
+        "pre-24h must remain Locked24h without early exit",
+    )?;
+    let t24 = t0 + HOUR_24;
+    // At >=24h with ONLY baby reds (total_reds=1, mature_reds=0) -> Watching, CycleEvalAction::None
+    check(
+        fsm.evaluate(t24, w_op, 1, 0, 0, false) == CycleEvalAction::None
+            && fsm.phase == CyclePhase::Watching,
+        "all-baby red book must stay Watching without flush",
+    )?;
+    // With flush_in_progress=true, does not re-trigger StartTakerExec
+    check(
+        fsm.evaluate(t24 + SEC, w_op, 1, 1, 4 * E8_128, true) == CycleEvalAction::None
+            && fsm.phase == CyclePhase::Watching,
+        "flush_in_progress=true must suppress duplicate StartTakerExec",
+    )?;
+    // Mature red within theta triggers StartTakerExec while remaining in Watching
+    check(
+        fsm.evaluate(t24 + 2 * SEC, w_op, 1, 1, 4 * E8_128, false)
+            == CycleEvalAction::StartTakerExec
+            && fsm.phase == CyclePhase::Watching,
+        "mature red within theta must trigger StartTakerExec",
+    )?;
+    let cset = fsm.settle_and_complete(t24 + 3 * SEC, w_op, w_op + 196 * E8_128, -4 * E8_128);
+    check(
+        fsm.phase == CyclePhase::Locked24h
+            && fsm.cycles_completed == 1
+            && fsm.cycle_op_gain_e8 == 0
+            && cset.vault_transfer_e8 == 98 * E8_128,
+        "settle_and_complete must reset to Locked24h and transfer 50% of net_post",
+    )?;
     check(
         CyclePhase::Locked24h.as_str() == "LOCKED_24H"
             && CyclePhase::Watching.as_str() == "WATCHING"
@@ -996,7 +958,7 @@ fn redteam_4_v41_two_state_fsm_no_entry_freeze_and_baby_vs_mature_flush() -> Tes
         "2-state phase strings or Baby Immunity boundary mismatch",
     )?;
 
-    // 4b + 4c E2E on M4_V2_POLICY (rtt_ms=5.0, pulse_secs=600):
+    // 4b + 4c E2E on M4_FORTRESS_V3_POLICY (rtt_ms=5.0, pulse_secs=600):
     // - Mature red AVAXUSDT (>= 30m) closes via CycleFlushV2
     // - Baby red NEARUSDT (< 30m & -40 bps > -250 bps) is SPARED (babies_spared == 1)
     // - Green SUIUSDT (+9 bps) stays open
@@ -1006,7 +968,7 @@ fn redteam_4_v41_two_state_fsm_no_entry_freeze_and_baby_vs_mature_flush() -> Tes
     let mut run = AblationRunner::with_policies_and_tiers(
         5.0,
         600,
-        vec![&M4_V2_POLICY],
+        vec![&M4_FORTRESS_V3_POLICY],
         &[CapitalTier::tier2000()],
     );
     run.enable_vaults(&dir.0)?;
@@ -1316,7 +1278,7 @@ fn redteam_4_v41_two_state_fsm_no_entry_freeze_and_baby_vs_mature_flush() -> Tes
     check(sum.global_max_abs_drift_e8 == 0, "RT4 E2E zero drift")?;
 
     // Verify regime_1m.jsonl only ever recorded LOCKED_24H or WATCHING
-    let reg_raw = fs::read_to_string(dir.0.join("M4_CycleV2/regime_1m.jsonl"))?;
+    let reg_raw = fs::read_to_string(dir.0.join("M4_FortressV3/regime_1m.jsonl"))?;
     for line in reg_raw.lines().filter(|l| !l.trim().is_empty()) {
         let v: serde_json::Value = serde_json::from_str(line)?;
         let st = v["tiers"][0]["cycle_flush"]["cycle_state"]
@@ -1328,8 +1290,8 @@ fn redteam_4_v41_two_state_fsm_no_entry_freeze_and_baby_vs_mature_flush() -> Tes
         )?;
     }
 
-    let trs = read_arm_trades(&dir.0, "M4_CycleV2")?;
-    let evs = read_arm_events(&dir.0, "M4_CycleV2")?;
+    let trs = read_arm_trades(&dir.0, "M4_FortressV3")?;
+    let evs = read_arm_events(&dir.0, "M4_FortressV3")?;
     let cf = evs
         .iter()
         .find(|e| e["event_type"] == "cycle_flush")
@@ -1396,9 +1358,9 @@ fn redteam_4_v41_two_state_fsm_no_entry_freeze_and_baby_vs_mature_flush() -> Tes
 fn redteam_5_pathological_guards_zero_panic_nan_overflow_drift() -> TestResult {
     // 1. Domain boundary guards: G=0, G<0, W_op=0, W_op<0, N_red=999, Baby Immunity, huge i128, negative liq_debt
     check(
-        g_min_e8(CycleFlushVariant::V1, 0) == i128::MAX
+        g_min_e8(CycleFlushVariant::V2, 0) == i128::MAX
             && g_min_e8(CycleFlushVariant::V2, -500) == i128::MAX
-            && g_min_e8(CycleFlushVariant::V1, 100 * E8_128) == E8_128
+            && g_min_e8(CycleFlushVariant::V2, 100 * E8_128) == E8_128
             && CapitalTier::from_usd(64).label() == "Tier64",
         "W_op <= 0 must sentinel g_min cleanly without overflow",
     )?;
@@ -1476,14 +1438,8 @@ fn redteam_5_pathological_guards_zero_panic_nan_overflow_drift() -> TestResult {
         bid_qty_e8: 100 * E8,
         ask_qty_e8: 100 * E8,
     };
-    let cycle_pols: [&'static dyn ArmPolicy; 6] = [
-        &M3_V1_POLICY,
-        &M3_V2_POLICY,
-        &M1_V1_POLICY,
-        &M1_V2_POLICY,
-        &M4_V1_POLICY,
-        &M4_V2_POLICY,
-    ];
+    let cycle_pols: [&'static dyn ArmPolicy; 3] =
+        [&M3_V2_POLICY, &M5_HEAVY_V2_POLICY, &M4_FORTRESS_V3_POLICY];
     for pol in cycle_pols {
         for bad_sig in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 120.0001] {
             let mut sig = base_sig.clone();
@@ -1501,7 +1457,11 @@ fn redteam_5_pathological_guards_zero_panic_nan_overflow_drift() -> TestResult {
             "sigma_60s_bps == 120.0 must pass VolCap",
         )?;
     }
-    for ref_pol in [&M3_POLICY as &dyn ArmPolicy, &M1_POLICY, &M4_POLICY] {
+    for ref_pol in [
+        &M3_POLICY as &dyn ArmPolicy,
+        &M5_HEAVY_REF_POLICY,
+        &M4_POLICY,
+    ] {
         let mut high_sig = base_sig.clone();
         high_sig.sigma_60s_bps = 200.0;
         check(
@@ -1520,8 +1480,8 @@ fn redteam_5_pathological_guards_zero_panic_nan_overflow_drift() -> TestResult {
         }
     }
 
-    // 3. Backward timestamps & N_red = 999 on CycleFlushState::evaluate across V1 and V2
-    for var in [CycleFlushVariant::V1, CycleFlushVariant::V2] {
+    // 3. Backward timestamps & N_red = 999 on CycleFlushState::evaluate across V2
+    for var in [CycleFlushVariant::V2] {
         let mut st = CycleFlushState::new(var);
         let t_anchor = 50_000 * SEC;
         st.on_operational_delta(-100 * E8_128);
@@ -1571,12 +1531,12 @@ fn redteam_5_pathological_guards_zero_panic_nan_overflow_drift() -> TestResult {
         }
     }
 
-    // 4. End-to-end AblationRunner with M1_V1_POLICY, M3_V1_POLICY, M4_V2_POLICY & CapitalTier::tier100(),
+    // 4. End-to-end AblationRunner with M3_V2_POLICY, M5_HEAVY_V2_POLICY, M4_FORTRESS_V3_POLICY & CapitalTier::tier100(),
     // backward timestamps & huge price swings -> 0 drift, 0 NaN/panic
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY, &M3_V1_POLICY, &M4_V2_POLICY],
+        vec![&M3_V2_POLICY, &M5_HEAVY_V2_POLICY, &M4_FORTRESS_V3_POLICY],
         &[CapitalTier::tier100()],
     );
     run.process_event(&ev_spec(1, "BTCUSDT", 100_000, 100_000))?;

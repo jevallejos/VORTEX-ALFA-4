@@ -10,6 +10,7 @@ use crate::application::{
     ablation_vault_summary::sweep_arm_and_log,
 };
 use crate::domain::error::DomainError;
+use crate::domain::signals::ablation_signals_bg05::resolve_book_l5_e8;
 use crate::domain::signals::ablation_types::LiveEvent;
 
 impl AblationRunner {
@@ -98,8 +99,21 @@ impl AblationRunner {
         let sym = ev.symbol();
         let bbo = self.books.get(sym).copied();
         let mid = bbo.map(|(b, a)| ((i128::from(b) + i128::from(a)) >> 1) as i64);
-        if let (LiveEvent::BookL2 { .. }, Some(m), Some(v)) = (ev, mid, self.vaults.as_mut()) {
-            v.on_book_mid(si, m, ts.0)?;
+        if let (
+            LiveEvent::BookL2 {
+                bids,
+                asks,
+                bid_l5_e8,
+                ask_l5_e8,
+                ..
+            },
+            Some(bb),
+            Some(m),
+            Some(v),
+        ) = (ev, bbo, mid, self.vaults.as_mut())
+        {
+            let l5 = resolve_book_l5_e8(bids, asks, *bid_l5_e8, *ask_l5_e8);
+            v.on_book_bbo_l5(si, bb, m, l5, ts.0)?;
         }
         let (st, sp) = (self.sig_eng.symbol_state(sym), self.specs.get(sym));
         let sg = st.map_or(15.0, |s| s.sigma_60s_bps());

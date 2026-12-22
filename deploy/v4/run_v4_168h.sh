@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# VORTEX-ALFA-4.3 168h CycleV2 & Fortress V3 Runner (24 Symbols, 6 Arms x 4 Tiers = 24 Portfolios, 6 Vaults + market_1m.jsonl, single-shot)
 
 MAX_SECS="${VORTEX_MAX_SECS:-604800}"
 HEALTH_SECS="${VORTEX_HEALTH_SECS:-60}"
@@ -8,7 +9,7 @@ RTT_MS="${VORTEX_RTT_MS:-4.0}"
 TIERS="${VORTEX_TIERS:-100,200,1000,2000}"
 VAULT_DIR="${VORTEX_VAULT_DIR:-data_local/vault_v4_168h}"
 SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
-UNIVERSE="${VORTEX_UNIVERSE:-v4}"
+UNIVERSE="${VORTEX_UNIVERSE:-v43}"
 POST_CLOSE_TELEMETRY="${VORTEX_POST_CLOSE_TELEMETRY:-0}"
 BIN="${VORTEX_BIN:-./target/release/vortex-alfa}"
 FEEDER="${VORTEX_FEEDER:-scripts/live_feeder_bybit.py}"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 LEGACY_JS: str = r"""
-const LEG = { arm: "M1CycleV1", tier: "Tier100", sym: "", side: "", reason: "", pnl: "", stub: "", sortBy: "ts", sortDir: "desc", size: 100, off: 0, total: 0, unfilteredTotal: 0, status: null };
+const LEG = { arm: "M3CycleV2", tier: "Tier100", sym: "", side: "", reason: "", pnl: "", stub: "", sortBy: "ts", sortDir: "desc", size: 100, off: 0, total: 0, unfilteredTotal: 0, status: null };
 function renderLegacyStatus(d) {
   LEG.status = d; LEG.tier = syncTierSelect("fTier", d, LEG.tier); LEG.arm = syncArmSelect("fArm", d, LEG.arm); renderTopbarCommon(d);
   const rawP = (d.portfolios || []).find((x) => x.arm === LEG.arm && x.tier === LEG.tier), p = rawP ? normPort(rawP) : null;

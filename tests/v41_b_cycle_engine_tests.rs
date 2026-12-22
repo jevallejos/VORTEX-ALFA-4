@@ -10,10 +10,10 @@ use vortex_alfa::application::ablation_runner::{AblationRunner, AblationSummary}
 use vortex_alfa::application::ablation_vault_types::{
     VaultArmSummary, VaultLatestState, VaultRegimeRecord, VaultSummaryAll, VaultTradeRecord,
 };
-use vortex_alfa::domain::arms::m3_cycle_variants::{M3_V1_POLICY, M3_V2_POLICY};
-use vortex_alfa::domain::arms::m4_cycle_variants::M4_V1_POLICY;
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
 use vortex_alfa::domain::arms::universes::{
-    all_v13_tradeable_union, EXTRA_6, ORACLE_SYMBOL, STANDARD_12, UNIVERSE_18,
+    all_v43_tradeable_union, EXTRA_6, M3_11, ORACLE_SYMBOL, UNIVERSE_18,
 };
 use vortex_alfa::domain::arms::{active_arm_registry, policy_for, ArmPolicy, SymbolMask};
 use vortex_alfa::domain::cycle_flush::{
@@ -124,7 +124,7 @@ fn ev_otrade(t: i64, sym: &str, side: Side, px: i64, qty: i64) -> LiveEvent {
 fn seed_24_specs_events(syms: &[&str]) -> Vec<LiveEvent> {
     let mut evs = Vec::with_capacity(syms.len() + 2);
     for (idx, sym) in syms.iter().enumerate() {
-        let tk = if *sym == "ZETAUSDT" || *sym == "1000PEPEUSDT" {
+        let tk = if *sym == "1000PEPEUSDT" {
             10_000
         } else {
             100_000
@@ -284,7 +284,7 @@ fn test_net_50_50_carve_out_exact_e8_with_partial_and_full_debt_repayment() -> T
         &format!("Case A settlement mismatch: {s_a:?}, wallet_after={wallet_after_a}"),
     )?;
 
-    let mut st_a = CycleFlushState::new(CycleFlushVariant::V1);
+    let mut st_a = CycleFlushState::new(CycleFlushVariant::V2);
     st_a.on_liquidation_loss(-liq_a);
     st_a.on_operational_delta(g_c);
     let cs_a = st_a.settle_and_complete(HOUR_24, w0, op_a, flush_net);
@@ -298,7 +298,7 @@ fn test_net_50_50_carve_out_exact_e8_with_partial_and_full_debt_repayment() -> T
         "Case A CycleFlushState::settle_and_complete mismatch",
     )?;
 
-    let mut led_a = PortfolioLedger::new(ArmId::M3CycleV1, CapitalTier::tier100());
+    let mut led_a = PortfolioLedger::new(ArmId::M3CycleV2, CapitalTier::tier100());
     led_a.fee_schedule = FeeSchedule::custom("Zero", Bps::ZERO, Bps::ZERO, false)?;
     led_a.apply_entry_fill("AVAXUSDT", Side::Long, 100 * E8, 32_800_000, false, SEC)?;
     let _ = led_a.check_isolated_liquidation("AVAXUSDT", 75 * E8, 2 * SEC)?;
@@ -325,7 +325,7 @@ fn test_net_50_50_carve_out_exact_e8_with_partial_and_full_debt_repayment() -> T
         300_000_000,
         true,
         6 * SEC,
-        ExitReason::CycleFlushV1,
+        ExitReason::CycleFlushV2,
     )?;
     check(
         led_a.wallet_e8 == op_a && led_a.drift_e8()? == 0,
@@ -588,7 +588,7 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
 
     // Sub-case A: total_reds > 0 && mature_reds == 0 -> spared at 24h00m, flushes at 24h15m
     let dir_a = TempDirGuard::new("v41b_baby_sub_a")?;
-    let mut r_a = AblationRunner::with_policies_and_tiers(0.0, 60, vec![&M3_V1_POLICY], &[tier]);
+    let mut r_a = AblationRunner::with_policies_and_tiers(0.0, 60, vec![&M3_V2_POLICY], &[tier]);
     r_a.enable_vaults(&dir_a.0)?;
     for sym in ["BTCUSDT", "SOLUSDT", "AVAXUSDT"] {
         r_a.process_event(&ev_spec(1, sym, 100_000, 10_000_000))?;
@@ -604,7 +604,7 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
 
     let t_anchor_a = 10 * SEC;
     let mut ta = t_anchor_a;
-    for _ in 0..32 {
+    for _ in 0..45 {
         ta = push_long_tp_win(&mut r_a, ta, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     }
     ta = open_pos(
@@ -668,14 +668,14 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
         sum_a.global_max_abs_drift_e8 == 0,
         "Sub-case A zero drift failed",
     )?;
-    let cf_ev_a = fs::read_to_string(dir_a.0.join("M3_CycleV1/events.jsonl"))?
+    let cf_ev_a = fs::read_to_string(dir_a.0.join("M3_CycleV2/events.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .find(|v| v["event_type"] == "cycle_flush")
         .ok_or("Sub-case A expected CycleFlush after maturity")?;
     let avax_tr_a: Vec<VaultTradeRecord> =
-        fs::read_to_string(dir_a.0.join("M3_CycleV1/trades.jsonl"))?
+        fs::read_to_string(dir_a.0.join("M3_CycleV2/trades.jsonl"))?
             .lines()
             .filter(|l| !l.trim().is_empty())
             .map(serde_json::from_str)
@@ -687,13 +687,13 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
     check(
         cf_ev_a["reds_closed"] == 1
             && cf_ev_a["drift_e8"] == 0
-            && avax_close_a.exit_reason == ExitReason::CycleFlushV1,
+            && avax_close_a.exit_reason == ExitReason::CycleFlushV2,
         &format!("Sub-case A mature flush mismatch: ev={cf_ev_a}, tr={avax_close_a:?}"),
     )?;
 
     // Sub-case B: total_reds == 0 -> clean sweep
     let dir_b = TempDirGuard::new("v41b_baby_sub_b")?;
-    let mut r_b = AblationRunner::with_policies_and_tiers(0.0, 0, vec![&M3_V1_POLICY], &[tier]);
+    let mut r_b = AblationRunner::with_policies_and_tiers(0.0, 0, vec![&M3_V2_POLICY], &[tier]);
     r_b.enable_vaults(&dir_b.0)?;
     for sym in ["BTCUSDT", "SOLUSDT"] {
         r_b.process_event(&ev_spec(1, sym, 100_000, 10_000_000))?;
@@ -724,7 +724,7 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
         sum_b.global_max_abs_drift_e8 == 0,
         "Sub-case B zero drift failed",
     )?;
-    let cf_ev_b = fs::read_to_string(dir_b.0.join("M3_CycleV1/events.jsonl"))?
+    let cf_ev_b = fs::read_to_string(dir_b.0.join("M3_CycleV2/events.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -747,7 +747,7 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
 
     // Sub-case C: mixed book (spared baby, flash-crash baby, old red, green)
     let dir_c = TempDirGuard::new("v41b_baby_sub_c")?;
-    let mut r_c = AblationRunner::with_policies_and_tiers(0.0, 600, vec![&M3_V1_POLICY], &[tier]);
+    let mut r_c = AblationRunner::with_policies_and_tiers(0.0, 600, vec![&M3_V2_POLICY], &[tier]);
     r_c.enable_vaults(&dir_c.0)?;
     for sym in [
         "BTCUSDT", "SOLUSDT", "LINKUSDT", "AVAXUSDT", "NEARUSDT", "ADAUSDT",
@@ -765,7 +765,7 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
 
     let t_anchor_c = 10 * SEC;
     let mut tc = t_anchor_c;
-    for _ in 0..200 {
+    for _ in 0..300 {
         tc = push_long_tp_win(&mut r_c, tc, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     }
 
@@ -868,7 +868,7 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
         "Sub-case C zero drift failed",
     )?;
 
-    let trs_c: Vec<VaultTradeRecord> = fs::read_to_string(dir_c.0.join("M3_CycleV1/trades.jsonl"))?
+    let trs_c: Vec<VaultTradeRecord> = fs::read_to_string(dir_c.0.join("M3_CycleV2/trades.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(serde_json::from_str)
@@ -880,13 +880,13 @@ fn test_baby_immunity_spares_young_healthy_reds_and_cuts_flash_crash() -> TestRe
             .ok_or_else(|| format!("missing trade for {sym}").into())
     };
     check(
-        find_tr("LINKUSDT")?.exit_reason == ExitReason::CycleFlushV1
-            && find_tr("NEARUSDT")?.exit_reason == ExitReason::CycleFlushV1
+        find_tr("LINKUSDT")?.exit_reason == ExitReason::CycleFlushV2
+            && find_tr("NEARUSDT")?.exit_reason == ExitReason::CycleFlushV2
             && find_tr("AVAXUSDT")?.exit_reason == ExitReason::EndOfStreamMtm
             && find_tr("ADAUSDT")?.exit_reason == ExitReason::EndOfStreamMtm,
         "Sub-case C exit reasons mismatch",
     )?;
-    let cf_ev_c = fs::read_to_string(dir_c.0.join("M3_CycleV1/events.jsonl"))?
+    let cf_ev_c = fs::read_to_string(dir_c.0.join("M3_CycleV2/events.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -904,7 +904,7 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
     // Unit checks on max_entry_sigma_60s_bps and check_entry boundaries
     for arm in ArmId::ALL {
         let pol = policy_for(arm);
-        let is_cycle = !matches!(arm, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref);
+        let is_cycle = !matches!(arm, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref);
         let exp = if is_cycle { Some(120.0) } else { None };
         check(
             pol.max_entry_sigma_60s_bps() == exp,
@@ -932,14 +932,14 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
         }
     }
 
-    // E2E across all 9 arms (UNIUSDT & DOGEUSDT belong to STANDARD_12 n HIVOL_12 n UNIVERSE_18)
+    // E2E across all 6 arms (UNIUSDT & DOGEUSDT belong to M3_11 ∩ M5_HEAVY_17 ∩ UNIVERSE_18)
     let tier = CapitalTier::tier1000();
     let mut run = AblationRunner::with_tiers(0.0, 1, &[tier]);
-    for (idx, sym) in ["BTCUSDT", "UNIUSDT", "DOGEUSDT", "SOLUSDT", "ZETAUSDT"]
+    for (idx, sym) in ["BTCUSDT", "UNIUSDT", "DOGEUSDT", "SOLUSDT", "LTCUSDT"]
         .iter()
         .enumerate()
     {
-        let tk = if *sym == "ZETAUSDT" { 10_000 } else { 100_000 };
+        let tk = if *sym == "LTCUSDT" { 10_000 } else { 100_000 };
         run.process_event(&ev_spec((idx as i64) + 1, sym, tk, 10_000_000))?;
     }
     run.process_event(&ev_obbo(10, ORACLE_SYMBOL, 50_000 * E8, 50_001 * E8))?;
@@ -1057,7 +1057,7 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
         ))?
         .ok_or("expected pulse after DOGEUSDT spike")?;
     for s in &p2.snapshots {
-        let is_cycle = !matches!(s.arm, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref);
+        let is_cycle = !matches!(s.arm, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref);
         if is_cycle {
             check(
                 s.veto_breakdown.vol_cap >= 1 && s.active_slots == 1 && s.trades_closed == 0,
@@ -1077,8 +1077,8 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
         }
     }
 
-    // (c) Advance 120s so 60s buckets clear, then jump +15.4 bps in 1s (~119.19 bps <= 120.0) on DOGEUSDT (accepted by 6 Cycle arms)
-    // and benign vol on SOLUSDT / ZETAUSDT (accepted by Ref arms).
+    // (c) Advance 120s so 60s buckets clear, then jump +15.4 bps in 1s (~119.19 bps <= 120.0) on DOGEUSDT (accepted by Cycle arms)
+    // and benign vol on SOLUSDT / LTCUSDT.
     t += 120 * SEC;
     run.process_event(&ev_obbo(t, "DOGEUSDT", 100 * E8, 100 * E8 + 100_000))?;
     run.process_event(&ev_book(
@@ -1130,7 +1130,7 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
     t = open_pos(
         &mut run,
         t + 10 * SEC,
-        "ZETAUSDT",
+        "LTCUSDT",
         Side::Long,
         E8,
         10_000,
@@ -1147,10 +1147,15 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
         ))?
         .ok_or("expected pulse in step (c)")?;
     for s in &p3.snapshots {
+        let exp_slots = if matches!(s.arm, ArmId::M5HeavyRef | ArmId::M5HeavyCycleV2) {
+            4
+        } else {
+            3
+        };
         check(
-            s.active_slots == 3,
+            s.active_slots == exp_slots,
             &format!(
-                "{:?}: expected 3 open slots after <= 120 bps entries, got {}",
+                "{:?}: expected {exp_slots} open slots after <= 120 bps entries, got {}",
                 s.arm, s.active_slots
             ),
         )?;
@@ -1162,24 +1167,20 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
 }
 
 #[test]
-fn test_m3_cycle_v1_v2_isolated_on_standard_12_and_zero_v3_symbols() -> TestResult {
+fn test_m3_cycle_v2_isolated_on_m3_11_and_zero_v3_symbols() -> TestResult {
     let reg = active_arm_registry();
-    check(
-        ArmId::ALL.len() == 11 && reg.len() == 11,
-        "must have 11 arms",
-    )?;
+    check(ArmId::ALL.len() == 6 && reg.len() == 6, "must have 6 arms")?;
 
     let expected = [
-        (ArmId::M1Ref, "M1_REF", "M1_Ref"),
-        (ArmId::M1CycleV1, "M1_CYCLE_V1", "M1_CycleV1"),
-        (ArmId::M1CycleV2, "M1_CYCLE_V2", "M1_CycleV2"),
-        (ArmId::M1FortressV3, "M1_FORTRESS_V3", "M1_FortressV3"),
         (ArmId::M3Ref, "M3_REF", "M3_Ref"),
-        (ArmId::M3CycleV1, "M3_CYCLE_V1", "M3_CycleV1"),
         (ArmId::M3CycleV2, "M3_CYCLE_V2", "M3_CycleV2"),
+        (ArmId::M5HeavyRef, "M5_HEAVY_REF", "M5_Heavy_Ref"),
+        (
+            ArmId::M5HeavyCycleV2,
+            "M5_HEAVY_CYCLE_V2",
+            "M5_Heavy_CycleV2",
+        ),
         (ArmId::M4Ref, "M4_REF", "M4_Ref"),
-        (ArmId::M4CycleV1, "M4_CYCLE_V1", "M4_CycleV1"),
-        (ArmId::M4CycleV2, "M4_CYCLE_V2", "M4_CycleV2"),
         (ArmId::M4FortressV3, "M4_FORTRESS_V3", "M4_FortressV3"),
     ];
     for (idx, (id, name, vdir)) in expected.iter().enumerate() {
@@ -1193,9 +1194,7 @@ fn test_m3_cycle_v1_v2_isolated_on_standard_12_and_zero_v3_symbols() -> TestResu
                 && pol.vault_dir_name() == *vdir
                 && !name.contains("CYCLE_V3")
                 && !vdir.contains("CycleV3")
-                && *name != "M1_CYCLE_V3"
-                && *name != "M4_CYCLE_V3"
-                && (!name.starts_with("M3")
+                && (!name.starts_with("M3") && !name.starts_with("M5")
                     || (!name.contains("FORTRESS") && !name.contains("V3"))),
             &format!("arm registry mismatch at {idx}: {spec:?}"),
         )?;
@@ -1203,8 +1202,8 @@ fn test_m3_cycle_v1_v2_isolated_on_standard_12_and_zero_v3_symbols() -> TestResu
 
     let check_m3 = |pol: &dyn ArmPolicy, var: CycleFlushVariant| -> TestResult {
         check(
-            pol.allowed_symbols() == STANDARD_12
-                && pol.symbol_mask() == SymbolMask::all_standard_12()
+            pol.allowed_symbols() == M3_11
+                && pol.symbol_mask() == SymbolMask::all_m3_11()
                 && !pol.uses_treasury_option_a_plus()
                 && pol.uses_surgical_pruning_v13()
                 && !pol.uses_emergency_pruning_2a_2b()
@@ -1213,7 +1212,6 @@ fn test_m3_cycle_v1_v2_isolated_on_standard_12_and_zero_v3_symbols() -> TestResu
             "M3 cycle policy contract mismatch",
         )
     };
-    check_m3(&M3_V1_POLICY, CycleFlushVariant::V1)?;
     check_m3(&M3_V2_POLICY, CycleFlushVariant::V2)?;
 
     let dir = TempDirGuard::new("v41b_m3_isolation")?;
@@ -1223,8 +1221,8 @@ fn test_m3_cycle_v1_v2_isolated_on_standard_12_and_zero_v3_symbols() -> TestResu
         (ORACLE_SYMBOL, 100_000),
         ("SOLUSDT", 100_000),
         ("ADAUSDT", 100_000),
-        ("ZETAUSDT", 10_000),
-        ("AAVEUSDT", 100_000),
+        ("LTCUSDT", 10_000),
+        ("EDENUSDT", 100_000),
     ]
     .iter()
     .enumerate()
@@ -1244,58 +1242,57 @@ fn test_m3_cycle_v1_v2_isolated_on_standard_12_and_zero_v3_symbols() -> TestResu
     for _ in 0..2 {
         t = push_long_tp_win(&mut run, t, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
         t = push_long_tp_win(&mut run, t, "ADAUSDT", 100 * E8, 100_000, 1_000 * E8)?;
-        t = push_long_tp_win(&mut run, t, "ZETAUSDT", E8, 10_000, 5_000 * E8)?;
-        t = push_long_tp_win(&mut run, t, "AAVEUSDT", 100 * E8, 100_000, 1_000 * E8)?;
+        t = push_long_tp_win(&mut run, t, "LTCUSDT", E8, 10_000, 5_000 * E8)?;
+        t = push_long_tp_win(&mut run, t, "EDENUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     }
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "M3 isolation drift != 0")?;
 
-    for vdir in ["M3_CycleV1", "M3_CycleV2"] {
-        let trs: Vec<VaultTradeRecord> = fs::read_to_string(dir.0.join(vdir).join("trades.jsonl"))?
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(serde_json::from_str)
-            .collect::<Result<Vec<_>, _>>()?;
-        let syms: BTreeSet<&str> = trs.iter().map(|r| r.symbol.as_str()).collect();
-        check(
-            syms.contains("SOLUSDT")
-                && syms.contains("ADAUSDT")
-                && !syms.contains("ZETAUSDT")
-                && !syms.contains("AAVEUSDT"),
-            &format!("{vdir} traded wrong symbols: {syms:?}"),
-        )?;
-        let asum: VaultArmSummary =
-            serde_json::from_str(&fs::read_to_string(dir.0.join(vdir).join("summary.json"))?)?;
-        check(
-            asum.max_abs_drift_e8 == 0
-                && asum
-                    .by_symbol
-                    .iter()
-                    .all(|b| b.symbol != "ZETAUSDT" && b.symbol != "AAVEUSDT"),
-            &format!("{vdir} summary isolation check failed"),
-        )?;
-    }
-
-    // Confirm M1_CycleV1 traded ZETAUSDT and M4_CycleV1 traded AAVEUSDT
-    let m1_syms: BTreeSet<String> = fs::read_to_string(dir.0.join("M1_CycleV1/trades.jsonl"))?
+    let trs: Vec<VaultTradeRecord> = fs::read_to_string(dir.0.join("M3_CycleV2/trades.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str::<VaultTradeRecord>(l).map(|r| r.symbol))
-        .collect::<Result<_, _>>()?;
-    let m4_syms: BTreeSet<String> = fs::read_to_string(dir.0.join("M4_CycleV1/trades.jsonl"))?
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<_>, _>>()?;
+    let syms: BTreeSet<&str> = trs.iter().map(|r| r.symbol.as_str()).collect();
+    check(
+        syms.contains("SOLUSDT")
+            && syms.contains("ADAUSDT")
+            && !syms.contains("LTCUSDT")
+            && !syms.contains("EDENUSDT"),
+        &format!("M3_CycleV2 traded wrong symbols: {syms:?}"),
+    )?;
+    let asum: VaultArmSummary =
+        serde_json::from_str(&fs::read_to_string(dir.0.join("M3_CycleV2/summary.json"))?)?;
+    check(
+        asum.max_abs_drift_e8 == 0
+            && asum
+                .by_symbol
+                .iter()
+                .all(|b| b.symbol != "LTCUSDT" && b.symbol != "EDENUSDT"),
+        "M3_CycleV2 summary isolation check failed",
+    )?;
+
+    // Confirm M5_Heavy_CycleV2 traded LTCUSDT and M4_FortressV3 traded EDENUSDT
+    let m5_syms: BTreeSet<String> =
+        fs::read_to_string(dir.0.join("M5_Heavy_CycleV2/trades.jsonl"))?
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str::<VaultTradeRecord>(l).map(|r| r.symbol))
+            .collect::<Result<_, _>>()?;
+    let m4_syms: BTreeSet<String> = fs::read_to_string(dir.0.join("M4_FortressV3/trades.jsonl"))?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str::<VaultTradeRecord>(l).map(|r| r.symbol))
         .collect::<Result<_, _>>()?;
     check(
-        m1_syms.contains("ZETAUSDT") && m4_syms.contains("AAVEUSDT"),
-        "witness trades missing on M1_CycleV1 or M4_CycleV1",
+        m5_syms.contains("LTCUSDT") && m4_syms.contains("EDENUSDT"),
+        "witness trades missing on M5_Heavy_CycleV2 or M4_FortressV3",
     )?;
     Ok(())
 }
 
 #[test]
-fn test_uniform_tier_naming_44_portfolios_e2e_zero_drift() -> TestResult {
+fn test_uniform_tier_naming_24_portfolios_e2e_zero_drift() -> TestResult {
     check(
         DEFAULT_TIERS_CSV == "100,200,1000,2000",
         "DEFAULT_TIERS_CSV mismatch",
@@ -1325,18 +1322,18 @@ fn test_uniform_tier_naming_44_portfolios_e2e_zero_drift() -> TestResult {
         "CapitalTier Display naming mismatch",
     )?;
     check(
-        (t_crit_holm(329)? - 4.1705).abs() < 0.0002,
-        "t_crit_holm(329) mismatch",
+        (t_crit_holm(334)? - 4.1739).abs() < 0.0002,
+        "t_crit_holm(334) mismatch",
     )?;
 
-    let dir = TempDirGuard::new("v41b_cli_36_portfolios")?;
+    let dir = TempDirGuard::new("v41b_cli_24_portfolios")?;
     let tape_path = dir.0.join("tape_24.ndjson");
     let out_jsonl = dir.0.join("pulses.jsonl");
     let cli_summary_json = dir.0.join("cli_summary.json");
     let trades_jsonl = dir.0.join("cli_trades.jsonl");
     let vault_dir = dir.0.join("vaults");
 
-    let union = all_v13_tradeable_union();
+    let union = all_v43_tradeable_union();
     let mut syms_24 = Vec::with_capacity(24);
     syms_24.push(ORACLE_SYMBOL);
     syms_24.extend(union);
@@ -1352,8 +1349,8 @@ fn test_uniform_tier_naming_44_portfolios_e2e_zero_drift() -> TestResult {
         for _ in 0..30 {
             for (sym, px, tk, fq) in [
                 ("SOLUSDT", 100 * E8, 100_000, 1_000 * E8),
-                ("ZETAUSDT", E8, 10_000, 5_000 * E8),
-                ("AAVEUSDT", 100 * E8, 100_000, 1_000 * E8),
+                ("LTCUSDT", E8, 10_000, 5_000 * E8),
+                ("EDENUSDT", 100 * E8, 100_000, 1_000 * E8),
             ] {
                 let (seq, t_next) = build_tp_win_seq(t, sym, px, tk, fq);
                 for ev in seq {
@@ -1365,8 +1362,8 @@ fn test_uniform_tier_naming_44_portfolios_e2e_zero_drift() -> TestResult {
         let t26 = t_anchor + 26 * HOUR;
         for (i, (sym, px, tk)) in [
             ("SOLUSDT", 100 * E8, 100_000),
-            ("ZETAUSDT", E8, 10_000),
-            ("AAVEUSDT", 100 * E8, 100_000),
+            ("LTCUSDT", E8, 10_000),
+            ("EDENUSDT", 100 * E8, 100_000),
         ]
         .iter()
         .enumerate()
@@ -1424,16 +1421,16 @@ fn test_uniform_tier_naming_44_portfolios_e2e_zero_drift() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_txt)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_txt)?;
     check(
-        cli_sum.m_cum_ref == 329
+        cli_sum.m_cum_ref == 334
             && cli_sum.specs_loaded == 24
-            && cli_sum.portfolios.len() == 44
+            && cli_sum.portfolios.len() == 24
             && cli_sum.global_max_abs_drift_e8 == 0
-            && sum_all.arm_vaults.len() == 11
-            && sum_all.summary.portfolios.len() == 44
+            && sum_all.arm_vaults.len() == 6
+            && sum_all.summary.portfolios.len() == 24
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 44
+            && latest.snapshots.len() == 24
             && latest.global_max_abs_drift_e8 == 0,
-        "44-portfolio CLI / summary_all / latest_state check failed",
+        "24-portfolio CLI / summary_all / latest_state check failed",
     )?;
 
     for arm in ArmId::ALL {
@@ -1472,8 +1469,9 @@ fn test_uniform_tier_naming_44_portfolios_e2e_zero_drift() -> TestResult {
 fn test_no_qfix_extended_only_30m_liq_cooldown_and_no_e6_cap() -> TestResult {
     let tier = CapitalTier::tier1000();
 
-    // Part A: 30m exact IsolatedLiquidation cooldown on M4_V1_POLICY (DOGEUSDT)
-    let mut r_a = AblationRunner::with_policies_and_tiers(0.0, 1, vec![&M4_V1_POLICY], &[tier]);
+    // Part A: 30m exact IsolatedLiquidation cooldown on M4_FORTRESS_V3_POLICY (DOGEUSDT)
+    let mut r_a =
+        AblationRunner::with_policies_and_tiers(0.0, 1, vec![&M4_FORTRESS_V3_POLICY], &[tier]);
     for sym in ["BTCUSDT", "DOGEUSDT"] {
         r_a.process_event(&ev_spec(1, sym, 100_000, 10_000_000))?;
     }
@@ -1616,8 +1614,9 @@ fn test_no_qfix_extended_only_30m_liq_cooldown_and_no_e6_cap() -> TestResult {
         "Part A drift != 0",
     )?;
 
-    // Part B: Open all 6 EXTRA_6 + 4 STANDARD_12 = 10 concurrent slots on M4_V1_POLICY (no E6_cap)
-    let mut r_b = AblationRunner::with_policies_and_tiers(0.0, 1, vec![&M4_V1_POLICY], &[tier]);
+    // Part B: Open all 6 EXTRA_6 + 4 M3_11 = 10 concurrent slots on M4_FORTRESS_V3_POLICY (no E6_cap)
+    let mut r_b =
+        AblationRunner::with_policies_and_tiers(0.0, 1, vec![&M4_FORTRESS_V3_POLICY], &[tier]);
     r_b.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
     for (idx, sym) in UNIVERSE_18.iter().enumerate() {
         let tk = if *sym == "1000PEPEUSDT" {
@@ -1728,7 +1727,7 @@ fn test_tp_standard_preserved_and_post_close_emits_tier_names() -> TestResult {
 
     let dir = TempDirGuard::new("v41b_post_close_tiers")?;
     let mut run =
-        AblationRunner::with_policies_and_tiers(0.0, 60, vec![&M3_V1_POLICY], &CapitalTier::ALL);
+        AblationRunner::with_policies_and_tiers(0.0, 60, vec![&M3_V2_POLICY], &CapitalTier::ALL);
     run.enable_vaults(&dir.0)?;
     for sym in ["BTCUSDT", "SOLUSDT"] {
         run.process_event(&ev_spec(1, sym, 100_000, 10_000_000))?;
@@ -1791,14 +1790,14 @@ fn test_tp_standard_preserved_and_post_close_emits_tier_names() -> TestResult {
         "post-close test zero drift failed",
     )?;
 
-    let trades_raw = fs::read_to_string(dir.0.join("M3_CycleV1/trades.jsonl"))?;
-    let events_raw = fs::read_to_string(dir.0.join("M3_CycleV1/events.jsonl"))?;
+    let trades_raw = fs::read_to_string(dir.0.join("M3_CycleV2/trades.jsonl"))?;
+    let events_raw = fs::read_to_string(dir.0.join("M3_CycleV2/events.jsonl"))?;
     check(
         !trades_raw.contains("Micro64")
             && !trades_raw.contains("Control2000")
             && !events_raw.contains("Micro64")
             && !events_raw.contains("Control2000"),
-        "legacy tier names leaked into M3_CycleV1 logs",
+        "legacy tier names leaked into M3_CycleV2 logs",
     )?;
 
     let mut tp_tiers = BTreeSet::new();

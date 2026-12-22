@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use vortex_alfa::application::ablation_pruning::PruneRule;
 use vortex_alfa::application::ablation_runner::{AblationRunner, ClosedTradeRecord};
 use vortex_alfa::application::ablation_vault_types::{VaultArmSummary, VaultTradeRecord};
-use vortex_alfa::domain::arms::m1_anti_loss_sv::M1_POLICY;
-use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
 use vortex_alfa::domain::arms::m3_sprt_bounded::M3_POLICY;
-use vortex_alfa::domain::arms::m4_cycle_variants::M4_V1_POLICY;
 use vortex_alfa::domain::arms::m4_m2_steroids_18::M4_POLICY;
+use vortex_alfa::domain::arms::m5_heavy_variants::M5_HEAVY_REF_POLICY;
 use vortex_alfa::domain::arms::ArmPolicy;
 use vortex_alfa::domain::signals::ablation_types::{CapitalTier, ExitReason, LiveEvent};
 use vortex_alfa::domain::treasury::{
@@ -254,10 +254,10 @@ fn all_five_tiers() -> Vec<CapitalTier> {
 
 #[test]
 fn test_1_level2a_unconditional_all_5_tiers_sf_zero_and_vault_locked() -> TestResult {
-    // Part A: 5/5 tiers on M1, M3, M4 with SF=0 and realized_net<=0, 100%-fill position crossing DistLiq<=10%
+    // Part A: 5/5 tiers on M5Heavy, M3, M4 with SF=0 and realized_net<=0, 100%-fill position crossing DistLiq<=10%
     let dir = TempDirGuard::new("va3_v131_t1a")?;
     let tiers = all_five_tiers();
-    let policies: Vec<&'static dyn ArmPolicy> = vec![&M1_POLICY, &M3_POLICY, &M4_POLICY];
+    let policies: Vec<&'static dyn ArmPolicy> = vec![&M5_HEAVY_REF_POLICY, &M3_POLICY, &M4_POLICY];
     let mut run = AblationRunner::with_policies_and_tiers(4.0, 0, policies, &tiers);
     run.enable_vaults(&dir.0)?;
     run.process_event(&ev_spec(1, "DOGEUSDT", 10_000, 10_000))?;
@@ -294,7 +294,7 @@ fn test_1_level2a_unconditional_all_5_tiers_sf_zero_and_vault_locked() -> TestRe
         "Test 1A must run 3 arms x 5 tiers = 15 portfolios",
     )?;
 
-    for vdir in ["M1_Ref", "M3_Ref", "M4_Ref"] {
+    for vdir in ["M5_Heavy_Ref", "M3_Ref", "M4_Ref"] {
         let trades = read_vault_trades(&dir.0, vdir)?;
         let arm_sum = read_arm_summary(&dir.0, vdir)?;
         let evs = read_vault_events(&dir.0, vdir)?;
@@ -781,16 +781,16 @@ fn test_3_level2b_chronic_preserves_sf_net_1to1_and_15m_cooldown() -> TestResult
 fn test_4_per_symbol_30m_cooldown_post_emergency_event_time() -> TestResult {
     let dir = TempDirGuard::new("va3_v131_t4")?;
     let policies: Vec<&'static dyn ArmPolicy> = vec![
-        &M1_POLICY,
+        &M5_HEAVY_REF_POLICY,
         &M3_POLICY,
         &M4_POLICY,
-        &M1_V1_POLICY,
-        &M4_V1_POLICY,
+        &M3_V2_POLICY,
+        &M4_FORTRESS_V3_POLICY,
     ];
     let mut run =
         AblationRunner::with_policies_and_tiers(4.0, 0, policies, &[CapitalTier::from_usd(500)]);
     run.enable_vaults(&dir.0)?;
-    // DOGEUSDT & UNIUSDT belong to ALL 5 arms (STANDARD_12 ∩ HIVOL_12 ∩ UNIVERSE_18)
+    // DOGEUSDT & UNIUSDT belong to ALL 5 arms (M3_11 ∩ M5_HEAVY_17 ∩ UNIVERSE_18)
     run.process_event(&ev_spec(1, "DOGEUSDT", 10_000, 10_000))?;
     run.process_event(&ev_spec(2, "UNIUSDT", 10_000, 10_000))?;
 
@@ -849,7 +849,7 @@ fn test_4_per_symbol_30m_cooldown_post_emergency_event_time() -> TestResult {
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "Test 4 zero drift")?;
 
-    for vdir in ["M1_Ref", "M3_Ref", "M4_Ref"] {
+    for vdir in ["M5_Heavy_Ref", "M3_Ref", "M4_Ref"] {
         let trs = read_vault_trades(&dir.0, vdir)?;
         let doge: Vec<&VaultTradeRecord> = trs.iter().filter(|x| x.symbol == "DOGEUSDT").collect();
         let uni: Vec<&VaultTradeRecord> = trs.iter().filter(|x| x.symbol == "UNIUSDT").collect();
@@ -871,8 +871,8 @@ fn test_4_per_symbol_30m_cooldown_post_emergency_event_time() -> TestResult {
             ),
         )?;
     }
-    // Cycle arms M1_CycleV1/M4_CycleV1 do NOT use L2A/L2B emergency pruning/cooldown (0 slot_cap vetoes and 0 PruneEmergency)
-    for vdir in ["M1_CycleV1", "M4_CycleV1"] {
+    // Cycle arms M3_CycleV2/M4_FortressV3 do NOT use L2A/L2B emergency pruning/cooldown (0 slot_cap vetoes and 0 PruneEmergency)
+    for vdir in ["M3_CycleV2", "M4_FortressV3"] {
         let cyc_doge: Vec<_> = read_vault_trades(&dir.0, vdir)?
             .into_iter()
             .filter(|x| x.symbol == "DOGEUSDT")
@@ -897,10 +897,14 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     // held 35m, 92% partial TP exit fill at +18 bps leaving 8% (< 15%) in p.qty_e8 -> must NEVER trigger PruneAntiStub!
     let dir_a = TempDirGuard::new("va3_v131_t5a")?;
     let tiers_a = vec![CapitalTier::from_usd(1000), CapitalTier::tier2000()];
-    let mut run_a =
-        AblationRunner::with_policies_and_tiers(4.0, 0, vec![&M1_POLICY, &M3_POLICY], &tiers_a);
+    let mut run_a = AblationRunner::with_policies_and_tiers(
+        4.0,
+        0,
+        vec![&M5_HEAVY_REF_POLICY, &M3_POLICY],
+        &tiers_a,
+    );
     run_a.enable_vaults(&dir_a.0)?;
-    run_a.process_event(&ev_spec(1, "ZETAUSDT", 10_000, 10_000_000))?;
+    run_a.process_event(&ev_spec(1, "LTCUSDT", 10_000, 10_000_000))?;
     run_a.process_event(&ev_spec(2, "DOGEUSDT", 10_000, 10_000_000))?;
 
     let mut t = open_long_dollar(&mut run_a, SEC, "DOGEUSDT", E8_64, 1_000 * E8_64, false)?;
@@ -963,7 +967,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
 
     let sum_a = run_a.finish(0)?;
     check(sum_a.global_max_abs_drift_e8 == 0, "Test 5A zero drift")?;
-    for vdir in ["M1_Ref", "M3_Ref"] {
+    for vdir in ["M5_Heavy_Ref", "M3_Ref"] {
         let trs = read_vault_trades(&dir_a.0, vdir)?;
         let evs = read_vault_events(&dir_a.0, vdir)?;
         let anti_evs = evs
@@ -998,18 +1002,18 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     let mut run_b = AblationRunner::with_policies_and_tiers(
         50.0,
         0,
-        vec![&M1_POLICY],
+        vec![&M5_HEAVY_REF_POLICY],
         &[CapitalTier::tier2000()],
     );
     run_b.enable_vaults(&dir_b.0)?;
-    run_b.process_event(&ev_spec(1, "ZETAUSDT", 10_000, 10_000_000))?;
+    run_b.process_event(&ev_spec(1, "LTCUSDT", 10_000, 10_000_000))?;
 
     // Trade 1 (Positive Control): genuine 3% stub ($20 on $656.25 clip) -> PruneAntiStub
-    let mut tb = open_long_dollar(&mut run_b, SEC, "ZETAUSDT", E8_64, 20 * E8_64, true)?;
+    let mut tb = open_long_dollar(&mut run_b, SEC, "LTCUSDT", E8_64, 20 * E8_64, true)?;
     tb += 31 * 60 * SEC;
     run_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         99_990_000,
         100_000_000,
         5_000 * E8_64,
@@ -1018,7 +1022,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     tb += 65 * SEC;
     run_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         99_990_000,
         100_000_000,
         5_000 * E8_64,
@@ -1027,20 +1031,20 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     tb += 60 * MS;
     run_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         99_990_000,
         100_000_000,
         5_000 * E8_64,
         5_000 * E8_64,
     ))?;
 
-    // Trade 2 (Cross-trade state reset): immediately open 100%-fill position on ZETAUSDT, hold 35m, close TP -> must NOT inherit AntiStub
+    // Trade 2 (Cross-trade state reset): immediately open 100%-fill position on LTCUSDT, hold 35m, close TP -> must NOT inherit AntiStub
     tb += 5 * SEC;
-    tb = open_long_dollar(&mut run_b, tb, "ZETAUSDT", E8_64, 1_000 * E8_64, false)?;
+    tb = open_long_dollar(&mut run_b, tb, "LTCUSDT", E8_64, 1_000 * E8_64, false)?;
     tb += 35 * 60 * SEC;
     run_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         100_200_000,
         100_210_000,
         5_000 * E8_64,
@@ -1048,7 +1052,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     ))?;
     run_b.process_event(&ev_trade(
         tb + 10 * MS,
-        "ZETAUSDT",
+        "LTCUSDT",
         Side::Long,
         100_210_000,
         10_000 * E8_64,
@@ -1056,7 +1060,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     tb += 5 * SEC;
     run_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         E8_64,
         E8_64 + 10_000,
         5_000 * E8_64,
@@ -1066,11 +1070,11 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     // Trade 3 (RTT entry-fill race): open 3% stub WITHOUT cancelling resting entry, let Level 0 arm at 31m,
     // then within the 50ms RTT cancel window fill the remaining entry -> AntiStub disarms cleanly and closes TP!
     tb += 5 * SEC;
-    tb = open_long_dollar(&mut run_b, tb, "ZETAUSDT", E8_64, 20 * E8_64, false)?;
+    tb = open_long_dollar(&mut run_b, tb, "LTCUSDT", E8_64, 20 * E8_64, false)?;
     tb += 31 * 60 * SEC;
     run_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         E8_64,
         E8_64 + 10_000,
         5_000 * E8_64,
@@ -1078,7 +1082,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     ))?;
     run_b.process_event(&ev_trade(
         tb + 10 * MS,
-        "ZETAUSDT",
+        "LTCUSDT",
         Side::Short,
         E8_64,
         10_000 * E8_64,
@@ -1087,7 +1091,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     tb += 100 * MS;
     run_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         E8_64,
         E8_64 + 10_000,
         5_000 * E8_64,
@@ -1096,7 +1100,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     tb += 70 * SEC;
     run_b.process_event(&ev_book(
         tb,
-        "ZETAUSDT",
+        "LTCUSDT",
         100_200_000,
         100_210_000,
         5_000 * E8_64,
@@ -1104,7 +1108,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
     ))?;
     run_b.process_event(&ev_trade(
         tb + 10 * MS,
-        "ZETAUSDT",
+        "LTCUSDT",
         Side::Long,
         100_210_000,
         10_000 * E8_64,
@@ -1112,7 +1116,7 @@ fn test_5_prune_antistub_bug_repro_and_genuine_stub_positive_control() -> TestRe
 
     let sum_b = run_b.finish(0)?;
     check(sum_b.global_max_abs_drift_e8 == 0, "Test 5B zero drift")?;
-    let trs_b = read_vault_trades(&dir_b.0, "M1_Ref")?;
+    let trs_b = read_vault_trades(&dir_b.0, "M5_Heavy_Ref")?;
     check(
         trs_b.len() == 3
             && trs_b[0].exit_reason == ExitReason::PruneAntiStub

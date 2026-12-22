@@ -3,21 +3,23 @@ from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import threading
 import time
 from typing import Any
 
 from . import (
-    E8_F, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
-    is_forbidden_all, norm_arm_any, norm_tier_or_empty,
-    resolve_arm_strict, resolve_tier_strict, universe_for_arm,
+    ARM_META, E8_F, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
+    is_forbidden_all, norm_tier_or_empty,
+    resolve_arm_strict, resolve_tier_strict,
 )
 from .goal_metrics import compress_compact_series, tier100_compact_from_tier
 from .vault_arm_cache import _ArmVaultCache
 from .vault_builders import _build_open_position, _build_portfolio_row, build_audit_text
+from .vault_history import (
+    _V4_SVCS, collect_server_health as _collect_server_health, dir_from_canon,
+    discover_vault_arms, ensure_arm_cache, resolve_historical_arm, universe_any,
+)
 from .vault_payload import assemble_audit_payload
 from .vault_records import (
     HEALTH_TTL_SECS, MIB, TARGET_HOURS, _MID_SYM_MAXLEN,
@@ -26,64 +28,9 @@ from .vault_records import (
 )
 from .vault_trades_query import query_arm_trades
 
-_V4_SVCS = ("vortex-alfa4-168h.service", "vortex-alfa4-web.service", "vortex-alfa4-tg.service")
-
-
-def _cmd_out(args: list[str]) -> str:
-    try:
-        return subprocess.check_output(args, text=True, timeout=1.5, stderr=subprocess.DEVNULL)
-    except Exception:
-        return ""
-
-
-def _collect_server_health(base_dir: Path) -> dict[str, Any]:
-    """Collect host RAM, disk, and systemd service telemetry for /api/status and /api/audit."""
-    services, mem, df, dt, dp = {}, {}, 0.0, 0.0, 0.0
-    for svc in _V4_SVCS:
-        kv = dict(
-            ln.split("=", 1)
-            for ln in _cmd_out([
-                "systemctl", "show", svc,
-                "-p", "ActiveState", "-p", "SubState", "-p", "NRestarts",
-                "-p", "MemoryCurrent", "-p", "MemoryPeak",
-            ]).splitlines()
-            if "=" in ln
-        )
-        mc, mp = kv.get("MemoryCurrent", ""), kv.get("MemoryPeak", "")
-        services[svc] = {
-            "state": kv.get("ActiveState", "unknown"), "sub": kv.get("SubState", ""),
-            "restarts": _i(kv.get("NRestarts")),
-            "mem_mib": round(int(mc) / MIB, 1) if mc.isdigit() else 0.0,
-            "peak_mib": round(int(mp) / MIB, 1) if mp.isdigit() else 0.0,
-        }
-    try:
-        for ln in Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore").splitlines():
-            if ln.startswith(("MemTotal:", "MemAvailable:", "SwapTotal:", "SwapFree:")):
-                mem[ln.split(":", 1)[0]] = _i(ln.split()[1])
-    except OSError:
-        pass
-    try:
-        du = shutil.disk_usage(str(base_dir if base_dir.exists() else Path.cwd()))
-        df = round(du.free / (1024.0 ** 3), 2)
-        dt = round(du.total / (1024.0 ** 3), 2)
-        dp = round(100.0 * du.used / max(1, du.total), 1)
-    except OSError:
-        pass
-    warns = [
-        ln for ln in _cmd_out(["journalctl", "-u", _V4_SVCS[0], "-n", "120", "--no-pager"]).splitlines()
-        if any(t in ln.lower() for t in ("error", "warn", "traceback", "exception", "fail"))
-    ][-8:]
-    return {
-        "services": services,
-        "host_ram_avail_mb": round(mem.get("MemAvailable", 0) / 1024.0, 0),
-        "host_ram_total_mb": round(mem.get("MemTotal", 0) / 1024.0, 0),
-        "host_swap_used_mb": round(max(0, mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)) / 1024.0, 0),
-        "disk_free_gb": df, "disk_total_gb": dt, "disk_used_pct": dp, "warnings": warns,
-    }
-
 
 class VaultObservatoryStore:
-    """Isolated V4.3 Cycle-Flush & Fortress V3 observatory store with bounded-RAM streaming ingestion."""
+    """Isolated V4.3 CycleV2 & Fortress V3 observatory store (plus V4.1/V4.2.1 retrocompat)."""
 
     def __init__(
         self, vault_dir: Path | None = None, summary_path: Path | None = None,
@@ -95,6 +42,7 @@ class VaultObservatoryStore:
         self.trades_path = Path(trades_path) if trades_path else None
         self._lock = threading.Lock()
         self._arms = {a: _ArmVaultCache(a, vd) for a, vd, *_ in V4_ARMS}
+        self._hist_arms: dict[str, _ArmVaultCache] = {}
         self._jcache: dict[str, tuple[tuple[int, int, int], dict[str, Any]]] = {}
         self._mkt_tail = _JsonlTail()
         self._market_bars_by_sym: dict[str, deque[_MarketBar1m]] = {}
@@ -166,9 +114,15 @@ class VaultObservatoryStore:
         self._market_l5_bv01_present += l5_present
         self._market_l5_bv01_total += sym_cnt
 
+    def _all_arms(self) -> dict[str, _ArmVaultCache]:
+        return {**self._arms, **self._hist_arms} if self._hist_arms else self._arms
+
+    def _ensure_arm(self, raw_arm: Any) -> str:
+        return ensure_arm_cache(raw_arm, self._arms, self._hist_arms, _ArmVaultCache)
+
     def _detect_mode(self) -> str:
         vd = self.vault_dir
-        if vd is not None and ((vd / "latest_state.json").is_file() or (vd / "summary_all.json").is_file() or any((vd / c.vdir).is_dir() for c in self._arms.values())):
+        if vd is not None and ((vd / "latest_state.json").is_file() or (vd / "summary_all.json").is_file() or any((vd / c.vdir).is_dir() for c in self._all_arms().values())):
             return "vault_v4"
         if any(p is not None and p.is_file() for p in (self.summary_path, self.events_path, self.trades_path)):
             return "legacy"
@@ -177,7 +131,7 @@ class VaultObservatoryStore:
     def _reset_leg_events(self) -> None:
         self._leg_pulse = None
         self._leg_first_ts_ns = self._leg_pulses = 0
-        for c in self._arms.values():
+        for c in self._all_arms().values():
             c.tier100_series.clear()
 
     def _ingest_leg_event(self, row: dict[str, Any]) -> None:
@@ -187,8 +141,8 @@ class VaultObservatoryStore:
         if ts_ns > 0 and (self._leg_first_ts_ns == 0 or ts_ns < self._leg_first_ts_ns):
             self._leg_first_ts_ns = ts_ns
         for sn in row.get("snapshots") or ():
-            if isinstance(sn, dict) and (arm := norm_arm_any(sn.get("arm"))) in self._arms and norm_tier_or_empty(sn.get("tier")) == "Tier100":
-                c = self._arms[arm]
+            if isinstance(sn, dict) and (arm := self._ensure_arm(sn.get("arm"))) and norm_tier_or_empty(sn.get("tier")) == "Tier100":
+                c = self._all_arms()[arm]
                 pt = tier100_compact_from_tier(ts_ns, sn)
                 if c.tier100_series and pt[0] == c.tier100_series[-1][0]:
                     c.tier100_series[-1] = pt
@@ -198,32 +152,44 @@ class VaultObservatoryStore:
                     c.tier100_series = compress_compact_series(c.tier100_series, 300)
 
     def _reset_leg_trades(self) -> None:
-        for c in self._arms.values():
+        for c in self._all_arms().values():
             c._reset_trades()
 
     def _ingest_leg_trade(self, row: dict[str, Any]) -> None:
-        if (arm := norm_arm_any(row.get("arm"))) in self._arms:
-            self._arms[arm].ingest_trade(row)
+        if arm := self._ensure_arm(row.get("arm")):
+            self._all_arms()[arm].ingest_trade(row)
 
     def _refresh_unlocked(self) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None, dict[str, dict[str, Any]]]:
+        if self.vault_dir is not None:
+            discover_vault_arms(self.vault_dir, self._arms, self._hist_arms, _ArmVaultCache)
         mode = self._detect_mode()
         if self._last_mode and mode != self._last_mode:
             self._arms = {a: _ArmVaultCache(a, vd) for a, vd, *_ in V4_ARMS}
+            self._hist_arms.clear()
             self._mkt_tail = _JsonlTail()
             self._reset_market()
             self._leg_pulse = None
             self._leg_first_ts_ns = self._leg_pulses = 0
             self._leg_ev_tail, self._leg_tr_tail = _JsonlTail(), _JsonlTail()
+            if self.vault_dir is not None:
+                discover_vault_arms(self.vault_dir, self._arms, self._hist_arms, _ArmVaultCache)
         self._last_mode = mode
         if mode == "vault_v4" and self.vault_dir is not None:
             latest = _read_json_cached(self._jcache, "latest", self.vault_dir / "latest_state.json")
             sum_all = _read_json_cached(self._jcache, "sum_all", self.vault_dir / "summary_all.json")
+            for sn in (latest or {}).get("snapshots") or ():
+                if isinstance(sn, dict):
+                    self._ensure_arm(sn.get("arm"))
+            s_in = (sum_all or {}).get("summary") or {}
+            for sn in s_in.get("portfolios") or (sum_all or {}).get("portfolios") or (sum_all or {}).get("snapshots") or ():
+                if isinstance(sn, dict):
+                    self._ensure_arm(sn.get("arm"))
             mkt_path = self.vault_dir / "market_1m.jsonl"
             self._mkt_tail.poll(mkt_path, on_row=self._ingest_market, on_reset=self._reset_market)
             if mkt_path.is_file():
                 self._market_file_present = True
-            av_map = {a: av for av in (sum_all or {}).get("arm_vaults") or () if isinstance(av, dict) and (a := norm_arm_any(av.get("arm")))}
-            for arm, c in self._arms.items():
+            av_map = {a: av for av in (sum_all or {}).get("arm_vaults") or () if isinstance(av, dict) and (a := self._ensure_arm(av.get("arm")))}
+            for arm, c in self._all_arms().items():
                 c.poll(self.vault_dir)
                 if arm not in av_map and (arm_s := _read_json_cached(self._jcache, f"sum:{arm}", self.vault_dir / c.vdir / "summary.json")):
                     av_map[arm] = arm_s
@@ -232,6 +198,35 @@ class VaultObservatoryStore:
         self._leg_ev_tail.poll(self.events_path, on_row=self._ingest_leg_event, on_reset=self._reset_leg_events)
         self._leg_tr_tail.poll(self.trades_path, on_row=self._ingest_leg_trade, on_reset=self._reset_leg_trades)
         return mode, self._leg_pulse, sum_leg, {}
+
+    def resolve_arm(self, raw_arm: Any) -> str:
+        """Resolve active V4.3 arm, or historical arm discovered in an open historical vault."""
+        try:
+            return resolve_arm_strict(raw_arm)
+        except ValueError:
+            with self._lock:
+                self._refresh_unlocked()
+                hist = dict(self._hist_arms)
+            return resolve_historical_arm(raw_arm, hist)
+
+    def vault_dir_for(self, canon_arm: str) -> str:
+        """Return isolated vault subdirectory name for an active or historical arm."""
+        if canon_arm in ARM_META:
+            return ARM_META[canon_arm][0]
+        if (c := self._hist_arms.get(canon_arm)) is not None:
+            return c.vdir
+        return dir_from_canon(canon_arm)
+
+    def has_historical_symbol(self, canon_arm: str, sym: str) -> bool:
+        """Return True when viewing a historical vault and sym exists in its records/market."""
+        with self._lock:
+            self._refresh_unlocked()
+            if not self._hist_arms:
+                return False
+            all_arms = self._all_arms()
+            if sym in universe_any(canon_arm) or sym in self._market_bars_by_sym:
+                return True
+            return any(sym in c.seen_symbols for c in all_arms.values())
 
     def _get_health(self, force: bool = False) -> dict[str, Any]:
         now = time.monotonic()
@@ -257,7 +252,7 @@ class VaultObservatoryStore:
                 "bars_by_sym": {k: list(v) for k, v in self._market_bars_by_sym.items()},
             }
             payload, active_arms, active_tiers = assemble_audit_payload(
-                mode=mode, vault_dir=self.vault_dir, arms=self._arms,
+                mode=mode, vault_dir=self.vault_dir, arms=self._all_arms(),
                 latest=latest, sum_all=sum_all, av_map=av_map,
                 market_state=mkt_state,
                 leg_first_ts_ns=self._leg_first_ts_ns, leg_pulses=self._leg_pulses,
@@ -278,10 +273,10 @@ class VaultObservatoryStore:
         sort_by: str = "ts", sort_dir: str = "desc",
     ) -> dict[str, Any]:
         """Query 100% of closed trades isolated to one (arm, tier) with UI-01 filters and sorting."""
-        canon_arm, canon_tier = resolve_arm_strict(arm), resolve_tier_strict(tier)
+        canon_arm, canon_tier = self.resolve_arm(arm), resolve_tier_strict(tier)
         with self._lock:
             mode, _, _, _ = self._refresh_unlocked()
-            c = self._arms[canon_arm]
+            c = self._all_arms()[canon_arm]
             use_disk = c.trades_total > len(c.trades)
             tier_tr = [] if use_disk else [t for t in c.trades if t.tier == canon_tier]
             markouts = dict(c.markouts_by_tid)
@@ -301,14 +296,14 @@ class VaultObservatoryStore:
 
     def get_arm_events(self, arm: str, tier: str, limit: int = 100, event_type: str = "") -> dict[str, Any]:
         """Query Cycle-Flush, Option A+, Feeder, and Pruning events isolated to one (arm, tier)."""
-        canon_arm, canon_tier = resolve_arm_strict(arm), resolve_tier_strict(tier)
+        canon_arm, canon_tier = self.resolve_arm(arm), resolve_tier_strict(tier)
         if event_type.strip() and is_forbidden_all(event_type):
             raise ValueError(f"forbidden event_type filter: {event_type!r}")
         et_f = event_type.strip()
         lim = min(max(1, _i(limit, 100)), 1000)
         with self._lock:
             self._refresh_unlocked()
-            c = self._arms[canon_arm]
+            c = self._all_arms()[canon_arm]
             counts = {et: cnt for (t, et), cnt in c.event_counts.items() if t == canon_tier or (et == "feeder_status" and not t)}
             if et_f in (
                 "queue_abort", "post_close_update", "markout_update",
@@ -335,10 +330,10 @@ class VaultObservatoryStore:
 
     def get_arm_fifo_curve(self, arm: str) -> dict[str, Any]:
         """Return active-tier FIFO fill-ratio curve for a single arm using incremental accumulators."""
-        canon_arm = resolve_arm_strict(arm)
+        canon_arm = self.resolve_arm(arm)
         with self._lock:
             mode, latest, sum_all, av_map = self._refresh_unlocked()
-            c = self._arms[canon_arm]
+            c = self._all_arms()[canon_arm]
             av = av_map.get(canon_arm) if mode == "vault_v4" else None
             snap_src = (sum_all.get("summary") or {}).get("portfolios") or sum_all.get("portfolios") or [] if sum_all else ((latest or {}).get("snapshots") or [])
             snap_tiers = {t for r in snap_src if isinstance(r, dict) and (t := norm_tier_or_empty(r.get("tier")))}
@@ -373,14 +368,14 @@ class VaultObservatoryStore:
 
     def get_klines_context(self, arm: str, tier: str, symbol: str) -> dict[str, Any]:
         """Return live position, trade markers, mid_bars (market_1m), mid_points, and price_points."""
-        canon_arm, canon_tier = resolve_arm_strict(arm), resolve_tier_strict(tier)
+        canon_arm, canon_tier = self.resolve_arm(arm), resolve_tier_strict(tier)
         sym = str(symbol or "").strip().upper()
         if not sym or is_forbidden_all(sym):
             raise ValueError(f"invalid symbol: {symbol!r}")
         payload = self.get_audit_payload()
         open_pos = next((p for p in payload["open_positions"] if p["arm"] == canon_arm and p["tier"] == canon_tier and p["symbol"] == sym), None)
         with self._lock:
-            c = self._arms[canon_arm]
+            c = self._all_arms()[canon_arm]
             trades = sorted([t for t in c.trades if t.tier == canon_tier and t.symbol == sym], key=lambda t: t.ts_ns)[-200:]
             evs = [e for e in c.events if e.tier == canon_tier and e.symbol == sym]
             mkt_bars = list(self._market_bars_by_sym.get(sym) or ())
@@ -410,13 +405,13 @@ class VaultObservatoryStore:
         pts.sort(key=lambda x: x[0])
         return {
             "arm": canon_arm, "tier": canon_tier, "symbol": sym,
-            "in_arm_universe": sym in universe_for_arm(canon_arm),
+            "in_arm_universe": sym in universe_any(canon_arm),
             "open_position": open_pos, "trade_markers": markers,
             "mid_bars": mid_bars, "mid_points": mid_pts, "price_points": pts,
         }
 
     def build_audit_text(self) -> str:
-        """Build complete V4.2.1/V4.3 Cycle-Flush & Fortress V3 forensic plain-text audit report."""
+        """Build complete V4.3 CycleV2 & Fortress V3 (and historical V4.1/V4.2.1) forensic plain-text audit report."""
         return build_audit_text(self.get_audit_payload(force_health=True))
 
 

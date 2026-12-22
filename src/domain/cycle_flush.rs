@@ -46,7 +46,6 @@ impl CycleFlushState {
     #[must_use]
     pub const fn active_theta_bps(&self, elapsed_ns: i64) -> Option<i64> {
         match self.variant {
-            CycleFlushVariant::V1 => theta_v1_bps(elapsed_ns),
             CycleFlushVariant::V2 => theta_v2_bps(elapsed_ns),
         }
     }
@@ -178,7 +177,6 @@ impl CycleFlushState {
             return;
         }
         let cap_ts = match self.variant {
-            CycleFlushVariant::V1 => start_ts.saturating_add(56 * NS_PER_HOUR),
             CycleFlushVariant::V2 => start_ts.saturating_add(49 * NS_PER_HOUR),
         };
         if let Some(pe) = prev {

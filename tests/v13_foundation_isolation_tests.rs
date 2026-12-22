@@ -1,7 +1,7 @@
 use std::error::Error;
 
 use vortex_alfa::domain::arms::m3_sprt_bounded::{SprtTracker, TAU_MAX_NS};
-use vortex_alfa::domain::arms::universes::{HIVOL_12, STANDARD_12, UNIVERSE_18};
+use vortex_alfa::domain::arms::universes::{M3_11, M5_HEAVY_17, UNIVERSE_18};
 use vortex_alfa::domain::arms::{
     active_arm_registry, policy_for, ArmPolicy, ArmSpec, EntryVeto, ExitMode, SymbolMask,
     TpPlacementMode,
@@ -69,27 +69,28 @@ fn clean_sig(side: Side, score_3f: f64) -> EntrySignal {
 #[test]
 fn symbol_mask_bounds_and_shift_overflow_safety() -> TestResult {
     check(
-        (0..12).all(|idx| SymbolMask::ALL_12.contains(idx)),
-        "ALL_12 indices 0..12 must be true",
+        (0..11).all(|idx| SymbolMask::ALL_11.contains(idx)),
+        "ALL_11 indices 0..11 must be true",
     )?;
     check(
-        (12..64).all(|idx| !SymbolMask::ALL_12.contains(idx)),
-        "ALL_12 indices 12..64 must be false",
+        (11..64).all(|idx| !SymbolMask::ALL_11.contains(idx)),
+        "ALL_11 indices 11..64 must be false",
     )?;
     for &oob in &[64usize, 65, 100, usize::MAX] {
         check(
-            !SymbolMask::ALL_12.contains(oob),
-            &format!("ALL_12 out-of-bounds index {oob} must be false"),
+            !SymbolMask::ALL_11.contains(oob),
+            &format!("ALL_11 out-of-bounds index {oob} must be false"),
         )?;
     }
     check(
-        SymbolMask::ALL_12.count() == 12,
-        "ALL_12 count must equal 12",
+        SymbolMask::ALL_11.count() == 11,
+        "ALL_11 count must equal 11",
     )?;
-    check(!SymbolMask::ALL_12.is_empty(), "ALL_12 must not be empty")?;
+    check(!SymbolMask::ALL_11.is_empty(), "ALL_11 must not be empty")?;
     check(
-        SymbolMask::default() == SymbolMask::ALL_12,
-        "SymbolMask::default() must equal ALL_12",
+        SymbolMask::default() == SymbolMask::ALL_11
+            && SymbolMask::all_m3_11() == SymbolMask::ALL_11,
+        "SymbolMask::default() and all_m3_11() must equal ALL_11",
     )?;
     check(
         SymbolMask::EMPTY.is_empty()
@@ -176,26 +177,21 @@ fn symbol_mask_bounds_and_shift_overflow_safety() -> TestResult {
 fn registry_order_and_disjoint_arm_isolation() -> TestResult {
     let registry = active_arm_registry();
     let expected_order = [
-        ArmId::M1Ref,
-        ArmId::M1CycleV1,
-        ArmId::M1CycleV2,
-        ArmId::M1FortressV3,
         ArmId::M3Ref,
-        ArmId::M3CycleV1,
         ArmId::M3CycleV2,
+        ArmId::M5HeavyRef,
+        ArmId::M5HeavyCycleV2,
         ArmId::M4Ref,
-        ArmId::M4CycleV1,
-        ArmId::M4CycleV2,
         ArmId::M4FortressV3,
     ];
     check(
         registry.len() == expected_order.len(),
-        "active_arm_registry must contain exactly 11 V4.2 arms",
+        "active_arm_registry must contain exactly 6 V4.3 arms",
     )?;
     let observed_order: Vec<ArmId> = registry.iter().map(|p| p.spec().id).collect();
     check(
         observed_order == expected_order,
-        "active_arm_registry order must match V4.2 11-arm M1 -> M3 -> M4 order",
+        "active_arm_registry order must match V4.3 6-arm M3 -> M5 -> M4 order",
     )?;
     for (idx, &arm_id) in expected_order.iter().enumerate() {
         check(
@@ -204,93 +200,94 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
         )?;
     }
 
-    // M1_REF: HIVOL_12 universe, all V1.3 hooks + Option A+ + surgical pruning + M1_Ref vault
-    let m1 = policy_for(ArmId::M1Ref);
+    // M5_HEAVY_REF: M5_HEAVY_17 universe, all V1.3 hooks + Option A+ + surgical pruning + M5_Heavy_Ref vault
+    let m5 = policy_for(ArmId::M5HeavyRef);
     check(
-        m1.spec().name == "M1_REF"
-            && m1.allowed_symbols() == HIVOL_12
-            && m1.vault_dir_name() == "M1_Ref",
-        "M1Ref must expose M1_REF, HIVOL_12, and M1_Ref vault",
+        m5.spec().name == "M5_HEAVY_REF"
+            && m5.allowed_symbols() == M5_HEAVY_17
+            && m5.symbol_mask() == SymbolMask::from_count(17)
+            && m5.vault_dir_name() == "M5_Heavy_Ref",
+        "M5HeavyRef must expose M5_HEAVY_REF, M5_HEAVY_17, and M5_Heavy_Ref vault",
     )?;
-    let mut m1_zero_oracle = clean_sig(Side::Long, 0.50);
-    m1_zero_oracle.u_bps = 0.0;
-    m1_zero_oracle.binance_tfi_5s = 0.20;
+    let mut m5_zero_oracle = clean_sig(Side::Long, 0.50);
+    m5_zero_oracle.u_bps = 0.0;
+    m5_zero_oracle.binance_tfi_5s = 0.20;
     check(
-        m1.check_entry(&m1_zero_oracle, 0, 0, false)
+        m5.check_entry(&m5_zero_oracle, 0, 0, false)
             == Err(EntryVeto {
                 layer: VetoLayer::Oracle,
                 is_imbalance_penalty: false,
             }),
-        "M1Ref must veto u_bps=0.0 as Oracle",
+        "M5HeavyRef must veto u_bps=0.0 as Oracle",
     )?;
-    let mut m1_low_score = clean_sig(Side::Long, 0.40);
-    m1_low_score.u_bps = 1.5;
-    m1_low_score.binance_tfi_5s = 0.15;
+    let mut m5_low_score = clean_sig(Side::Long, 0.40);
+    m5_low_score.u_bps = 1.5;
+    m5_low_score.binance_tfi_5s = 0.15;
     check(
-        m1.check_entry(&m1_low_score, 0, 0, false)
+        m5.check_entry(&m5_low_score, 0, 0, false)
             == Err(EntryVeto {
                 layer: VetoLayer::Friction,
                 is_imbalance_penalty: false,
             }),
-        "M1Ref must veto score=0.40 with positive oracle as Friction",
+        "M5HeavyRef must veto score=0.40 with positive oracle as Friction",
     )?;
-    let mut m1_imb_veto = clean_sig(Side::Long, 0.50);
-    m1_imb_veto.u_bps = 1.5;
-    m1_imb_veto.binance_tfi_5s = 0.15;
+    let mut m5_imb_veto = clean_sig(Side::Long, 0.50);
+    m5_imb_veto.u_bps = 1.5;
+    m5_imb_veto.binance_tfi_5s = 0.15;
     check(
-        m1.check_entry(&m1_imb_veto, 3, 0, false)
+        m5.check_entry(&m5_imb_veto, 3, 0, false)
             == Err(EntryVeto {
                 layer: VetoLayer::SlotCap,
                 is_imbalance_penalty: true,
             }),
-        "M1Ref enforces C01 imbalance threshold 0.576 at (3, 0)",
+        "M5HeavyRef enforces C01 imbalance threshold 0.576 at (3, 0)",
     )?;
-    let mut m1_imb_pass = clean_sig(Side::Long, 0.60);
-    m1_imb_pass.u_bps = 1.5;
-    m1_imb_pass.binance_tfi_5s = 0.15;
+    let mut m5_imb_pass = clean_sig(Side::Long, 0.60);
+    m5_imb_pass.u_bps = 1.5;
+    m5_imb_pass.binance_tfi_5s = 0.15;
     check(
-        m1.check_entry(&m1_imb_pass, 3, 0, false).is_ok(),
-        "M1Ref allows 4th Long with loose V4 cap when score >= 0.576",
-    )?;
-    check(
-        m1.uses_queue_abort()
-            && m1.funding_indexed_tp()
-            && m1.cancel_resting_entry_on_close()
-            && (m1.min_entry_clip_ratio() - 0.50).abs() < 1e-12
-            && m1.uses_treasury_option_a_plus()
-            && m1.uses_surgical_pruning_v13()
-            && m1.uses_emergency_pruning_2a_2b()
-            && m1.cycle_flush_variant().is_none()
-            && m1.max_entry_sigma_60s_bps().is_none(),
-        "M1Ref V1.3.1 hooks, Option A+, surgical+emergency pruning must be active with no CycleFlush",
+        m5.check_entry(&m5_imb_pass, 3, 0, false).is_ok(),
+        "M5HeavyRef allows 4th Long with loose V4 cap when score >= 0.576",
     )?;
     check(
-        m1.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
+        m5.uses_queue_abort()
+            && m5.funding_indexed_tp()
+            && m5.cancel_resting_entry_on_close()
+            && (m5.min_entry_clip_ratio() - 0.50).abs() < 1e-12
+            && m5.uses_treasury_option_a_plus()
+            && m5.uses_surgical_pruning_v13()
+            && m5.uses_emergency_pruning_2a_2b()
+            && m5.cycle_flush_variant().is_none()
+            && m5.max_entry_sigma_60s_bps().is_none(),
+        "M5HeavyRef V1.3.1 hooks, Option A+, surgical+emergency pruning must be active with no CycleFlush",
+    )?;
+    check(
+        m5.should_abort_queue(Side::Long, 80, 100, 0.0, -0.6, 0.0)
             == Some(QueueAbortReason::OracleToxic),
-        "M1Ref must abort resting queue on u_bps=-0.6",
+        "M5HeavyRef must abort resting queue on u_bps=-0.6",
     )?;
     check_opt_close(
-        m1.resolve_tp_bps(20.0, None),
+        m5.resolve_tp_bps(20.0, None),
         Some(12.0),
         1e-12,
-        "M1Ref resolve_tp_bps(20.0, None)",
+        "M5HeavyRef resolve_tp_bps(20.0, None)",
     )?;
     check_opt_close(
-        m1.resolve_tp_bps(30.0, Some(12.0)),
+        m5.resolve_tp_bps(30.0, Some(12.0)),
         Some(12.0),
         1e-12,
-        "M1Ref resolve_tp_bps(30.0, Some(12.0)) retains entry TP",
+        "M5HeavyRef resolve_tp_bps(30.0, Some(12.0)) retains entry TP",
     )?;
     check(
-        m1.tp_placement_mode() == Some(TpPlacementMode::UnifiedReplace),
-        "M1Ref tp_placement_mode must be UnifiedReplace",
+        m5.tp_placement_mode() == Some(TpPlacementMode::UnifiedReplace),
+        "M5HeavyRef tp_placement_mode must be UnifiedReplace",
     )?;
 
-    // M3_REF: V4.1 reference 12-pair arm on STANDARD_12
+    // M3_REF: V4.3 reference 11-pair arm on M3_11
     let m3 = policy_for(ArmId::M3Ref);
     check(
-        m3.allowed_symbols() == STANDARD_12 && m3.symbol_mask() == SymbolMask::all_standard_12(),
-        "M3Ref allowed_symbols and symbol_mask must stay pinned to STANDARD_12",
+        m3.allowed_symbols() == M3_11 && m3.symbol_mask() == SymbolMask::all_m3_11(),
+        "M3Ref allowed_symbols and symbol_mask must stay pinned to M3_11",
     )?;
     check(
         m3.spec().exit_mode == ExitMode::PassiveTp(TpPlacementMode::UnifiedReplace)
@@ -326,7 +323,7 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
         "M3Ref V1.3.1 hooks, Option A+, pruning, and M3_Ref vault_dir_name must all be active",
     )?;
     check(
-        m3.check_entry(&m1_zero_oracle, 0, 0, false)
+        m3.check_entry(&m5_zero_oracle, 0, 0, false)
             == Err(EntryVeto {
                 layer: VetoLayer::Oracle,
                 is_imbalance_penalty: false,
@@ -351,7 +348,7 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
             && m4.max_entry_sigma_60s_bps().is_none(),
         "M4Ref must expose UNIVERSE_18, Option A+, emergency pruning, and M4_Ref vault",
     )?;
-    let mut hi_vol_sig = m1_imb_pass.clone();
+    let mut hi_vol_sig = m5_imb_pass.clone();
     hi_vol_sig.sigma_60s_bps = 121.0;
     check(
         m3.check_entry(&hi_vol_sig, 0, 0, false).is_ok(),
@@ -359,56 +356,26 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
     )?;
     for (arm, dir, expected_var, syms) in [
         (
-            ArmId::M1CycleV1,
-            "M1_CycleV1",
-            CycleFlushVariant::V1,
-            &HIVOL_12[..],
-        ),
-        (
-            ArmId::M1CycleV2,
-            "M1_CycleV2",
-            CycleFlushVariant::V2,
-            &HIVOL_12[..],
-        ),
-        (
-            ArmId::M1FortressV3,
-            "M1_FortressV3",
-            CycleFlushVariant::V1,
-            &HIVOL_12[..],
-        ),
-        (
-            ArmId::M3CycleV1,
-            "M3_CycleV1",
-            CycleFlushVariant::V1,
-            &STANDARD_12[..],
-        ),
-        (
             ArmId::M3CycleV2,
             "M3_CycleV2",
             CycleFlushVariant::V2,
-            &STANDARD_12[..],
+            &M3_11[..],
         ),
         (
-            ArmId::M4CycleV1,
-            "M4_CycleV1",
-            CycleFlushVariant::V1,
-            &UNIVERSE_18[..],
-        ),
-        (
-            ArmId::M4CycleV2,
-            "M4_CycleV2",
+            ArmId::M5HeavyCycleV2,
+            "M5_Heavy_CycleV2",
             CycleFlushVariant::V2,
-            &UNIVERSE_18[..],
+            &M5_HEAVY_17[..],
         ),
         (
             ArmId::M4FortressV3,
             "M4_FortressV3",
-            CycleFlushVariant::V1,
+            CycleFlushVariant::V2,
             &UNIVERSE_18[..],
         ),
     ] {
         let p = policy_for(arm);
-        let exp_shield = matches!(arm, ArmId::M1FortressV3 | ArmId::M4FortressV3);
+        let exp_shield = arm == ArmId::M4FortressV3;
         check(
             p.vault_dir_name() == dir
                 && p.allowed_symbols() == syms
@@ -418,7 +385,7 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
                 && p.uses_surgical_pruning_v13()
                 && !p.uses_emergency_pruning_2a_2b()
                 && p.max_entry_sigma_60s_bps() == Some(120.0)
-                && p.check_entry(&m1_imb_pass, 3, 0, false).is_ok()
+                && p.check_entry(&m5_imb_pass, 3, 0, false).is_ok()
                 && p.check_entry(&hi_vol_sig, 0, 0, false)
                     == Err(EntryVeto {
                         layer: VetoLayer::VolCap,
@@ -428,10 +395,20 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
                 "{arm:?} must keep L0/L1+C01+VolCap(120), disable Option A+/2A-2B, and match {dir}"
             ),
         )?;
-        if matches!(arm, ArmId::M3CycleV1 | ArmId::M3CycleV2) {
+        if arm == ArmId::M3CycleV2 {
             check(
-                p.symbol_mask() == SymbolMask::all_standard_12() && p.symbol_mask().count() == 12,
-                &format!("{arm:?} symbol_mask must be SymbolMask::all_standard_12() (12 pairs)"),
+                p.symbol_mask() == SymbolMask::all_m3_11() && p.symbol_mask().count() == 11,
+                &format!("{arm:?} symbol_mask must be SymbolMask::all_m3_11() (11 pairs)"),
+            )?;
+        } else if arm == ArmId::M5HeavyCycleV2 {
+            check(
+                p.symbol_mask() == SymbolMask::from_count(17) && p.symbol_mask().count() == 17,
+                &format!("{arm:?} symbol_mask must cover 17 pairs"),
+            )?;
+        } else {
+            check(
+                p.symbol_mask() == SymbolMask::from_count(18) && p.symbol_mask().count() == 18,
+                &format!("{arm:?} symbol_mask must cover 18 pairs"),
             )?;
         }
     }
@@ -536,24 +513,22 @@ fn future_m4_18_pairs_plugin_readiness() -> TestResult {
     for &policy in active_arm_registry() {
         let arm_mask = policy.symbol_mask();
         check(
-            (0..12).all(|idx| arm_mask.contains(idx)),
-            "all registered arms must allow indices 0..12",
+            (0..11).all(|idx| arm_mask.contains(idx)),
+            "all registered arms must allow indices 0..11",
         )?;
         match policy.spec().id {
-            ArmId::M4Ref | ArmId::M4CycleV1 | ArmId::M4CycleV2 | ArmId::M4FortressV3 => check(
+            ArmId::M4Ref | ArmId::M4FortressV3 => check(
                 (0..18).all(|idx| arm_mask.contains(idx)) && !arm_mask.contains(18),
                 "M4 family must allow indices 0..18 and reject 18 in O(1)",
             )?,
-            ArmId::M1Ref
-            | ArmId::M1CycleV1
-            | ArmId::M1CycleV2
-            | ArmId::M1FortressV3
-            | ArmId::M3Ref
-            | ArmId::M3CycleV1
-            | ArmId::M3CycleV2 => {
+            ArmId::M5HeavyRef | ArmId::M5HeavyCycleV2 => check(
+                (0..17).all(|idx| arm_mask.contains(idx)) && !arm_mask.contains(17),
+                "M5Heavy family must allow indices 0..17 and reject 17 in O(1)",
+            )?,
+            ArmId::M3Ref | ArmId::M3CycleV2 => {
                 check(
-                    (12..18).all(|idx| !arm_mask.contains(idx)),
-                    "M1/M3 families must reject indices 12..18 in O(1)",
+                    (11..18).all(|idx| !arm_mask.contains(idx)),
+                    "M3 family must reject indices 11..18 in O(1)",
                 )?;
             }
         }

@@ -22,10 +22,11 @@ use vortex_alfa::application::ablation_trade_traj::{TradeTrajectory5, TrajTickIn
 use vortex_alfa::application::ablation_vault_types::{
     VaultEventRecord, VaultSummaryAll, VaultTradeRecord,
 };
-use vortex_alfa::domain::arms::fortress_v3_variants::M1_FORTRESS_V3_POLICY;
-use vortex_alfa::domain::arms::m1_cycle_variants::M1_V1_POLICY;
+use vortex_alfa::domain::arms::fortress_v3_variants::M4_FORTRESS_V3_POLICY;
+use vortex_alfa::domain::arms::m3_cycle_variants::M3_V2_POLICY;
+use vortex_alfa::domain::arms::m5_heavy_variants::M5_HEAVY_V2_POLICY;
 use vortex_alfa::domain::arms::policy_for;
-use vortex_alfa::domain::arms::universes::{all_v13_tradeable_union, HIVOL_12, ORACLE_SYMBOL};
+use vortex_alfa::domain::arms::universes::{all_v43_tradeable_union, M5_HEAVY_17, ORACLE_SYMBOL};
 use vortex_alfa::domain::signals::ablation_signals::SignalEngine;
 use vortex_alfa::domain::signals::ablation_types::{
     ArmId, CapitalTier, EntrySignal, ExitReason, LiveEvent, VetoLayer,
@@ -142,8 +143,8 @@ fn ev_funding(
 
 fn seed_24_specs(run: &mut AblationRunner) -> TestResult {
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
-    for (idx, sym) in all_v13_tradeable_union().iter().enumerate() {
-        let tk = if *sym == "ZETAUSDT" || *sym == "1000PEPEUSDT" {
+    for (idx, sym) in all_v43_tradeable_union().iter().enumerate() {
+        let tk = if *sym == "1000PEPEUSDT" {
             10_000
         } else {
             100_000
@@ -396,17 +397,17 @@ fn market_1m_enrichment_mark_index_basis_funding_l1_vol_hawkes_and_carryover() -
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY],
+        vec![&M3_V2_POLICY],
         &[CapitalTier::tier100()],
     );
     run.enable_vaults(&dir.0)?;
-    for s in [ORACLE_SYMBOL, "ZETAUSDT", "DOGEUSDT"] {
+    for s in [ORACLE_SYMBOL, "SOLUSDT", "DOGEUSDT"] {
         run.process_event(&ev_spec(1, s, 10_000, 1_000_000))?;
     }
-    // Minute 1: ZETAUSDT receives book, buy/sell trades, and 2 funding ticks
+    // Minute 1: SOLUSDT receives book, buy/sell trades, and 2 funding ticks
     run.process_event(&ev_book(
         2 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         10 * E8,
         10 * E8 + 10_000,
         3 * E8,
@@ -414,17 +415,17 @@ fn market_1m_enrichment_mark_index_basis_funding_l1_vol_hawkes_and_carryover() -
     ))?;
     run.process_event(&ev_book(
         3 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         10 * E8,
         10 * E8 + 10_000,
         8 * E8,
         2 * E8,
     ))?;
-    run.process_event(&ev_trade(4 * SEC, "ZETAUSDT", Side::Long, 10 * E8, 5 * E8))?;
-    run.process_event(&ev_trade(5 * SEC, "ZETAUSDT", Side::Short, 10 * E8, 4 * E8))?;
+    run.process_event(&ev_trade(4 * SEC, "SOLUSDT", Side::Long, 10 * E8, 5 * E8))?;
+    run.process_event(&ev_trade(5 * SEC, "SOLUSDT", Side::Short, 10 * E8, 4 * E8))?;
     run.process_event(&ev_funding(
         6 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         0.00015,
         10 * E8 + 300_000,
         10 * E8,
@@ -432,7 +433,7 @@ fn market_1m_enrichment_mark_index_basis_funding_l1_vol_hawkes_and_carryover() -
     ))?; // 3 bps
     run.process_event(&ev_funding(
         7 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         0.00020,
         10 * E8 - 100_000,
         10 * E8,
@@ -446,7 +447,7 @@ fn market_1m_enrichment_mark_index_basis_funding_l1_vol_hawkes_and_carryover() -
         4 * E8,
         4 * E8,
     ))?;
-    // Trigger pulse 1 at 62s and pulse 2 at 122s (ZETAUSDT silent in minute 2)
+    // Trigger pulse 1 at 62s and pulse 2 at 122s (SOLUSDT silent in minute 2)
     run.process_event(&ev_book(
         62 * SEC,
         ORACLE_SYMBOL,
@@ -470,8 +471,8 @@ fn market_1m_enrichment_mark_index_basis_funding_l1_vol_hawkes_and_carryover() -
     let z1 = mkt[0]
         .symbols
         .iter()
-        .find(|s| s.symbol == "ZETAUSDT")
-        .ok_or("missing ZETAUSDT p1")?;
+        .find(|s| s.symbol == "SOLUSDT")
+        .ok_or("missing SOLUSDT p1")?;
     let d1 = mkt[0]
         .symbols
         .iter()
@@ -480,8 +481,8 @@ fn market_1m_enrichment_mark_index_basis_funding_l1_vol_hawkes_and_carryover() -
     let z2 = mkt[1]
         .symbols
         .iter()
-        .find(|s| s.symbol == "ZETAUSDT")
-        .ok_or("missing ZETAUSDT p2")?;
+        .find(|s| s.symbol == "SOLUSDT")
+        .ok_or("missing SOLUSDT p2")?;
     check(
         z1.close_mark_e8 == Some(10 * E8_128 - 100_000)
             && z1.close_index_e8 == Some(10 * E8_128)
@@ -494,7 +495,7 @@ fn market_1m_enrichment_mark_index_basis_funding_l1_vol_hawkes_and_carryover() -
             && z1.buy_vol_1m_e8 == 50 * E8_128
             && z1.sell_vol_1m_e8 == 40 * E8_128
             && z1.max_hawkes_rho_1m > 0.0,
-        &format!("E2E ZETAUSDT p1 enrichment mismatch: {z1:?}"),
+        &format!("E2E SOLUSDT p1 enrichment mismatch: {z1:?}"),
     )?;
     check(
         d1.close_mark_e8.is_none()
@@ -513,14 +514,14 @@ fn market_1m_enrichment_mark_index_basis_funding_l1_vol_hawkes_and_carryover() -
             && z2.close_mark_e8 == z1.close_mark_e8
             && z2.close_index_e8 == z1.close_index_e8
             && z2.funding_rate_e8 == z1.funding_rate_e8,
-        &format!("E2E ZETAUSDT p2 carryover mismatch: {z2:?}"),
+        &format!("E2E SOLUSDT p2 carryover mismatch: {z2:?}"),
     )?;
     Ok(())
 }
 
 #[test]
 fn funding_tick_retrocompat_without_mark_or_index_never_fabricates_index() -> TestResult {
-    let legacy_json = r#"{"type":"FundingTick","recv_ns":5000000000,"exch_ns":5000000000,"symbol":"ZETAUSDT","funding_rate":0.0,"next_funding_ns":28805000000000,"mark_price_e8":10100000000}"#;
+    let legacy_json = r#"{"type":"FundingTick","recv_ns":5000000000,"exch_ns":5000000000,"symbol":"SOLUSDT","funding_rate":0.0,"next_funding_ns":28805000000000,"mark_price_e8":10100000000}"#;
     let alias_both = r#"{"type":"FundingTick","recv_ns":5000000000,"exch_ns":5000000000,"symbol":"DOGEUSDT","funding_rate":-0.0003,"next_funding_ns":28805000000000,"mark_px_e8":500000000,"index_px_e8":499500000}"#;
     let alias_mark_only = r#"{"type":"FundingTick","recv_ns":5000000000,"exch_ns":5000000000,"symbol":"UNIUSDT","funding_rate":0.0001,"next_funding_ns":28805000000000,"mark_px_e8":800000000}"#;
 
@@ -567,16 +568,16 @@ fn funding_tick_retrocompat_without_mark_or_index_never_fabricates_index() -> Te
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY],
+        vec![&M3_V2_POLICY],
         &[CapitalTier::tier100()],
     );
     run.enable_vaults(&dir.0)?;
-    for s in [ORACLE_SYMBOL, "ZETAUSDT", "DOGEUSDT", "UNIUSDT"] {
+    for s in [ORACLE_SYMBOL, "SOLUSDT", "DOGEUSDT", "UNIUSDT"] {
         run.process_event(&ev_spec(1, s, 10_000, 1_000_000))?;
     }
     run.process_event(&ev_book(
         2 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         100 * E8,
         100 * E8 + 10_000,
         10 * E8,
@@ -598,7 +599,7 @@ fn funding_tick_retrocompat_without_mark_or_index_never_fabricates_index() -> Te
         10 * E8,
         10 * E8,
     ))?;
-    // ZETAUSDT uses legacy FundingTick (funding_rate == 0.0, mark = 101*E8, index = 0)
+    // SOLUSDT uses legacy FundingTick (funding_rate == 0.0, mark = 101*E8, index = 0)
     run.process_event(&ev_leg)?;
     // DOGEUSDT receives zero mark & zero index with funding_rate == 0.0
     run.process_event(&ev_funding(6 * SEC, "DOGEUSDT", 0.0, 0, 0, false))?;
@@ -622,14 +623,14 @@ fn funding_tick_retrocompat_without_mark_or_index_never_fabricates_index() -> Te
             .ok_or_else(|| format!("missing {name}"))
     };
 
-    let zeta = find_sym("ZETAUSDT")?;
+    let sol = find_sym("SOLUSDT")?;
     check(
-        !zeta["mid_e8"].is_null()
-            && zeta["close_mark_e8"].as_i64() == Some(10_100_000_000)
-            && zeta["close_index_e8"].is_null()
-            && zeta["max_abs_basis_1m_bps"].is_null()
-            && zeta["funding_rate_e8"].as_i64() == Some(0),
-        &format!("ZETAUSDT fabricated index or null funding_rate_e8: {zeta}"),
+        !sol["mid_e8"].is_null()
+            && sol["close_mark_e8"].as_i64() == Some(10_100_000_000)
+            && sol["close_index_e8"].is_null()
+            && sol["max_abs_basis_1m_bps"].is_null()
+            && sol["funding_rate_e8"].as_i64() == Some(0),
+        &format!("SOLUSDT fabricated index or null funding_rate_e8: {sol}"),
     )?;
 
     let doge = find_sym("DOGEUSDT")?;
@@ -660,21 +661,21 @@ fn drawdown_ladder_clean_tp_all_null() -> TestResult {
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY],
+        vec![&M3_V2_POLICY],
         &[CapitalTier::tier100()],
     );
     run.enable_vaults(&dir.0)?;
     seed_24_specs(&mut run)?;
 
     let px = 100 * E8;
-    let tick = 10_000;
-    let (mut t, _) = open_long(&mut run, 10 * SEC, "ZETAUSDT", px, tick, 500 * E8)?;
+    let tick = 100_000;
+    let (mut t, _) = open_long(&mut run, 10 * SEC, "SOLUSDT", px, tick, 500 * E8)?;
     // Slight dip (-50 bps < 200 bps) then TP fill
     t += 3 * SEC;
     let dip = 99 * E8 + 50_000_000;
     run.process_event(&ev_book(
         t,
-        "ZETAUSDT",
+        "SOLUSDT",
         dip,
         dip + tick,
         1_000 * E8,
@@ -683,7 +684,7 @@ fn drawdown_ladder_clean_tp_all_null() -> TestResult {
     let tp_px = px + (px * 17) / 10_000;
     run.process_event(&ev_book(
         t + 2 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         tp_px,
         tp_px + tick,
         1_000 * E8,
@@ -691,7 +692,7 @@ fn drawdown_ladder_clean_tp_all_null() -> TestResult {
     ))?;
     run.process_event(&ev_trade(
         t + 3 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         Side::Long,
         tp_px + tick,
         5_000 * E8,
@@ -705,8 +706,8 @@ fn drawdown_ladder_clean_tp_all_null() -> TestResult {
     check(sum.global_max_abs_drift_e8 == 0, "clean TP drift != 0")?;
     check(closed_cb.is_empty(), "trade should close before EOF")?;
 
-    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
-    let raw_trades = read_jsonl_values(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
+    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M3_CycleV2").join("trades.jsonl"))?;
+    let raw_trades = read_jsonl_values(&dir.0.join("M3_CycleV2").join("trades.jsonl"))?;
     check(
         trades.len() == 1 && raw_trades.len() == 1,
         "expected 1 clean TP trade",
@@ -787,21 +788,21 @@ fn drawdown_ladder_recovery_after_500bp_to_tp() -> TestResult {
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY],
+        vec![&M3_V2_POLICY],
         &[CapitalTier::tier100()],
     );
     run.enable_vaults(&dir.0)?;
     seed_24_specs(&mut run)?;
 
     let px = 100 * E8;
-    let tick = 10_000;
-    let (_, t_entry) = open_long(&mut run, 10 * SEC, "ZETAUSDT", px, tick, 500 * E8)?;
+    let tick = 100_000;
+    let (_, t_entry) = open_long(&mut run, 10 * SEC, "SOLUSDT", px, tick, 500 * E8)?;
 
     // +50 bps favorable excursion at t_entry + 2s (FifoDualClockEngine::on_book does not fill resting TP)
     let fav_px = 100 * E8 + 50_000_000;
     run.process_event(&ev_book(
         t_entry + 2 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         fav_px,
         fav_px + tick,
         1_000 * E8,
@@ -812,7 +813,7 @@ fn drawdown_ladder_recovery_after_500bp_to_tp() -> TestResult {
     let adv_px = 93 * E8 + 80_000_000;
     run.process_event(&ev_book(
         t_entry + 10 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         adv_px,
         adv_px + tick,
         1_000 * E8,
@@ -823,7 +824,7 @@ fn drawdown_ladder_recovery_after_500bp_to_tp() -> TestResult {
     let tp_px = px + (px * 17) / 10_000;
     run.process_event(&ev_book(
         t_entry + 19 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         tp_px - 20_000,
         tp_px + tick,
         1_000 * E8,
@@ -831,7 +832,7 @@ fn drawdown_ladder_recovery_after_500bp_to_tp() -> TestResult {
     ))?;
     run.process_event(&ev_trade(
         t_entry + 20 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         Side::Long,
         tp_px + tick,
         5_000 * E8,
@@ -840,7 +841,7 @@ fn drawdown_ladder_recovery_after_500bp_to_tp() -> TestResult {
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "recovery TP drift != 0")?;
 
-    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
+    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M3_CycleV2").join("trades.jsonl"))?;
     check(trades.len() == 1, "expected 1 recovery TP trade")?;
     let tr = &trades[0];
     check(
@@ -863,17 +864,17 @@ fn drawdown_ladder_isolated_liquidation_non_decreasing_milestones() -> TestResul
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY],
+        vec![&M3_V2_POLICY],
         &[CapitalTier::tier100()],
     );
     run.enable_vaults(&dir.0)?;
     seed_24_specs(&mut run)?;
 
     let px = 100 * E8;
-    let tick = 10_000;
+    let tick = 100_000;
 
-    // Case A: Progressive drawdown on ZETAUSDT -> 5s (200bp), 15s (500bp), 30s (945bp), 45s (1500bp), 60s liq
-    let (_, t_a) = open_long(&mut run, 10 * SEC, "ZETAUSDT", px, tick, 500 * E8)?;
+    // Case A: Progressive drawdown on SOLUSDT -> 5s (200bp), 15s (500bp), 30s (945bp), 45s (1500bp), 60s liq
+    let (_, t_a) = open_long(&mut run, 10 * SEC, "SOLUSDT", px, tick, 500 * E8)?;
     for (dt_s, drop_px) in [
         (5_i64, 97 * E8 + 50_000_000),  // -250 bps
         (15_i64, 94 * E8 + 50_000_000), // -550 bps
@@ -883,7 +884,7 @@ fn drawdown_ladder_isolated_liquidation_non_decreasing_milestones() -> TestResul
     ] {
         run.process_event(&ev_book(
             t_a + dt_s * SEC,
-            "ZETAUSDT",
+            "SOLUSDT",
             drop_px,
             drop_px + tick,
             1_000 * E8,
@@ -906,10 +907,10 @@ fn drawdown_ladder_isolated_liquidation_non_decreasing_milestones() -> TestResul
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "liq drift != 0")?;
 
-    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
+    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M3_CycleV2").join("trades.jsonl"))?;
     let prog = trades
         .iter()
-        .find(|t| t.symbol == "ZETAUSDT")
+        .find(|t| t.symbol == "SOLUSDT")
         .ok_or("missing progressive liq trade")?;
     let gap = trades
         .iter()
@@ -950,21 +951,21 @@ fn drawdown_ladder_emitted_on_eof_mtm_and_all_close_reasons() -> TestResult {
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY],
+        vec![&M3_V2_POLICY],
         &[CapitalTier::tier100()],
     );
     run.enable_vaults(&dir.0)?;
     seed_24_specs(&mut run)?;
 
     let px = 100 * E8;
-    let tick = 10_000;
+    let tick = 100_000;
 
-    // 1. ZETAUSDT -> TakeProfitSv
-    let (t1, _) = open_long(&mut run, 10 * SEC, "ZETAUSDT", px, tick, 500 * E8)?;
+    // 1. SOLUSDT -> TakeProfitSv
+    let (t1, _) = open_long(&mut run, 10 * SEC, "SOLUSDT", px, tick, 500 * E8)?;
     let tp_px = px + (px * 17) / 10_000;
     run.process_event(&ev_book(
         t1 + 2 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         tp_px - 20_000,
         tp_px + tick,
         1_000 * E8,
@@ -972,7 +973,7 @@ fn drawdown_ladder_emitted_on_eof_mtm_and_all_close_reasons() -> TestResult {
     ))?;
     run.process_event(&ev_trade(
         t1 + 3 * SEC,
-        "ZETAUSDT",
+        "SOLUSDT",
         Side::Long,
         tp_px + tick,
         5_000 * E8,
@@ -1004,8 +1005,8 @@ fn drawdown_ladder_emitted_on_eof_mtm_and_all_close_reasons() -> TestResult {
     let sum = run.finish(0)?;
     check(sum.global_max_abs_drift_e8 == 0, "all-reasons drift != 0")?;
 
-    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
-    let raw_trades = read_jsonl_values(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
+    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M3_CycleV2").join("trades.jsonl"))?;
+    let raw_trades = read_jsonl_values(&dir.0.join("M3_CycleV2").join("trades.jsonl"))?;
     check(
         trades.len() == 3 && raw_trades.len() == 3,
         "expected 3 trades across 3 exit reasons",
@@ -1059,7 +1060,7 @@ fn flight_recorder_zero_events_in_normal_operation() -> TestResult {
     let mut t = 10 * SEC;
     for (sym, tk) in [
         ("SOLUSDT", 100_000),
-        ("ZETAUSDT", 10_000),
+        ("LTCUSDT", 100_000),
         ("AAVEUSDT", 100_000),
     ] {
         let px = 100 * E8;
@@ -1119,13 +1120,13 @@ fn flight_recorder_zero_events_in_normal_operation() -> TestResult {
 fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier() -> TestResult {
     let dir = TempDirGuard::new("v421_flight_dedup")?;
     let mut run =
-        AblationRunner::with_policies_and_tiers(0.0, 60, vec![&M1_V1_POLICY], &CapitalTier::ALL);
+        AblationRunner::with_policies_and_tiers(0.0, 60, vec![&M3_V2_POLICY], &CapitalTier::ALL);
     run.enable_vaults(&dir.0)?;
     seed_24_specs(&mut run)?;
 
     let px = 100 * E8;
-    let tick = 10_000;
-    let (mut t, _) = open_long(&mut run, 100 * SEC, "ZETAUSDT", px, tick, 5_000 * E8)?;
+    let tick = 100_000;
+    let (mut t, _) = open_long(&mut run, 100 * SEC, "SOLUSDT", px, tick, 5_000 * E8)?;
 
     // 75 seconds of 1 Hz BookL2 + Trade + FundingTick at neutral/slight-red (-50 bps)
     let hold_px = 99 * E8 + 50_000_000;
@@ -1134,7 +1135,7 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
         let ts = t + s * SEC;
         run.process_event(&ev_book(
             ts,
-            "ZETAUSDT",
+            "SOLUSDT",
             hold_px,
             hold_px + tick,
             5 * E8,
@@ -1142,21 +1143,21 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
         ))?;
         run.process_event(&ev_trade(
             ts + 100 * MS,
-            "ZETAUSDT",
+            "SOLUSDT",
             Side::Long,
             hold_px,
             2 * E8,
         ))?;
         run.process_event(&ev_trade(
             ts + 200 * MS,
-            "ZETAUSDT",
+            "SOLUSDT",
             Side::Short,
             hold_px,
             E8,
         ))?;
         run.process_event(&ev_funding(
             ts + 300 * MS,
-            "ZETAUSDT",
+            "SOLUSDT",
             0.0001,
             hold_px,
             hold_px,
@@ -1169,7 +1170,7 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
     let t_near = t + 75 * SEC;
     run.process_event(&ev_book(
         t_near,
-        "ZETAUSDT",
+        "SOLUSDT",
         near_px,
         near_px + tick,
         3 * E8,
@@ -1181,7 +1182,7 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
         let ts = t_near + s * SEC;
         run.process_event(&ev_book(
             ts,
-            "ZETAUSDT",
+            "SOLUSDT",
             near_px,
             near_px + tick,
             3 * E8,
@@ -1189,7 +1190,7 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
         ))?;
         run.process_event(&ev_funding(
             ts + 100 * MS,
-            "ZETAUSDT",
+            "SOLUSDT",
             0.0001,
             near_px,
             near_px,
@@ -1202,7 +1203,7 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
     let t_liq = t_near + 31 * SEC;
     run.process_event(&ev_book(
         t_liq,
-        "ZETAUSDT",
+        "SOLUSDT",
         liq_px,
         liq_px + tick,
         2 * E8,
@@ -1215,7 +1216,7 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
         "flight recorder E2E drift != 0",
     )?;
 
-    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M1_CycleV1").join("trades.jsonl"))?;
+    let trades: Vec<VaultTradeRecord> = read_jsonl(&dir.0.join("M3_CycleV2").join("trades.jsonl"))?;
     let liq_trades: Vec<_> = trades
         .iter()
         .filter(|tr| tr.exit_reason == ExitReason::IsolatedLiquidation)
@@ -1228,7 +1229,7 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
         ),
     )?;
 
-    let evs: Vec<VaultEventRecord> = read_jsonl(&dir.0.join("M1_CycleV1").join("events.jsonl"))?;
+    let evs: Vec<VaultEventRecord> = read_jsonl(&dir.0.join("M3_CycleV2").join("events.jsonl"))?;
     let bbs: Vec<&FlightBlackboxRecord> = evs
         .iter()
         .filter_map(|e| match e {
@@ -1290,7 +1291,7 @@ fn flight_recorder_near_liq_and_liq_dump_chronological_and_dedup_300s_inter_tier
     )?;
 
     // Also verify exact JSON event_type and trigger string encodings
-    let raw_evs = read_jsonl_values(&dir.0.join("M1_CycleV1").join("events.jsonl"))?;
+    let raw_evs = read_jsonl_values(&dir.0.join("M3_CycleV2").join("events.jsonl"))?;
     let raw_bbs: Vec<_> = raw_evs
         .iter()
         .filter(|v| v["event_type"].as_str() == Some("flight_blackbox_60s"))
@@ -1417,9 +1418,9 @@ fn flight_recorder_out_of_order_ts_and_i128_overflow_zero_panics() -> TestResult
         .try_build_record(
             (0, 1),
             (
-                ArmId::M1CycleV1,
+                ArmId::M3CycleV2,
                 CapitalTier::tier100(),
-                "ZETAUSDT",
+                "SOLUSDT",
                 Side::Long,
                 FlightTrigger::IsolatedLiquidation,
             ),
@@ -1497,22 +1498,22 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
         "classify_shield_veto layer mapping mismatch",
     )?;
 
-    // 2. E2E verification across M1_V1_POLICY and M1_FORTRESS_V3_POLICY x 4 tiers
+    // 2. E2E verification across M5_HEAVY_V2_POLICY and M4_FORTRESS_V3_POLICY x 4 tiers
     let dir = TempDirGuard::new("v421_shield_veto_e2e")?;
     let mut run = AblationRunner::with_policies_and_tiers(
         0.0,
         60,
-        vec![&M1_V1_POLICY, &M1_FORTRESS_V3_POLICY],
+        vec![&M5_HEAVY_V2_POLICY, &M4_FORTRESS_V3_POLICY],
         &CapitalTier::ALL,
     );
     run.enable_vaults(&dir.0)?;
     seed_24_specs(&mut run)?;
 
     let bq0 = 1_000 * E8;
-    // Seed FundingTick marks on ZETAUSDT (VolCap probe) and DOGEUSDT (StormShield probe)
+    // Seed FundingTick marks on AAVEUSDT (VolCap probe) and DOGEUSDT (StormShield probe)
     run.process_event(&ev_funding(
         2 * SEC,
-        "ZETAUSDT",
+        "AAVEUSDT",
         0.0001,
         10 * E8,
         10 * E8,
@@ -1527,16 +1528,16 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
         false,
     ))?;
 
-    // Part A: VolCap (sigma_60s > 120.0) on ZETAUSDT at t=10s, t=30s (<60s dedup), t=75s (>=60s re-emit)
+    // Part A: VolCap (sigma_60s > 120.0) on AAVEUSDT at t=10s, t=30s (<60s dedup), t=75s (>=60s re-emit)
     let z_px = 10 * E8;
-    let z_tk = 10_000;
+    let z_tk = 100_000;
     let z_jump = (z_px * 150) / 10_000; // +-150 bps -> sigma_60s > 200 bps > 120.0
     for ts_base in [10 * SEC, 72 * SEC] {
-        run.process_event(&ev_obbo(ts_base, "ZETAUSDT", z_px, z_px + z_tk))?;
-        run.process_event(&ev_book(ts_base, "ZETAUSDT", z_px, z_px + z_tk, bq0, bq0))?;
+        run.process_event(&ev_obbo(ts_base, "AAVEUSDT", z_px, z_px + z_tk))?;
+        run.process_event(&ev_book(ts_base, "AAVEUSDT", z_px, z_px + z_tk, bq0, bq0))?;
         run.process_event(&ev_book(
             ts_base + SEC,
-            "ZETAUSDT",
+            "AAVEUSDT",
             z_px + z_jump,
             z_px + z_jump + z_tk,
             bq0,
@@ -1544,24 +1545,24 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
         ))?;
         run.process_event(&ev_book(
             ts_base + 2 * SEC,
-            "ZETAUSDT",
+            "AAVEUSDT",
             z_px,
             z_px + z_tk,
             bq0,
             bq0,
         ))?;
-        fire_long_signal(&mut run, "ZETAUSDT", ts_base + 3 * SEC, z_px, z_tk)?;
+        fire_long_signal(&mut run, "AAVEUSDT", ts_base + 3 * SEC, z_px, z_tk)?;
         if ts_base == 10 * SEC {
             // Second signal 20s later (< 60s window) must be deduplicated
-            fire_long_signal(&mut run, "ZETAUSDT", ts_base + 23 * SEC, z_px, z_tk)?;
+            fire_long_signal(&mut run, "AAVEUSDT", ts_base + 23 * SEC, z_px, z_tk)?;
         }
     }
 
     // Part B: StormShield on DOGEUSDT (>= 120 closed 1m storm samples, med_4h >= 72.0, sigma_60s <= 120.0)
     let d_px = 10 * E8;
-    let d_tk = 10_000;
+    let d_tk = 100_000;
     let mut t_st = inject_storm_minutes(&mut run, 180 * SEC, &[("DOGEUSDT", d_px, d_tk)], 122)?;
-    let doge_si = all_v13_tradeable_union()
+    let doge_si = all_v43_tradeable_union()
         .iter()
         .position(|&s| s == "DOGEUSDT")
         .ok_or("missing DOGEUSDT")?
@@ -1578,23 +1579,18 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
     let t_st2 = seed_sigma_calm(&mut run, t_st + 64 * SEC, "DOGEUSDT", d_px, d_tk)?;
     fire_long_signal(&mut run, "DOGEUSDT", t_st2 + 3 * SEC, d_px, d_tk)?;
 
-    // Part C: Fill all 10 slots on M1_CycleV1 to ensure slot_veto_signal still emits without interference
+    // Part C: Fill all 10 slots on M5_Heavy_CycleV2 to ensure slot_veto_signal still emits without interference
     let mut t_sl = t_st2 + 20 * SEC;
-    for sym in HIVOL_12
+    for sym in M5_HEAVY_17
         .iter()
-        .filter(|&&s| s != "DOGEUSDT" && s != "ZETAUSDT")
+        .filter(|&&s| s != "DOGEUSDT" && s != "AAVEUSDT")
         .take(10)
     {
-        let tk = if *sym == "1000PEPEUSDT" {
-            10_000
-        } else {
-            100_000
-        };
-        let (te, _) = open_long(&mut run, t_sl, sym, 100 * E8, tk, 5_000 * E8)?;
+        let (te, _) = open_long(&mut run, t_sl, sym, 100 * E8, 100_000, 5_000 * E8)?;
         t_sl = te + 2 * SEC;
     }
-    let t_sv = seed_sigma_calm(&mut run, t_sl + 5 * SEC, "ZETAUSDT", z_px, z_tk)?;
-    fire_long_signal(&mut run, "ZETAUSDT", t_sv + 3 * SEC, z_px, z_tk)?;
+    let t_sv = seed_sigma_calm(&mut run, t_sl + 5 * SEC, "AAVEUSDT", z_px, z_tk)?;
+    fire_long_signal(&mut run, "AAVEUSDT", t_sv + 3 * SEC, z_px, z_tk)?;
 
     let sum = run.finish(0)?;
     check(
@@ -1602,8 +1598,8 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
         "shield veto E2E drift != 0",
     )?;
 
-    let f3_evs = read_jsonl_values(&dir.0.join("M1_FortressV3").join("events.jsonl"))?;
-    let v1_evs = read_jsonl_values(&dir.0.join("M1_CycleV1").join("events.jsonl"))?;
+    let f3_evs = read_jsonl_values(&dir.0.join("M4_FortressV3").join("events.jsonl"))?;
+    let v1_evs = read_jsonl_values(&dir.0.join("M5_Heavy_CycleV2").join("events.jsonl"))?;
 
     let f3_shields: Vec<_> = f3_evs
         .iter()
@@ -1641,26 +1637,26 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
                     && v["min_bid_l1_e8"].as_i64().is_some_and(|b| b > 0)
                     && v["min_ask_l1_e8"].as_i64().is_some_and(|a| a > 0)
             }),
-        &format!("M1_FortressV3 storm_shield verification failed: {f3_storm:?}"),
+        &format!("M4_FortressV3 storm_shield verification failed: {f3_storm:?}"),
     )?;
 
     // Verify zero slot_veto_signal interference
     check(
         !v1_slots.is_empty(),
-        "M1_CycleV1 must still emit slot_veto_signal normally without shield veto interference",
+        "M5_Heavy_CycleV2 must still emit slot_veto_signal normally without shield veto interference",
     )?;
 
     // Verify VolCap counter actually fired across all 4 tiers in both arms
     let v1_vc_cnt: u64 = sum
         .portfolios
         .iter()
-        .filter(|p| p.arm == ArmId::M1CycleV1)
+        .filter(|p| p.arm == ArmId::M5HeavyCycleV2)
         .map(|p| p.veto_breakdown.vol_cap)
         .sum();
     let f3_vc_cnt: u64 = sum
         .portfolios
         .iter()
-        .filter(|p| p.arm == ArmId::M1FortressV3)
+        .filter(|p| p.arm == ArmId::M4FortressV3)
         .map(|p| p.veto_breakdown.vol_cap)
         .sum();
     check(
@@ -1668,7 +1664,7 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
         &format!("VolCap entry veto must trigger on all 4 tiers (v1={v1_vc_cnt} f3={f3_vc_cnt})"),
     )?;
 
-    // Verify VolCap on both M1_CycleV1 and M1_FortressV3 (Tier100 only, dedup 1/min -> 2 events)
+    // Verify VolCap on both M5_Heavy_CycleV2 and M4_FortressV3 (Tier100 only, dedup 1/min -> 2 events)
     let v1_volcap: Vec<_> = v1_shields
         .iter()
         .filter(|v| v["layer"].as_str() == Some("vol_cap"))
@@ -1732,10 +1728,10 @@ fn struct_sizes_zero_alloc_compile_and_runtime_assertions() -> TestResult {
 }
 
 fn build_24_symbol_parity_stream() -> Vec<LiveEvent> {
-    let union = all_v13_tradeable_union();
+    let union = all_v43_tradeable_union();
     let mut evs = vec![ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000)];
     for (idx, &sym) in union.iter().enumerate() {
-        let tk = if sym == "ZETAUSDT" || sym == "1000PEPEUSDT" {
+        let tk = if sym == "1000PEPEUSDT" {
             10_000
         } else {
             100_000
@@ -1760,7 +1756,7 @@ fn build_24_symbol_parity_stream() -> Vec<LiveEvent> {
     ));
     for &sym in &union {
         let px = 100 * E8;
-        let tk = if sym == "ZETAUSDT" || sym == "1000PEPEUSDT" {
+        let tk = if sym == "1000PEPEUSDT" {
             10_000
         } else {
             100_000
@@ -1797,7 +1793,7 @@ fn build_24_symbol_parity_stream() -> Vec<LiveEvent> {
         };
 
     let mut t = 5 * SEC;
-    // 1. DOGEUSDT (all 11 arms): dip -250 bps then TakeProfitSv win
+    // 1. DOGEUSDT (all 6 arms): dip -250 bps then TakeProfitSv win
     let px = 100 * E8;
     t = push_open_long(&mut evs, t, "DOGEUSDT", px, 100_000, 5_000 * E8);
     let dip = 97 * E8 + 50_000_000;
@@ -1828,9 +1824,9 @@ fn build_24_symbol_parity_stream() -> Vec<LiveEvent> {
         ),
     ]);
 
-    // 2. SOLUSDT (M3 & M4) and ZETAUSDT (M1): clean TakeProfitSv win
+    // 2. SOLUSDT (M3, M5, M4) and LTCUSDT (M5): clean TakeProfitSv win
     t += 70 * SEC;
-    for (sym, tk) in [("SOLUSDT", 100_000), ("ZETAUSDT", 10_000)] {
+    for (sym, tk) in [("SOLUSDT", 100_000), ("LTCUSDT", 100_000)] {
         let te = push_open_long(&mut evs, t, sym, px, tk, 5_000 * E8);
         evs.extend([
             ev_book(
@@ -1846,9 +1842,13 @@ fn build_24_symbol_parity_stream() -> Vec<LiveEvent> {
         t = te + 10 * SEC;
     }
 
-    // 3. ADAUSDT (M3 & M4) & IOTXUSDT (M1): funding settlement while open -> closed by EndOfStreamMtm
+    // 3. ADAUSDT (all) & INJUSDT (M5) & EDENUSDT (M4): funding settlement while open -> closed by EndOfStreamMtm
     t += 65 * SEC;
-    for (sym, tk) in [("ADAUSDT", 100_000), ("IOTXUSDT", 100_000)] {
+    for (sym, tk) in [
+        ("ADAUSDT", 100_000),
+        ("INJUSDT", 100_000),
+        ("EDENUSDT", 100_000),
+    ] {
         let te = push_open_long(&mut evs, t, sym, px, tk, 5_000 * E8);
         evs.push(ev_funding(te + 2 * SEC, sym, 0.0001, px, px, true));
         t = te + 5 * SEC;
@@ -1903,7 +1903,7 @@ fn e2e_44_portfolios_strategy_invariance_and_accounting_parity() -> TestResult {
         Ok(())
     })?;
 
-    // Strategy invariance: 1:1 identical ClosedTradeRecord vectors & all 44 ArmMetricsSnapshot fields
+    // Strategy invariance: 1:1 identical ClosedTradeRecord vectors & all 24 ArmMetricsSnapshot fields
     check(
         !trades_plain.is_empty() && trades_plain == trades_vault,
         &format!(
@@ -1914,13 +1914,13 @@ fn e2e_44_portfolios_strategy_invariance_and_accounting_parity() -> TestResult {
     )?;
     check(
         sum_plain.m_cum_ref == M_CUM_REF
-            && M_CUM_REF == 329
-            && sum_vault.m_cum_ref == 329
+            && M_CUM_REF == 334
+            && sum_vault.m_cum_ref == 334
             && sum_plain.global_max_abs_drift_e8 == 0
             && sum_vault.global_max_abs_drift_e8 == 0
-            && sum_plain.portfolios.len() == 44
-            && sum_vault.portfolios.len() == 44,
-        "44-portfolio header / m_cum_ref=329 / zero drift check failed",
+            && sum_plain.portfolios.len() == 24
+            && sum_vault.portfolios.len() == 24,
+        "24-portfolio header / m_cum_ref=334 / zero drift check failed",
     )?;
 
     for (a, b) in sum_plain.portfolios.iter().zip(sum_vault.portfolios.iter()) {
@@ -1947,7 +1947,7 @@ fn e2e_44_portfolios_strategy_invariance_and_accounting_parity() -> TestResult {
     let sum_all: VaultSummaryAll =
         serde_json::from_str(&fs::read_to_string(dir.0.join("summary_all.json"))?)?;
     check(
-        sum_all.global_max_abs_drift_e8 == 0 && sum_all.arm_vaults.len() == 11,
+        sum_all.global_max_abs_drift_e8 == 0 && sum_all.arm_vaults.len() == 6,
         "summary_all.json invariant failed",
     )?;
 
@@ -1975,7 +1975,7 @@ fn e2e_44_portfolios_strategy_invariance_and_accounting_parity() -> TestResult {
         }
     }
 
-    // Check all 11 arms: 0 post_close_update, 0 "symbols" in regime_1m.jsonl, 5 ladder keys in trades.jsonl
+    // Check all 6 arms: 0 post_close_update, 0 "symbols" in regime_1m.jsonl, 5 ladder keys in trades.jsonl
     for arm in ArmId::ALL {
         let adir = dir.0.join(policy_for(arm).vault_dir_name());
         let evs = read_jsonl_values(&adir.join("events.jsonl"))?;

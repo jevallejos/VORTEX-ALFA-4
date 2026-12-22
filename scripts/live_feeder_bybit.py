@@ -2,7 +2,7 @@
 """Pure-stdlib read-only live market data feeder (Bybit Linear + Binance Futures).
 
 Emits deterministic UTF-8 LF NDJSON events on stdout:
-  1. Spec (24 V4 symbols by default or 13 V1.2 symbols from Bybit REST instruments-info, flushed first)
+  1. Spec (24 V4.3 symbols by default or 12 M3 / 13 V1.2 symbols from Bybit REST instruments-info, flushed first)
   2. BookL2 (with top-5 L1-L5 notional sums), Trade, FundingTick (Bybit Linear WS v5)
   3. OracleBbo, OracleTrade (Binance Futures WS)
   4. feeder_status (STARTUP, HEALTH, RSS_15M, RECONNECT, SHUTDOWN with feeder_rss_kib)
@@ -38,6 +38,20 @@ import urllib.parse
 import urllib.request
 
 ORACLE_SYMBOL = "BTCUSDT"
+M3_11_SYMBOLS: tuple[str, ...] = (
+    "ADAUSDT",
+    "AVAXUSDT",
+    "DOGEUSDT",
+    "DOTUSDT",
+    "LINKUSDT",
+    "NEARUSDT",
+    "SOLUSDT",
+    "SUIUSDT",
+    "UNIUSDT",
+    "XLMUSDT",
+    "XRPUSDT",
+)
+M3_SYMBOLS: tuple[str, ...] = (ORACLE_SYMBOL,) + M3_11_SYMBOLS
 STANDARD_12_SYMBOLS: tuple[str, ...] = (
     "ADAUSDT",
     "AVAXUSDT",
@@ -53,33 +67,34 @@ STANDARD_12_SYMBOLS: tuple[str, ...] = (
     "XRPUSDT",
 )
 V12_SYMBOLS: tuple[str, ...] = (ORACLE_SYMBOL,) + STANDARD_12_SYMBOLS
-V13_OPERABLE_SYMBOLS: tuple[str, ...] = (
+V43_OPERABLE_SYMBOLS: tuple[str, ...] = (
     "1000PEPEUSDT",
     "AAVEUSDT",
     "ADAUSDT",
     "ALGOUSDT",
+    "APTUSDT",
     "AVAXUSDT",
     "DOGEUSDT",
     "DOTUSDT",
     "EDENUSDT",
     "ENAUSDT",
-    "FILUSDT",
-    "IOTXUSDT",
+    "HBARUSDT",
+    "INJUSDT",
     "LINKUSDT",
+    "LTCUSDT",
     "NEARUSDT",
-    "NMRUSDT",
+    "OPUSDT",
     "PENDLEUSDT",
-    "RIVERUSDT",
     "SOLUSDT",
     "STRKUSDT",
     "SUIUSDT",
     "UNIUSDT",
     "XLMUSDT",
     "XRPUSDT",
-    "ZETAUSDT",
 )
-V13_SYMBOLS: tuple[str, ...] = (ORACLE_SYMBOL,) + V13_OPERABLE_SYMBOLS
-ALL_SYMBOLS: tuple[str, ...] = V13_SYMBOLS
+V43_SYMBOLS: tuple[str, ...] = (ORACLE_SYMBOL,) + V43_OPERABLE_SYMBOLS
+V4_SYMBOLS: tuple[str, ...] = V43_SYMBOLS
+ALL_SYMBOLS: tuple[str, ...] = V43_SYMBOLS
 SYMBOL_SET: frozenset[str] = frozenset(ALL_SYMBOLS)
 
 E8_SCALE = Decimal("100000000")
@@ -124,12 +139,14 @@ def resolve_symbols(
         if ORACLE_SYMBOL not in seen:
             deduped.insert(0, ORACLE_SYMBOL)
         return tuple(deduped)
-    if universe in ("v4", "v13"):
-        return V13_SYMBOLS
+    if universe in ("v4", "v43", "v4.3", "v13"):
+        return V43_SYMBOLS
+    if universe == "m3":
+        return M3_SYMBOLS
     if universe == "v12":
         return V12_SYMBOLS
     raise ValueError(
-        f"unsupported universe: {universe!r} (expected 'v4', 'v13', or 'v12')"
+        f"unsupported universe: {universe!r} (expected 'v4', 'v43', 'm3', 'v12', or 'v13')"
     )
 
 
@@ -1602,9 +1619,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--universe",
-        choices=("v4", "v13", "v12"),
+        choices=("v4", "v43", "m3", "v12", "v13"),
         default="v4",
-        help="Preset symbol universe to stream (default: v4 = 24 symbols; 'v13' aliases v4).",
+        help="Preset symbol universe to stream (default: v4 = 24 V4.3 symbols; 'v43' and 'v13' alias v4).",
     )
     parser.add_argument(
         "--symbols",

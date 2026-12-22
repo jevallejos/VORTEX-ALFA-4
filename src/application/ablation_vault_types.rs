@@ -104,6 +104,8 @@ pub struct VaultTradeRecord {
     pub exit_snap: ExitMicroSnap,
     #[serde(flatten, default)]
     pub tp_diag: TpCeilingDiag,
+    #[serde(default)]
+    pub exit_queue_wait_ms: u32,
 }
 
 impl VaultTradeRecord {
@@ -187,6 +189,7 @@ impl VaultTradeRecord {
             best_upnl_after_200bp_bps: r.best_upnl_after_200bp_bps,
             exit_snap: r.exit_snap,
             tp_diag: r.tp_diag,
+            exit_queue_wait_ms: r.exit_queue_wait_ms,
         }
     }
 }

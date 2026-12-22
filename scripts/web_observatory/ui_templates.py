@@ -11,9 +11,9 @@ from .ui_legacy_template import (
 
 
 def render_dashboard_html() -> str:
-    """Return full standalone offline HTML for the 5-tab V4.3 Cycle-Flush & Fortress V3 observatory (/)."""
+    """Return full standalone offline HTML for the 5-tab V4.3 CycleV2 & Fortress V3 observatory (/)."""
     tier_opts = _options(_DEFAULT_TIERS, "Tier100")
-    arm_opts = _options(_ARMS, "M1CycleV1")
+    arm_opts = _options(_ARMS, "M3CycleV2")
     n_arms = len(_ARMS)
     n_tiers = len(_DEFAULT_TIERS)
     tr_controls = _trade_filter_controls("trSym", "trSide", "trReason", "trPnl", "trStub", "trSize", "btnTrClear", 50)
@@ -37,14 +37,14 @@ def render_dashboard_html() -> str:
         + '<th scope="col" class="l">Prune Rule</th>'
         + '<th scope="col">Drift E8</th>'
     )
-    return f"""{_head("VORTEX-ALFA-4.2.1 // Observatorio Forense de Ciclos (:8794)")}
+    return f"""{_head("VORTEX-ALFA-4.3 // Observatorio Forense de Ciclos (:8794)")}
 <header class="topbar">
   <div class="brand">
-    <h1>VORTEX-ALFA-4.2.1 // OBSERVATORIO FORENSE DE CICLOS :8794</h1>
+    <h1>VORTEX-ALFA-4.3 // OBSERVATORIO FORENSE DE CICLOS :8794</h1>
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2.1 | M_cum=329 | t_crit=4.1705</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=334 | t_crit=4.1739</span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>
@@ -78,7 +78,7 @@ def render_dashboard_html() -> str:
       <div class="sec-head" style="margin-bottom:0">
         <div>
           <h2>Matriz de Mando <span id="t1MatrixDim">{n_arms}&times;{n_tiers}</span> en Ventana Dedicada</h2>
-          <div class="sub">Vista fullscreen 100vw &times; 100vh en orden M1 &rarr; M3 &rarr; M4 con % Cap, VaultLocked, r%/&theta;% y vetos A2.4 StormShield</div>
+          <div class="sub">Vista fullscreen 100vw &times; 100vh en orden M3 &rarr; M5 &rarr; M4 con % Cap, VaultLocked, r%/&theta;% y vetos A2.4 StormShield</div>
         </div>
         <button type="button" class="btn-matrix" onclick="openMatrixWindow()">Matriz de Mando ↗</button>
       </div>
@@ -120,7 +120,7 @@ def render_dashboard_html() -> str:
       </div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">12</span> Pares V4.2.1)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M1 &rarr; M3 &rarr; M4)</span></div>
+      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">7</span> Pares V4.3)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M3 &rarr; M5 &rarr; M4)</span></div>
       <div class="grid-4" id="diffCards"></div>
     </div>
     <div class="card-sec">
@@ -168,7 +168,7 @@ def render_dashboard_html() -> str:
 
   <section role="tabpanel" id="p-tab3" aria-labelledby="t-tab3" hidden>
     <div class="card-sec">
-      <div class="sec-head"><h2>Ciclos Cycle-Flush, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V1/V2/V3 Fortress o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
+      <div class="sec-head"><h2>Ciclos Cycle-Flush, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V2/V3 Fortress o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
       <div id="treasuryBox"></div>
     </div>
     <div class="card-sec">

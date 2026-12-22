@@ -4,9 +4,11 @@ from __future__ import annotations
 from typing import Any
 
 from . import (
-    ARM_META, E8_F, arm_badge_label, format_tier_label, is_fortress_arm, tier_w0_e8,
+    ARM_META, E8_F, format_tier_label, tier_w0_e8,
 )
+from .bg01_metrics import format_bg01_audit_lines
 from .vault_arm_cache import _ArmVaultCache
+from .vault_history import arm_badge_any, is_fortress_any, synth_arm_meta
 from .vault_records import _PRUNE_LVL, _VETO_KEYS, _f, _i
 
 
@@ -15,7 +17,7 @@ def _build_portfolio_row(
     reg_tr: dict[str, Any] | None, tr_row: dict[str, Any] | None,
     cache: _ArmVaultCache, slots: tuple[int, int], ts_ns: int,
 ) -> dict[str, Any]:
-    _, short, label, tr_on, _, cyc_var = ARM_META[arm]
+    _, short, label, tr_on, _, cyc_var = ARM_META[arm] if arm in ARM_META else synth_arm_meta(arm, cache.vdir)
     w0_e8, has_data, r = tier_w0_e8(tier), row is not None, row or {}
     op_w = _i(r["wallet_e8"]) if r.get("wallet_e8") is not None else w0_e8
     upnl, eq_snap = _i(r.get("unrealized_pnl_e8")), _i(r.get("equity_mtm_e8"))
@@ -63,8 +65,8 @@ def _build_portfolio_row(
     vol_cap_vetoes = _i(vc_raw)
     vetoes_dict["vol_cap"] = vol_cap_vetoes
     act_l, act_s = slots if (slots[0] or slots[1]) else (_i(r.get("active_longs")), _i(r.get("active_shorts")))
-    is_fortress = is_fortress_arm(arm)
-    arm_badge = arm_badge_label(arm)
+    is_fortress = is_fortress_any(arm)
+    arm_badge = arm_badge_any(arm)
 
     cyc_op_e8 = _i(cf["cycle_op_gain_e8"]) if cf.get("cycle_op_gain_e8") is not None else _i(cf.get("cycle_realized_net_e8"))
     liq_debt_e8 = _i(cf.get("liq_debt_e8"))
@@ -169,32 +171,35 @@ def _build_open_position(
 
 
 def build_audit_text(d: dict[str, Any]) -> str:
-    """Build complete V4.2.1/V4.3 Cycle-Flush & Fortress V3 forensic plain-text audit report."""
+    """Build complete V4.3 CycleV2 & Fortress V3 (and historical V4.1/V4.2.1) forensic plain-text audit report."""
     h = d["health"]
-    n_a = len(d.get("active_arms") or ())
+    active_arms = list(d.get("active_arms") or ())
+    n_a = len(active_arms)
     n_t = len(d["active_tiers"])
     fh, pc, mc = d["feeder_health"], d["post_close_summary"], d["mid_e8_coverage"]
     l5_p, l5_t = _i(d.get("l5_bv01_present")), _i(d.get("l5_bv01_total"))
     rss = d.get("rss_kib") or {}
     eng_r, feed_r = _i(rss.get("engine_rss_kib")), _i(rss.get("feeder_rss_kib"))
     bg = d.get("bg01_events") or {}
+    bg1t = d.get("bg01_1t") or {}
     fbb = d.get("flight_bb") or {}
     svcs_txt = " | ".join(
         f"{k}={v.get('state', 'unknown')}({v.get('mem_mib', 0.0)}MiB)"
         for k, v in (h.get("services") or {}).items()
     )
     lines = [
-        f"=== VORTEX-ALFA-4.2.1 FORENSIC AUDIT ({d['classification']}) ===",
+        f"=== VORTEX-ALFA-4.3 FORENSIC AUDIT ({d['classification']}) ===",
         f"UTC: {d['utc_now']} | MODE: {d['mode']} | STATUS: {d['status']} | RUN: {d['run_id']}",
         f"PROGRESO: {d['elapsed_h']:.2f}h / {d['target_h']:.0f}h ({d['progress_pct']:.1f}%) | PULSES: {d['pulses']} | EVENTS: {d['events_processed']:,} | DRIFT_E8: {d['global_max_abs_drift_e8']} | M_cum={d['m_cum_ref']} | t_crit={d['t_crit_ref']}",
         f"HOST_RAM: {h['host_ram_avail_mb']:.0f}/{h['host_ram_total_mb']:.0f}MB | DISK_FREE: {h['disk_free_gb']}/{h['disk_total_gb']}GB ({h['disk_used_pct']}% used) | SERVICES: {svcs_txt}",
         f"FEEDER: status={fh['last_status'] or '-'} last_utc={fh['last_utc']} reconnects={fh['reconnects_count']} events={fh['events_count']} | POST_CLOSE: {pc['completed']}/{pc['total']} p8_up={pc['hit_p8_up']} ({pc['hit_p8_up_pct']}%) avgMFE={pc['avg_post_mfe_bps']:+.2f}bp | MID_E8 ({mc.get('source', '-')}): {mc['present']}/{mc['total']} ({mc['coverage_pct']}%)",
-        f"V43_TELEMETRY: L5_BV01={l5_p}/{l5_t} | rss_kib(eng={eng_r},feed={feed_r}) | BG01_1T={_i(bg.get('total'))} (+20={_i(bg.get('plus20'))}/-10={_i(bg.get('minus10'))}/to={_i(bg.get('timeout'))}) | flight_bb(fast500={_i(fbb.get('fast_dd_500bp'))},near10={_i(fbb.get('near_liq_10pct'))},liq={_i(fbb.get('isolated_liquidation'))})",
+        f"V43_TELEMETRY: L5_BV01={l5_p}/{l5_t} | rss_kib(eng={eng_r},feed={feed_r}) | BG01_1T={_i(bg.get('total'))} (+B={_i(bg.get('plus_b', bg.get('plus20')))}/-A={_i(bg.get('minus_a', bg.get('minus10')))}/to={_i(bg.get('timeout'))}) | flight_bb(fast500={_i(fbb.get('fast_dd_500bp'))},near10={_i(fbb.get('near_liq_10pct'))},liq={_i(fbb.get('isolated_liquidation'))})",
+        *format_bg01_audit_lines(bg1t, active_arms),
         "",
         "=== [1/4] META $100 -> $150 (Tier100, +50.00%) ===",
     ]
     lines += [
-        f"{a['short']:5s} {a['arm']:12s} | E_MTM=${a['current_e_mtm_usd']:7.4f} (Op=${a['op_wallet_usd']:7.4f} uPnL={a['upnl_usd']:+7.4f} VL=${a['vault_locked_usd']:6.4f}) | Peak=${a['peak_e_mtm_usd']:7.4f} | Prog={a['progress_pct']:+6.2f}% | Hit150={a['hit_150']} ({a['first_hit_150_utc'] or '-'}) | ETA={a['eta_hours']}h"
+        f"{a['short']:5s} {a['arm']:15s} | E_MTM=${a['current_e_mtm_usd']:7.4f} (Op=${a['op_wallet_usd']:7.4f} uPnL={a['upnl_usd']:+7.4f} VL=${a['vault_locked_usd']:6.4f}) | Peak=${a['peak_e_mtm_usd']:7.4f} | Prog={a['progress_pct']:+6.2f}% | Hit150={a['hit_150']} ({a['first_hit_150_utc'] or '-'}) | ETA={a['eta_hours']}h"
         for a in d["goal_100_to_150"]["arms"]
     ]
     lines += ["", f"=== [2/4] MATRIZ {len(d['portfolios'])} PORTAFOLIOS ({n_a} BRAZOS x {n_t} TIERS) ==="]
@@ -202,9 +207,9 @@ def build_audit_text(d: dict[str, Any]) -> str:
         f"{p['short']:5s} {p['tier']:10s} | Op=${p['op_wallet_usd']:9.4f} VL=${p['vault_locked_usd']:8.4f} E_MTM=${p['e_total_mtm_usd']:9.4f} ({p['mtm_pct']:+6.2f}%) | uPnL={p['upnl_usd']:+8.4f} ({p['upnl_pct_cap']:+5.2f}%Cap) | Net={p['net_usd']:+8.4f} | {p['cycle_state']:10s} Cyc={p['cycles_completed']} Gc=${p['cycle_op_gain_usd']:+7.2f} Debt=${p['liq_debt_usd']:6.2f}/Paid=${p['debt_paid_usd']:6.2f} Spared={p['babies_spared']} r={p['ratio_pct']:.2f}%/th={p['theta_pct']:.2f}% VolCap={p['vol_cap_vetoes']} StormShield={p['storm_shield_vetoes']} T={p['trades_closed']} {p['wins']}/{p['losses']} L={p['liquidations_count']} D={p['max_abs_drift_e8']}"
         for p in d["portfolios"]
     ]
-    lines += ["", "=== [3/4] DIFERENCIALES CAUSALES V4.2.1 ==="]
+    lines += ["", "=== [3/4] DIFERENCIALES CAUSALES V4.3 ==="]
     lines += [
-        f"{df['tier']:10s} | {df['pair']:24s} | dE_MTM={df['d_mtm_usd']:+9.4f} | dNet={df['d_net_usd']:+9.4f} | dVL={df['d_vault_locked_usd']:+8.4f} | dMAE95={df['d_mae95_bps']:+6.1f} | dLiq={df['d_liq']:+d}"
+        f"{df['tier']:10s} | {df.get('id') or df['pair']:32s} | {df['pair']:24s} | dE_MTM={df['d_mtm_usd']:+9.4f} | dNet={df['d_net_usd']:+9.4f} | dVL={df['d_vault_locked_usd']:+8.4f} | dMAE95={df['d_mae95_bps']:+6.1f} | dLiq={df['d_liq']:+d}"
         for df in d["differentials"]
     ]
     lines += ["", f"=== [4/4] POSICIONES ABIERTAS ({len(d['open_positions'])}) & VAULTS ==="]

@@ -153,7 +153,7 @@ class KlinesCache:
         query = urllib.parse.urlencode({"category": "linear", "symbol": sym, "interval": bybit_iv, "limit": limit})
         req = urllib.request.Request(
             f"https://api.bybit.com/v5/market/kline?{query}",
-            headers={"User-Agent": "VORTEX-ALFA-4.2.1/4.2.1"},
+            headers={"User-Agent": "VORTEX-ALFA-4.3/4.3"},
         )
         with urllib.request.urlopen(req, timeout=self.bybit_timeout_s) as resp:
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -206,7 +206,8 @@ class KlinesCache:
                             bz.add_ohlc(tms, o_px, h_px, l_px, c_px, ticks)
             candles = bz.finalize(limit)
 
-        arm_dir = (self.vault_dir / vault_dir_for_arm(canon_arm)) if self.vault_dir is not None else None
+        arm_vdir = self.store.vault_dir_for(canon_arm) if self.store is not None else vault_dir_for_arm(canon_arm)
+        arm_dir = (self.vault_dir / arm_vdir) if self.vault_dir is not None else None
         if not candles and arm_dir is not None:
             for rec in _iter_jsonl_tail(arm_dir / "regime_1m.jsonl"):
                 if (tms := _ts_ms(rec, "ts_ns")) <= 0:
@@ -266,12 +267,14 @@ class KlinesCache:
 
     def get_klines(self, symbol: str, interval: str, arm: str, tier: str, limit: int = 120) -> dict[str, Any]:
         """Return validated OHLC candles (Bybit V5 cached or cached streaming vault fallback) plus overlays."""
-        canon_arm, canon_tier = resolve_arm_strict(arm), resolve_tier_strict(tier)
+        canon_arm = self.store.resolve_arm(arm) if self.store is not None else resolve_arm_strict(arm)
+        canon_tier = resolve_tier_strict(tier)
         iv = str(interval or "").strip()
         if is_forbidden_all(iv) or iv not in _INTERVALS:
             raise ValueError(f"unsupported kline interval: {interval!r}")
         sym = str(symbol or "").strip().upper()
-        if is_forbidden_all(sym) or not (sym.isascii() and sym.isalnum()) or sym not in _ALLOWED_SYMBOLS:
+        sym_allowed = sym in _ALLOWED_SYMBOLS or (self.store is not None and self.store.has_historical_symbol(canon_arm, sym))
+        if is_forbidden_all(sym) or not (sym.isascii() and sym.isalnum()) or not sym_allowed:
             raise ValueError(f"unknown or forbidden symbol: {symbol!r}")
         lim = max(1, min(500, 120 if limit is None else int(limit)))
 

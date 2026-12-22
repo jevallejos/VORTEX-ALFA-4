@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import is_forbidden_all, norm_arm_any, norm_tier_or_empty, universe_for_arm
+from . import is_forbidden_all, norm_tier_or_empty
+from .vault_history import canon_from_token, universe_any
 from .vault_records import _TradeRec, _i
 
 VALID_SORT_BY: frozenset[str] = frozenset({
@@ -184,7 +185,7 @@ def _stream_trades_from_disk(
                     continue
                 if not isinstance(row, dict):
                     continue
-                if legacy_filter_arm and norm_arm_any(row.get("arm")) != canon_arm:
+                if legacy_filter_arm and canon_from_token(str(row.get("arm") or "")) != canon_arm:
                     continue
                 if norm_tier_or_empty(row.get("tier")) != canon_tier:
                     continue
@@ -281,7 +282,7 @@ def query_arm_trades(
         "applied_filters": {
             "symbol": sym_f, "side": side_f, "reason": rsn_f, "pnl": pnl_f, "stub": stub_f,
         },
-        "available_symbols": sorted(set(universe_for_arm(canon_arm)) | sym_set),
+        "available_symbols": sorted(set(universe_any(canon_arm)) | sym_set),
         "available_reasons": sorted(rsn_set),
         "totals": {
             "n": total, "wins": tot_w, "losses": total - tot_w,

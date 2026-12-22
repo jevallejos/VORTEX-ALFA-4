@@ -8,28 +8,26 @@ use crate::domain::types::Side;
 
 pub mod common_layers;
 pub mod fortress_v3_variants;
-pub mod m1_anti_loss_sv;
-pub mod m1_cycle_variants;
 pub mod m2_steroids_core;
 pub mod m3_cycle_variants;
 pub mod m3_sprt_bounded;
-pub mod m4_cycle_variants;
 pub mod m4_m2_steroids_18;
+pub mod m5_heavy_variants;
 pub mod universes;
 
 /// O(1) bitmask over operable universe indices (`sym_idx < 64`).
-/// Defaults to `ALL_12` for V1.2 parity while supporting up to 64 pairs (e.g. M4 18 pairs).
+/// Defaults to `ALL_11` for V4.3 M3 parity while supporting up to 64 pairs (e.g. M5 17 / M4 18 pairs).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SymbolMask(u64);
 
 impl SymbolMask {
     pub const MAX_SYMBOLS: usize = 64;
     pub const EMPTY: Self = Self(0);
-    pub const ALL_12: Self = Self((1u64 << 12) - 1);
+    pub const ALL_11: Self = Self((1u64 << 11) - 1);
 
     #[must_use]
-    pub const fn all_standard_12() -> Self {
-        Self::ALL_12
+    pub const fn all_m3_11() -> Self {
+        Self::ALL_11
     }
 
     /// Builds a contiguous mask for the first `count` symbols (`0..count`), clamped at 64.
@@ -78,7 +76,7 @@ impl SymbolMask {
 
 impl Default for SymbolMask {
     fn default() -> Self {
-        Self::ALL_12
+        Self::ALL_11
     }
 }
 
@@ -120,7 +118,7 @@ pub trait ArmPolicy: Send + Sync {
     fn spec(&self) -> ArmSpec;
 
     fn allowed_symbols(&self) -> &'static [&'static str] {
-        &universes::STANDARD_12
+        &universes::M3_11
     }
 
     fn symbol_mask(&self) -> SymbolMask {
@@ -215,33 +213,23 @@ pub trait ArmPolicy: Send + Sync {
 
     fn vault_dir_name(&self) -> &'static str {
         match self.spec().id {
-            ArmId::M1Ref => "M1_Ref",
-            ArmId::M1CycleV1 => "M1_CycleV1",
-            ArmId::M1CycleV2 => "M1_CycleV2",
-            ArmId::M1FortressV3 => "M1_FortressV3",
             ArmId::M3Ref => "M3_Ref",
-            ArmId::M3CycleV1 => "M3_CycleV1",
             ArmId::M3CycleV2 => "M3_CycleV2",
+            ArmId::M5HeavyRef => "M5_Heavy_Ref",
+            ArmId::M5HeavyCycleV2 => "M5_Heavy_CycleV2",
             ArmId::M4Ref => "M4_Ref",
-            ArmId::M4CycleV1 => "M4_CycleV1",
-            ArmId::M4CycleV2 => "M4_CycleV2",
             ArmId::M4FortressV3 => "M4_FortressV3",
         }
     }
 }
 
-/// Registered active arms evaluated by `AblationRunner` (11 isolated arms in M1 -> M3 -> M4 order).
-pub const ACTIVE_ARMS: [&'static dyn ArmPolicy; 11] = [
-    &m1_anti_loss_sv::M1_POLICY,
-    &m1_cycle_variants::M1_V1_POLICY,
-    &m1_cycle_variants::M1_V2_POLICY,
-    &fortress_v3_variants::M1_FORTRESS_V3_POLICY,
+/// Registered active arms evaluated by `AblationRunner` (6 isolated arms in M3 -> M5 -> M4 order).
+pub const ACTIVE_ARMS: [&'static dyn ArmPolicy; ArmId::COUNT] = [
     &m3_sprt_bounded::M3_POLICY,
-    &m3_cycle_variants::M3_V1_POLICY,
     &m3_cycle_variants::M3_V2_POLICY,
+    &m5_heavy_variants::M5_HEAVY_REF_POLICY,
+    &m5_heavy_variants::M5_HEAVY_V2_POLICY,
     &m4_m2_steroids_18::M4_POLICY,
-    &m4_cycle_variants::M4_V1_POLICY,
-    &m4_cycle_variants::M4_V2_POLICY,
     &fortress_v3_variants::M4_FORTRESS_V3_POLICY,
 ];
 
@@ -253,16 +241,11 @@ pub fn active_arm_registry() -> &'static [&'static dyn ArmPolicy] {
 #[must_use]
 pub fn policy_for(arm: ArmId) -> &'static dyn ArmPolicy {
     match arm {
-        ArmId::M1Ref => &m1_anti_loss_sv::M1_POLICY,
-        ArmId::M1CycleV1 => &m1_cycle_variants::M1_V1_POLICY,
-        ArmId::M1CycleV2 => &m1_cycle_variants::M1_V2_POLICY,
-        ArmId::M1FortressV3 => &fortress_v3_variants::M1_FORTRESS_V3_POLICY,
         ArmId::M3Ref => &m3_sprt_bounded::M3_POLICY,
-        ArmId::M3CycleV1 => &m3_cycle_variants::M3_V1_POLICY,
         ArmId::M3CycleV2 => &m3_cycle_variants::M3_V2_POLICY,
+        ArmId::M5HeavyRef => &m5_heavy_variants::M5_HEAVY_REF_POLICY,
+        ArmId::M5HeavyCycleV2 => &m5_heavy_variants::M5_HEAVY_V2_POLICY,
         ArmId::M4Ref => &m4_m2_steroids_18::M4_POLICY,
-        ArmId::M4CycleV1 => &m4_cycle_variants::M4_V1_POLICY,
-        ArmId::M4CycleV2 => &m4_cycle_variants::M4_V2_POLICY,
         ArmId::M4FortressV3 => &fortress_v3_variants::M4_FORTRESS_V3_POLICY,
     }
 }

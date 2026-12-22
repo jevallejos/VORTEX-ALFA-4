@@ -1,4 +1,6 @@
 use crate::domain::arms::common_layers::{check_anti_loss_layers, is_imbalance_penalty_veto};
+use crate::domain::signals::ablation_signals_bg05::{fin, l2_bbo, mid, pq, qr, tr, FlowQ};
+pub use crate::domain::signals::ablation_signals_bg05::{resolve_book_l5_e8, SymbolBg05State};
 use crate::domain::signals::ablation_types::{EntrySignal, LiveEvent, VetoLayer, ORACLE_SYMBOL};
 use crate::domain::types::{Side, BPS_PER_UNIT};
 use std::cmp::Ordering;
@@ -14,34 +16,7 @@ pub const MIN_SIGMA_60S_BPS: f64 = 12.0;
 const OFI_NS: i64 = 2_000_000_000;
 const TFI_NS: i64 = 5_000_000_000;
 const BTC_NS: i64 = 10_000_000_000;
-type FlowQ = VecDeque<(i64, f64, f64)>;
 type VlRes = Result<(), VetoLayer>;
-fn fin(v: f64) -> f64 {
-    [0.0, v][usize::from(v.is_finite())]
-}
-fn mid(b: i64, a: i64) -> Option<f64> {
-    (b > 0 && a >= b).then_some((b as f64 + a as f64) * 5e-9)
-}
-fn l2_bbo(b: &[[i64; 2]], a: &[[i64; 2]]) -> Option<(i64, i64, i64, i64, f64)> {
-    let (&[bp, bq], &[ap, aq]) = (b.first()?, a.first()?);
-    Some((bp, ap, bq, aq, mid(bp, ap).filter(|_| bq > 0 && aq > 0)?))
-}
-fn pq(q: &mut FlowQ, ts: i64, win: i64, s: f64, a: f64) {
-    while q.front().is_some_and(|x| x.0 < ts.saturating_sub(win)) {
-        q.pop_front();
-    }
-    if s.is_finite() && a.is_finite() && a > 0.0 {
-        (q.len() >= 2048).then(|| q.pop_front());
-        q.push_back((ts, s, a));
-    }
-}
-fn tr(q: &mut FlowQ, ts: i64, s: Side, qty: i64) {
-    pq(q, ts, TFI_NS, s.sign_f64() * (qty as f64), qty as f64);
-}
-fn qr(q: &FlowQ) -> f64 {
-    let (n, d) = q.iter().fold((0.0, 0.0), |a, x| (a.0 + x.1, a.1 + x.2));
-    fin(n / d).clamp(-1.0, 1.0)
-}
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct CausalHawkesState {
     pub m_base: f64,
@@ -140,6 +115,7 @@ pub struct SymbolMicroState {
     ofi_10s_buckets: [(i64, f64, f64); 10],
     last_mark_e8: i64,
     last_index_e8: i64,
+    pub bg05: SymbolBg05State,
 }
 impl SymbolMicroState {
     fn u_bin(&mut self, ts: i64, bin_mid: Option<f64>) {
@@ -195,6 +171,7 @@ impl SymbolMicroState {
         pq(&mut self.flows[0], ts, OFI_NS, 0.0, 0.0);
         pq(&mut self.flows[2], ts, TFI_NS, 0.0, 0.0);
         tr(&mut self.flows[1], ts, side, qty);
+        self.bg05.on_trade(ts, side, qty);
         self.hawkes.on_trade(ts, side);
     }
     pub const fn latest_bbo(&self) -> Option<(i64, i64, i64, i64)> {
@@ -280,8 +257,25 @@ impl SignalEngine {
         let st = self.states.entry(sym.to_owned()).or_default();
         let emit = match ev {
             OracleBbo { bid_e8, ask_e8, .. } => (st.u_bin(ts, mid(*bid_e8, *ask_e8)), false).1,
-            OracleTrade { side, qty_e8, .. } => (tr(&mut st.flows[2], ts, *side, *qty_e8), false).1,
-            BookL2 { bids, asks, .. } => (st.on_bybit_book(ts, bids, asks), true).1,
+            OracleTrade { side, qty_e8, .. } => {
+                (
+                    tr(&mut st.flows[2], ts, *side, *qty_e8),
+                    st.bg05.on_trade(ts, *side, *qty_e8),
+                    false,
+                )
+                    .2
+            }
+            BookL2 {
+                bids,
+                asks,
+                bid_l5_e8,
+                ask_l5_e8,
+                ..
+            } => {
+                st.on_bybit_book(ts, bids, asks);
+                st.bg05.on_book(ts, bids, asks, *bid_l5_e8, *ask_l5_e8);
+                true
+            }
             Trade { side, qty_e8, .. } => (st.on_bybit_trade(ts, *side, *qty_e8), true).1,
             FundingTick {
                 mark_price_e8: m,

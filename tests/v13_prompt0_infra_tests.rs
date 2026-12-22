@@ -799,10 +799,10 @@ fn tiers_5_scales_zero_drift() -> TestResult {
     let _out = run_cli(args)?;
 
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
-    check(summary.m_cum_ref == 329, "summary.m_cum_ref must be 329")?;
+    check(summary.m_cum_ref == 334, "summary.m_cum_ref must be 334")?;
     check(
-        summary.portfolios.len() == 55,
-        "expected 11 arms x 5 tiers = 55 portfolios",
+        summary.portfolios.len() == 30,
+        "expected 6 arms x 5 tiers = 30 portfolios",
     )?;
     check(
         summary.global_max_abs_drift_e8 == 0,
@@ -871,19 +871,14 @@ fn tiers_5_scales_zero_drift() -> TestResult {
         check(arm_tiers == expected_labels, "arm tier list mismatch")?;
     }
     check(
-        summary.m1_v1_minus_m1_ref.len() == 5
-            && summary.m1_v2_minus_m1_ref.len() == 5
-            && summary.m1_fortress_v3_minus_m1_ref.len() == 5
-            && summary.m1_fortress_v3_minus_m1_v1.len() == 5
-            && summary.m3_v1_minus_m3_ref.len() == 5
-            && summary.m3_v2_minus_m3_ref.len() == 5
-            && summary.m4_v1_minus_m4_ref.len() == 5
-            && summary.m4_v2_minus_m4_ref.len() == 5
+        summary.m3_v2_minus_m3_ref.len() == 5
+            && summary.m5_heavy_v2_minus_m5_heavy_ref.len() == 5
+            && summary.m5_heavy_v2_minus_m3_v2.len() == 5
+            && summary.m5_heavy_ref_minus_m3_ref.len() == 5
             && summary.m4_fortress_v3_minus_m4_ref.len() == 5
-            && summary.m4_fortress_v3_minus_m4_v1.len() == 5
-            && summary.m1_ref_minus_m3_ref.len() == 5
-            && summary.m4_ref_minus_m3_ref.len() == 5,
-        "all 12 V4.2 differential pairs must include all 5 tiers",
+            && summary.m4_ref_minus_m3_ref.len() == 5
+            && summary.m4_fortress_v3_minus_m3_v2.len() == 5,
+        "all 7 V4.3 differential pairs must include all 5 tiers",
     )?;
 
     for bad in [
@@ -932,16 +927,11 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     let _out = run_cli(args)?;
 
     let mut expected_root = vec![
-        "M1_Ref".to_string(),
-        "M1_CycleV1".to_string(),
-        "M1_CycleV2".to_string(),
-        "M1_FortressV3".to_string(),
         "M3_Ref".to_string(),
-        "M3_CycleV1".to_string(),
         "M3_CycleV2".to_string(),
+        "M5_Heavy_Ref".to_string(),
+        "M5_Heavy_CycleV2".to_string(),
         "M4_Ref".to_string(),
-        "M4_CycleV1".to_string(),
-        "M4_CycleV2".to_string(),
         "M4_FortressV3".to_string(),
         "latest_state.json".to_string(),
         "market_1m.jsonl".to_string(),
@@ -961,16 +951,14 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         "trades.jsonl".to_string(),
     ];
     let mut expected_arm_files: BTreeMap<ArmId, (&str, &str)> = BTreeMap::new();
-    expected_arm_files.insert(ArmId::M1Ref, ("M1_Ref", "M1Ref"));
-    expected_arm_files.insert(ArmId::M1CycleV1, ("M1_CycleV1", "M1CycleV1"));
-    expected_arm_files.insert(ArmId::M1CycleV2, ("M1_CycleV2", "M1CycleV2"));
-    expected_arm_files.insert(ArmId::M1FortressV3, ("M1_FortressV3", "M1FortressV3"));
     expected_arm_files.insert(ArmId::M3Ref, ("M3_Ref", "M3Ref"));
-    expected_arm_files.insert(ArmId::M3CycleV1, ("M3_CycleV1", "M3CycleV1"));
     expected_arm_files.insert(ArmId::M3CycleV2, ("M3_CycleV2", "M3CycleV2"));
+    expected_arm_files.insert(ArmId::M5HeavyRef, ("M5_Heavy_Ref", "M5HeavyRef"));
+    expected_arm_files.insert(
+        ArmId::M5HeavyCycleV2,
+        ("M5_Heavy_CycleV2", "M5HeavyCycleV2"),
+    );
     expected_arm_files.insert(ArmId::M4Ref, ("M4_Ref", "M4Ref"));
-    expected_arm_files.insert(ArmId::M4CycleV1, ("M4_CycleV1", "M4CycleV1"));
-    expected_arm_files.insert(ArmId::M4CycleV2, ("M4_CycleV2", "M4CycleV2"));
     expected_arm_files.insert(ArmId::M4FortressV3, ("M4_FortressV3", "M4FortressV3"));
 
     for (&arm_id, &(sub, arm_json)) in &expected_arm_files {
@@ -998,7 +986,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 tr.gross_e8 - tr.fee_in_e8 - tr.fee_out_e8 - tr.funding_e8 == tr.net_e8,
                 "trade PnL identity failed",
             )?;
-            if matches!(arm_id, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref) {
+            if matches!(arm_id, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref) {
                 check(
                     tr.effective_clip_e8 > 0
                         && tr.sinking_fund_after_e8 >= 0
@@ -1028,8 +1016,6 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
 
         let mut mk_ids = BTreeSet::new();
         let mut qa_dedup: BTreeMap<(String, i64), usize> = BTreeMap::new();
-        let mut liq_cnt = 0usize;
-        let mut fund_cnt = 0usize;
         let mut has_eof_null_mk = false;
         for line in fs::read_to_string(adir.join("events.jsonl"))?
             .lines()
@@ -1052,9 +1038,9 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 VaultEventRecord::QueueAbort { symbol, ts_ns, .. } => {
                     *qa_dedup.entry((symbol, ts_ns)).or_default() += 1;
                 }
-                VaultEventRecord::Liquidation { .. } => liq_cnt += 1,
-                VaultEventRecord::FundingSettlement { .. } => fund_cnt += 1,
-                VaultEventRecord::FeederStatus { .. }
+                VaultEventRecord::Liquidation { .. }
+                | VaultEventRecord::FundingSettlement { .. }
+                | VaultEventRecord::FeederStatus { .. }
                 | VaultEventRecord::VaultSweep { .. }
                 | VaultEventRecord::PruneAction { .. }
                 | VaultEventRecord::CycleFlush { .. }
@@ -1075,22 +1061,10 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 &format!("queue_abort must be deduplicated for {sym}@{ts}, got {cnt}"),
             )?;
         }
-        if matches!(
-            arm_id,
-            ArmId::M3Ref
-                | ArmId::M3CycleV1
-                | ArmId::M3CycleV2
-                | ArmId::M4Ref
-                | ArmId::M4CycleV1
-                | ArmId::M4CycleV2
-                | ArmId::M4FortressV3
-        ) {
-            check(
-                !trades.is_empty(),
-                &format!("{arm_id:?} should record trades on STANDARD_12 golden tape"),
-            )?;
-        }
-        let _ = (liq_cnt, fund_cnt);
+        check(
+            !trades.is_empty(),
+            &format!("{arm_id:?} should record trades on golden tape"),
+        )?;
 
         let reg_raw = fs::read_to_string(adir.join("regime_1m.jsonl"))?;
         let reg_lines: Vec<&str> = reg_raw.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -1104,7 +1078,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
             let r: VaultRegimeRecord = serde_json::from_str(line)?;
             check(r.arm == arm_id && r.tiers.len() == 5, "regime fields")?;
             for t in r.tiers {
-                if matches!(arm_id, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref) {
+                if matches!(arm_id, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref) {
                     check(
                         t.max_abs_drift_e8 == 0
                             && t.effective_clip_e8 > 0
@@ -1160,7 +1134,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(vault_root.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
+        latest.snapshots.len() == 30 && latest.global_max_abs_drift_e8 == 0,
         "latest_state",
     )?;
     let sum_all: VaultSummaryAll =
@@ -1179,9 +1153,9 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     }
     check(mkt_cnt > 0, "market_1m.jsonl must be non-empty")?;
     check(
-        sum_all.arm_vaults.len() == 11
+        sum_all.arm_vaults.len() == 6
             && sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 55
+            && sum_all.summary.portfolios.len() == 30
             && sum_all.summary.global_max_abs_drift_e8 == 0,
         "summary_all",
     )?;
@@ -1275,7 +1249,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         runner.process_event(&ev)?;
     }
     let _ = runner.finish(0)?;
-    let ev_txt = fs::read_to_string(v2.join("M1_CycleV1").join("events.jsonl"))?;
+    let ev_txt = fs::read_to_string(v2.join("M3_CycleV2").join("events.jsonl"))?;
     let parsed_evs: Vec<VaultEventRecord> = ev_txt
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -1319,7 +1293,7 @@ impl ArmPolicy for TestHookPolicy {
         ArmSpec {
             id: self.id,
             name: self.name,
-            symbol_mask: SymbolMask::ALL_12,
+            symbol_mask: SymbolMask::ALL_11,
             exit_mode: ExitMode::PassiveTp(self.tp_mode),
             uses_anti_loss_entry: false,
             uses_green_opt: false,
@@ -1374,7 +1348,7 @@ impl ArmPolicy for TestHookPolicy {
 }
 
 static HOOK_BASE_LONG: TestHookPolicy = TestHookPolicy {
-    id: ArmId::M1CycleV1,
+    id: ArmId::M3CycleV2,
     name: "HOOK_BASE_LONG",
     tp_mode: TpPlacementMode::PerFill,
     funding_tp: false,
@@ -1382,7 +1356,7 @@ static HOOK_BASE_LONG: TestHookPolicy = TestHookPolicy {
     min_clip_ratio: 0.0,
 };
 static HOOK_FUNDED: TestHookPolicy = TestHookPolicy {
-    id: ArmId::M1Ref,
+    id: ArmId::M5HeavyRef,
     name: "HOOK_FUNDED",
     tp_mode: TpPlacementMode::PerFill,
     funding_tp: true,
@@ -1390,7 +1364,7 @@ static HOOK_FUNDED: TestHookPolicy = TestHookPolicy {
     min_clip_ratio: 0.0,
 };
 static HOOK_BASE_UNI: TestHookPolicy = TestHookPolicy {
-    id: ArmId::M4CycleV1,
+    id: ArmId::M5HeavyCycleV2,
     name: "HOOK_BASE_UNI",
     tp_mode: TpPlacementMode::UnifiedReplace,
     funding_tp: false,
@@ -1485,7 +1459,7 @@ fn run_hook1_direction(is_long: bool) -> TestResult {
     let mut funded_net = None;
     for ev in &seq {
         r.process_event_with(ev, &mut |tr| {
-            if tr.arm == ArmId::M1CycleV1 {
+            if tr.arm == ArmId::M3CycleV2 {
                 base_net = Some((tr.net_e8, tr.exit_reason));
             } else {
                 funded_net = Some((tr.net_e8, tr.exit_reason));
@@ -1593,7 +1567,7 @@ fn run_hook2_cancel_and_race() -> TestResult {
     let base_s = p
         .snapshots
         .iter()
-        .find(|s| s.arm == ArmId::M4CycleV1)
+        .find(|s| s.arm == ArmId::M5HeavyCycleV2)
         .ok_or("base snap")?;
     let hard_s = p
         .snapshots
@@ -1790,7 +1764,7 @@ fn run_hook2_cancel_and_race() -> TestResult {
     for ev in &seq2 {
         r2.process_event_with(ev, &mut |tr| {
             if tr.exit_reason == ExitReason::TakeProfitSv && tr.hold_secs < 0.004 {
-                if tr.arm == ArmId::M4CycleV1 {
+                if tr.arm == ArmId::M5HeavyCycleV2 {
                     sub4ms_base = true;
                 } else {
                     sub4ms_hard = true;
@@ -1934,7 +1908,7 @@ fn run_hook3_min_entry_clip() -> TestResult {
     let base = summary
         .portfolios
         .iter()
-        .find(|p| p.arm == ArmId::M1CycleV1)
+        .find(|p| p.arm == ArmId::M3CycleV2)
         .ok_or("base")?;
     let gated = summary
         .portfolios
@@ -1956,20 +1930,18 @@ fn run_hook3_min_entry_clip() -> TestResult {
 #[test]
 fn dormant_v13_hooks_unit_and_integration() -> TestResult {
     let expected_dirs = [
-        "M1_Ref",
-        "M1_CycleV1",
-        "M1_CycleV2",
-        "M1_FortressV3",
         "M3_Ref",
-        "M3_CycleV1",
         "M3_CycleV2",
+        "M5_Heavy_Ref",
+        "M5_Heavy_CycleV2",
         "M4_Ref",
-        "M4_CycleV1",
-        "M4_CycleV2",
         "M4_FortressV3",
     ];
     for (pol, exp_dir) in active_arm_registry().iter().zip(expected_dirs) {
-        let is_ref = matches!(pol.spec().id, ArmId::M3Ref | ArmId::M1Ref | ArmId::M4Ref);
+        let is_ref = matches!(
+            pol.spec().id,
+            ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref
+        );
         check(
             pol.funding_indexed_tp(),
             "funding_indexed_tp active on all V4 arms",

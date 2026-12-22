@@ -33,17 +33,27 @@ pub struct QueueFillRealism {
 }
 const _: () = assert!(std::mem::size_of::<QueueFillRealism>() == 12);
 
-/// Causal exit-time microstructure snapshot (`16 B`).
+/// Causal exit-time microstructure snapshot (`48 B`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExitMicroSnap {
+    #[serde(
+        default,
+        deserialize_with = "crate::domain::signals::ablation_enums::de_i128"
+    )]
+    pub exit_opp_l5_e8: i128,
     pub exit_sigma_60s_bps: f32,
     pub exit_spread_byb_bps: f32,
     pub exit_ofi_10s: f32,
     pub exit_u_bin_bps: f32,
+    pub exit_tfi_10s: f32,
+    pub exit_sigma_15m_bps: f32,
+    pub exit_er_5m: f32,
 }
-const _: () = assert!(std::mem::size_of::<ExitMicroSnap>() == 16);
+const _: () = assert!(
+    std::mem::size_of::<ExitMicroSnap>() == 48 && std::mem::size_of::<ExitMicroSnap>() <= 48
+);
 
 /// Take-profit target and ceiling-clamp diagnostic metrics (`12 B <= 16 B`).
 #[repr(C)]
@@ -104,17 +114,39 @@ pub fn capture_entry_micro_snap(st: Option<&SymbolMicroState>, ts_ns: i64) -> En
     }
 }
 
-/// Captures exit-time microstructure telemetry from `SymbolMicroState` at `ts_ns` (BG-02).
+/// Captures exit-time microstructure telemetry from `SymbolMicroState` at `ts_ns` (BG-02/BG-05).
 #[must_use]
-pub fn capture_exit_micro_snap(st: Option<&SymbolMicroState>, ts_ns: i64) -> ExitMicroSnap {
+pub fn capture_exit_micro_snap(
+    st: Option<&SymbolMicroState>,
+    side: Side,
+    ts_ns: i64,
+) -> ExitMicroSnap {
     let Some(s) = st else {
         return ExitMicroSnap::default();
     };
     ExitMicroSnap {
+        exit_opp_l5_e8: s.bg05.opp_l5_e8(side),
         exit_sigma_60s_bps: fin_f32(s.sigma_60s_bps()),
         exit_spread_byb_bps: fin_f32(s.spread_bps()),
         exit_ofi_10s: fin_f32(s.ofi_10s_at(ts_ns)),
         exit_u_bin_bps: fin_f32(s.u_bps()),
+        exit_tfi_10s: fin_f32_direct(s.bg05.tfi_10s_at(ts_ns)),
+        exit_sigma_15m_bps: fin_f32_direct(s.bg05.sigma_15m_bps()),
+        exit_er_5m: fin_f32_direct(s.bg05.er_5m()),
+    }
+}
+
+/// Resolves resting queue wait time in ms for maker `TakeProfitSv` closes (`0` otherwise) (BG-06).
+#[must_use]
+pub const fn resolve_exit_queue_wait_ms(
+    reason: ExitReason,
+    is_taker: bool,
+    fifo_wait_ms: u32,
+) -> u32 {
+    if !is_taker && matches!(reason, ExitReason::TakeProfitSv) {
+        fifo_wait_ms
+    } else {
+        0
     }
 }
 

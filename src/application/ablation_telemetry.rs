@@ -118,6 +118,8 @@ pub struct ClosedTradeRecord {
     pub exit_snap: ExitMicroSnap,
     #[serde(flatten, default)]
     pub tp_diag: TpCeilingDiag,
+    #[serde(default)]
+    pub exit_queue_wait_ms: u32,
 }
 
 impl ClosedTradeRecord {
@@ -271,6 +273,7 @@ pub fn build_ledger_close(
             best_upnl_after_200bp_bps: p.traj.best_upnl_after_200bp_bps(),
             exit_snap: ExitMicroSnap::default(),
             tp_diag,
+            exit_queue_wait_ms: 0,
         },
     })
 }

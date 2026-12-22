@@ -7,19 +7,9 @@ use crate::domain::error::DomainError;
 pub use crate::domain::signals::ablation_enums::*;
 use crate::domain::types::{Side, SCALE_E8};
 
-pub const OPERABLE_SYMBOLS: [&str; 12] = [
-    "SOLUSDT",
-    "SUIUSDT",
-    "AVAXUSDT",
-    "LINKUSDT",
-    "NEARUSDT",
-    "DOGEUSDT",
-    "XRPUSDT",
-    "ADAUSDT",
-    "UNIUSDT",
-    "DOTUSDT",
-    "PENDLEUSDT",
-    "XLMUSDT",
+pub const OPERABLE_SYMBOLS: [&str; 11] = [
+    "ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT", "SOLUSDT", "SUIUSDT",
+    "UNIUSDT", "XLMUSDT", "XRPUSDT",
 ];
 pub const ORACLE_SYMBOL: &str = "BTCUSDT";
 pub const MAX_TOTAL_SLOTS: usize = 10;

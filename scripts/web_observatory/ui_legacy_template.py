@@ -32,10 +32,8 @@ def _head(title: str) -> str:
 
 def _time_progress_bar() -> str:
     ticks = (
-        ("14.29%", "", "24h", "24h: Desbloqueo ciclos V1 / V3 Fortress (15%) y V2 (10%)"),
-        ("21.43%", "", "36h", "36h: Inicio rampa +1%/h en V1 / V3 Fortress"),
-        ("29.17%", " time-tick-49", "49h", "49h: Techo 35% alcanzado en V2"),
-        ("33.33%", " time-tick-56", "56h", "56h: Techo 35% alcanzado en V1 / V3 Fortress"),
+        ("14.29%", "", "24h", "24h: Desbloqueo ciclos CycleV2 / V3 Fortress (10%)"),
+        ("29.17%", " time-tick-49", "49h", "49h: Techo 35% alcanzado (CycleV2 / V3 Fortress)"),
         ("42.86%", "", "72h", "72h: Corte OOS intermedio 72 h"),
         ("100%", " time-tick-end", "168h", "168h: Cierre automatico EOF"),
     )
@@ -48,7 +46,7 @@ def _time_progress_bar() -> str:
         '<section class="time-panel" aria-label="Avance temporal piloto 168 horas">\n'
         '  <div class="time-head">\n'
         '    <div class="time-title-row">\n'
-        '      <span class="time-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.2.1</span>\n'
+        '      <span class="time-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.3</span>\n'
         '      <span id="timeMilestone" class="badge b-warn" role="status" aria-live="polite">'
         'LOCKED_24H (esperando datos)</span>\n'
         '    </div>\n'
@@ -107,7 +105,7 @@ def _trade_filter_controls(
 def render_legacy_html() -> str:
     """Return full standalone offline HTML for the compact /legacy classic view with UI-01 filters & sort."""
     tier_opts = _options(_DEFAULT_TIERS, "Tier100")
-    arm_opts = _options(_ARMS, "M1CycleV1")
+    arm_opts = _options(_ARMS, "M3CycleV2")
     leg_controls = _trade_filter_controls("fSym", "fSide", "fReason", "fPnl", "fStub", "fSize", "btnLegClear", 100)
     leg_headers = (
         _sort_th("ts", "Hora", left=True, active_desc=True)
@@ -123,14 +121,14 @@ def render_legacy_html() -> str:
         + _sort_th("reason", "Razon", left=True)
         + '<th scope="col" class="l">Poda</th>'
     )
-    return f"""{_head("VORTEX-ALFA-4.2.1 // Vista Clasica /legacy")}
+    return f"""{_head("VORTEX-ALFA-4.3 // Vista Clasica /legacy")}
 <header class="topbar">
   <div class="brand">
-    <h1>VORTEX-ALFA-4.2.1 // VISTA CLASICA (/legacy)</h1>
+    <h1>VORTEX-ALFA-4.3 // VISTA CLASICA (/legacy)</h1>
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.2.1 | M_cum=329 | t_crit=4.1705</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=334 | t_crit=4.1739</span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>
