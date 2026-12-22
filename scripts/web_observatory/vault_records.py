@@ -35,6 +35,7 @@ _EVENT_OPT_SLOTS = (
     "phase_after", "mark_price_e8", "funding_cost_e8", "margin_lost_e8", "net_e8",
     "trade_id", "status", "detail", "engine_rss_kib", "feeder_rss_kib",
     "cmd_id", "requested_arm", "closed_count", "exit_px_e8", "realized_net_e8", "cooldown_until_ns", "cycles_completed",
+    "reserve_reimbursed_e8", "manual_reserve_after_e8", "required_reserve_e8", "available_reserve_e8",
 )
 
 
@@ -322,6 +323,10 @@ class _EventRec:
         self.realized_net_e8 = _opt_i(row.get("realized_net_e8"))
         self.cooldown_until_ns = _opt_i(row.get("cooldown_until_ns"))
         self.cycles_completed = _opt_i(row.get("cycles_completed"))
+        self.reserve_reimbursed_e8 = _opt_i(row.get("reserve_reimbursed_e8"))
+        self.manual_reserve_after_e8 = _opt_i(row.get("manual_reserve_after_e8"))
+        self.required_reserve_e8 = _opt_i(row.get("required_reserve_e8"))
+        self.available_reserve_e8 = _opt_i(row.get("available_reserve_e8"))
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

@@ -1,4 +1,4 @@
-//! Fixed-memory 11-arm 60s post-TP first-hit, BG-04/06, and markout tracker (BG-01).
+//! Fixed-memory 14-arm 60s post-TP first-hit, BG-04/06, and markout tracker (BG-01).
 
 pub use crate::application::ablation_bg01_eval::*;
 use crate::application::ablation_post_close::MAX_TRACKED_SYMS;
@@ -16,7 +16,7 @@ pub struct Bg01ArmTray {
 }
 
 const _: () = assert!(std::mem::size_of::<Bg01ArmTray>() <= 20_480);
-const _: () = assert!(std::mem::size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 225_280);
+const _: () = assert!(std::mem::size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 286_720);
 
 impl Bg01ArmTray {
     const NEW: Self = Self {

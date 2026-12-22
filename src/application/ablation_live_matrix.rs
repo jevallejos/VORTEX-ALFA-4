@@ -4,8 +4,13 @@ use std::{fs, path::*, thread};
 
 use serde::Serialize;
 
-use crate::application::{ablation_metrics::*, ablation_policy::ArmRuntime, ablation_runner::*};
-use crate::domain::{error::DomainError as DE, signals::ablation_types::*, types::*};
+use crate::application::{
+    ablation_manual_reserve::manual_reserve_usd_f64, ablation_metrics::*,
+    ablation_policy::ArmRuntime, ablation_runner::*,
+};
+use crate::domain::{
+    error::DomainError as DE, signals::ablation_types::*, stats::t_crit_holm, types::*,
+};
 
 type Res<T = ()> = Result<T, DE>;
 const E8: f64 = SCALE_E8 as f64;
@@ -78,6 +83,7 @@ struct LiveMatrixPortfolio {
     w_op_e8: i128,
     op_wallet_e8: i128,
     vault_locked_e8: i128,
+    manual_reserve_e8: i128,
     upnl_e8: i128,
     e_total_mtm_e8: i128,
     realized_net_e8: i128,
@@ -86,6 +92,8 @@ struct LiveMatrixPortfolio {
     w_op_usd: f64,
     op_wallet_usd: f64,
     vault_locked_usd: f64,
+    manual_reserve_usd: f64,
+    manual_win_mod5: u8,
     upnl_usd: f64,
     e_total_mtm_usd: f64,
     realized_net_usd: f64,
@@ -110,7 +118,11 @@ fn build_port(arm: &ArmRuntime, s: &ArmMetricsSnapshot) -> LiveMatrixPortfolio {
     let (op, upnl, w0) = (s.wallet_e8, s.unrealized_pnl_e8, s.tier.initial_wallet_e8());
     let (tr, l) = (arm.ledger.treasury_snapshot(), &arm.ledger);
     let (vl, ..) = extract_tier_vault_fields(s.tier, tr.as_ref(), s.cycle_flush.as_ref());
-    let eq = op.saturating_add(upnl).saturating_add(vl);
+    let (mr, mw5) = (l.manual_reserve_e8(), l.manual_win_mod5());
+    let eq = op
+        .saturating_add(upnl)
+        .saturating_add(vl)
+        .saturating_add(mr);
     let w_op = [w0, l.w_op_e8()][usize::from(l.w_op_e8() > 0)];
     let mut nl = 0usize;
     for p in l.positions.values() {
@@ -125,6 +137,7 @@ fn build_port(arm: &ArmRuntime, s: &ArmMetricsSnapshot) -> LiveMatrixPortfolio {
         w_op_e8: w_op,
         op_wallet_e8: op,
         vault_locked_e8: vl,
+        manual_reserve_e8: mr,
         upnl_e8: upnl,
         e_total_mtm_e8: eq,
         realized_net_e8: s.realized_net_e8,
@@ -133,6 +146,8 @@ fn build_port(arm: &ArmRuntime, s: &ArmMetricsSnapshot) -> LiveMatrixPortfolio {
         w_op_usd: fin(w_op as f64 / E8),
         op_wallet_usd: fin(op as f64 / E8),
         vault_locked_usd: fin(vl as f64 / E8),
+        manual_reserve_usd: manual_reserve_usd_f64(mr),
+        manual_win_mod5: mw5,
         upnl_usd: fin(upnl as f64 / E8),
         e_total_mtm_usd: fin(eq as f64 / E8),
         realized_net_usd: fin(s.realized_net_e8 as f64 / E8),
@@ -226,13 +241,16 @@ impl AblationRunner {
         let eh = fin([0.0, dt / 3.6e12][usize::from(fns > 0)]);
         let ms = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
         let rid = self.vaults.as_ref().map(|v| v.run_id_str().into());
+        let t_crit_ref = t_crit_holm(M_CUM_REF)
+            .map(|v| (v * 10_000.0).round() / 10_000.0)
+            .unwrap_or(4.1793);
         let snap = LiveMatrixSnapshot {
             schema_version: 1,
             run_id: rid.unwrap_or_else(|| format!("v4_run_{fns}")),
             status: st,
             classification: "DIAGNOSTIC_ABLATION_ONLY",
             m_cum_ref: M_CUM_REF,
-            t_crit_ref: 4.1773,
+            t_crit_ref,
             live_seq: lm.seq,
             pulse_seq: self.pulse_seq,
             ts_ns: ts,

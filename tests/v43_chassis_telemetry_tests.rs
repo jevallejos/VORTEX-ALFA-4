@@ -386,7 +386,7 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
     runner.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
     let summary = runner.finish(0)?;
     check(
-        summary.portfolios.len() == 44 && summary.global_max_abs_drift_e8 == 0,
+        summary.portfolios.len() == 56 && summary.global_max_abs_drift_e8 == 0,
         "AblationRunner::new(0.0, u64::MAX) summary mismatch",
     )?;
     Ok(())
@@ -614,16 +614,16 @@ fn test_strategy_invariance_11x4_zero_drift_exact_parity() -> TestResult {
     )?;
     check(
         sum_a.m_cum_ref == M_CUM_REF
-            && M_CUM_REF == 339
-            && sum_b.m_cum_ref == 339
-            && sum_c.m_cum_ref == 339
+            && M_CUM_REF == 342
+            && sum_b.m_cum_ref == 342
+            && sum_c.m_cum_ref == 342
             && sum_a.global_max_abs_drift_e8 == 0
             && sum_b.global_max_abs_drift_e8 == 0
             && sum_c.global_max_abs_drift_e8 == 0
-            && sum_a.portfolios.len() == 44
-            && sum_b.portfolios.len() == 44
-            && sum_c.portfolios.len() == 44,
-        "44 portfolios / m_cum_ref==339 / zero drift invariant failed",
+            && sum_a.portfolios.len() == 56
+            && sum_b.portfolios.len() == 56
+            && sum_c.portfolios.len() == 56,
+        "56 portfolios / m_cum_ref==342 / zero drift invariant failed",
     )?;
 
     for ((pa, pb), pc) in sum_a

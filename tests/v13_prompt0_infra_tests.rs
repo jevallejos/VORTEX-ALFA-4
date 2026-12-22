@@ -799,10 +799,10 @@ fn tiers_5_scales_zero_drift() -> TestResult {
     let _out = run_cli(args)?;
 
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
-    check(summary.m_cum_ref == 339, "summary.m_cum_ref must be 339")?;
+    check(summary.m_cum_ref == 342, "summary.m_cum_ref must be 342")?;
     check(
-        summary.portfolios.len() == 55,
-        "expected 11 arms x 5 tiers = 55 portfolios",
+        summary.portfolios.len() == 70,
+        "expected 14 arms x 5 tiers = 70 portfolios",
     )?;
     check(
         summary.global_max_abs_drift_e8 == 0,
@@ -940,13 +940,16 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         "M3_Ref".to_string(),
         "M3_CycleV2".to_string(),
         "M3_TargetV3".to_string(),
+        "M3_Target01".to_string(),
         "M5_Heavy_Ref".to_string(),
         "M5_Heavy_CycleV2".to_string(),
         "M5_Heavy_TargetV3".to_string(),
+        "M5_Heavy_Target01".to_string(),
         "M4_Ref".to_string(),
         "M4_FortressV3".to_string(),
         "M4_TargetV3".to_string(),
         "M4_TargetV4".to_string(),
+        "M4_Target01".to_string(),
         "M4_Manual".to_string(),
         "latest_state.json".to_string(),
         "market_1m.jsonl".to_string(),
@@ -969,6 +972,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     expected_arm_files.insert(ArmId::M3Ref, ("M3_Ref", "M3Ref"));
     expected_arm_files.insert(ArmId::M3CycleV2, ("M3_CycleV2", "M3CycleV2"));
     expected_arm_files.insert(ArmId::M3TargetV3, ("M3_TargetV3", "M3TargetV3"));
+    expected_arm_files.insert(ArmId::M3Target01, ("M3_Target01", "M3Target01"));
     expected_arm_files.insert(ArmId::M5HeavyRef, ("M5_Heavy_Ref", "M5HeavyRef"));
     expected_arm_files.insert(
         ArmId::M5HeavyCycleV2,
@@ -978,10 +982,15 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         ArmId::M5HeavyTargetV3,
         ("M5_Heavy_TargetV3", "M5HeavyTargetV3"),
     );
+    expected_arm_files.insert(
+        ArmId::M5HeavyTarget01,
+        ("M5_Heavy_Target01", "M5HeavyTarget01"),
+    );
     expected_arm_files.insert(ArmId::M4Ref, ("M4_Ref", "M4Ref"));
     expected_arm_files.insert(ArmId::M4FortressV3, ("M4_FortressV3", "M4FortressV3"));
     expected_arm_files.insert(ArmId::M4TargetV3, ("M4_TargetV3", "M4TargetV3"));
     expected_arm_files.insert(ArmId::M4TargetV4, ("M4_TargetV4", "M4TargetV4"));
+    expected_arm_files.insert(ArmId::M4Target01, ("M4_Target01", "M4Target01"));
     expected_arm_files.insert(ArmId::M4Manual, ("M4_Manual", "M4Manual"));
 
     for (&arm_id, &(sub, arm_json)) in &expected_arm_files {
@@ -1159,7 +1168,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(vault_root.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
+        latest.snapshots.len() == 70 && latest.global_max_abs_drift_e8 == 0,
         "latest_state",
     )?;
     let sum_all: VaultSummaryAll =
@@ -1178,9 +1187,9 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     }
     check(mkt_cnt > 0, "market_1m.jsonl must be non-empty")?;
     check(
-        sum_all.arm_vaults.len() == 11
+        sum_all.arm_vaults.len() == 14
             && sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 55
+            && sum_all.summary.portfolios.len() == 70
             && sum_all.summary.global_max_abs_drift_e8 == 0,
         "summary_all",
     )?;
@@ -1958,18 +1967,24 @@ fn dormant_v13_hooks_unit_and_integration() -> TestResult {
         "M3_Ref",
         "M3_CycleV2",
         "M3_TargetV3",
+        "M3_Target01",
         "M5_Heavy_Ref",
         "M5_Heavy_CycleV2",
         "M5_Heavy_TargetV3",
+        "M5_Heavy_Target01",
         "M4_Ref",
         "M4_FortressV3",
         "M4_TargetV3",
         "M4_TargetV4",
+        "M4_Target01",
+        "M4_Manual",
     ];
     for (pol, exp_dir) in active_arm_registry().iter().zip(expected_dirs) {
-        let is_ref = matches!(
-            pol.spec().id,
-            ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref
+        let id = pol.spec().id;
+        let is_ref = matches!(id, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref);
+        let is_t01 = matches!(
+            id,
+            ArmId::M3Target01 | ArmId::M5HeavyTarget01 | ArmId::M4Target01
         );
         check(
             pol.funding_indexed_tp(),
@@ -1987,15 +2002,35 @@ fn dormant_v13_hooks_unit_and_integration() -> TestResult {
             pol.uses_surgical_pruning_v13(),
             "L0/L1 surgical pruning active on all V4 arms",
         )?;
-        check(
-            pol.uses_treasury_option_a_plus() == is_ref
-                && pol.uses_emergency_pruning_2a_2b() == is_ref
-                && (pol.cycle_flush_variant().is_none()
-                    && pol.target_cycle_bps_for_tier(CapitalTier::tier100()).is_none())
-                    == is_ref
-                && pol.max_entry_sigma_60s_bps() == if is_ref { None } else { Some(120.0) },
-            "Option A+ and L2A/L2B active only on V4.1 Ref arms; CycleFlush/Target+VolCap(120) only on Cycle/Target arms",
-        )?;
+        if is_ref {
+            check(
+                pol.uses_treasury_option_a_plus()
+                    && pol.uses_emergency_pruning_2a_2b()
+                    && pol.cycle_flush_variant().is_none()
+                    && pol
+                        .target_cycle_bps_for_tier(CapitalTier::tier100())
+                        .is_none()
+                    && pol.max_entry_sigma_60s_bps().is_none(),
+                "Option A+ and L2A/L2B active on V4.1 Ref arms",
+            )?;
+        } else if is_t01 {
+            check(
+                !pol.uses_treasury_option_a_plus()
+                    && !pol.target_cycle_sweeps_vault()
+                    && pol.uses_emergency_pruning_2a_2b()
+                    && pol.cycle_flush_variant().is_none()
+                    && pol.target_cycle_bps_for_tier(CapitalTier::tier100()) == Some(10)
+                    && pol.max_entry_sigma_60s_bps().is_none(),
+                "Target01 arms use pure Ref base (L2A ON, VolCap OFF, OptA+ OFF, sweep=false)",
+            )?;
+        } else {
+            check(
+                !pol.uses_treasury_option_a_plus()
+                    && !pol.uses_emergency_pruning_2a_2b()
+                    && pol.max_entry_sigma_60s_bps() == Some(120.0),
+                "V4.3 non-Ref non-Target01 arms enable VolCap(120)",
+            )?;
+        }
         check(pol.vault_dir_name() == exp_dir, "vault_dir_name mismatch")?;
     }
     check(

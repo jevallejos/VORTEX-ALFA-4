@@ -57,7 +57,10 @@ impl ArmRuntime {
         let target_cycle = policy
             .target_cycle_bps_for_tier(tier)
             .filter(|_| cycle_flush.is_none())
-            .map(|bps| TargetCycleController::new(tier.initial_wallet_e8(), bps, 0));
+            .map(|bps| {
+                TargetCycleController::new(tier.initial_wallet_e8(), bps, 0)
+                    .with_sweep_to_vault(policy.target_cycle_sweeps_vault())
+            });
         let manual_cycle = policy
             .is_manual_arm()
             .then(|| ManualCycleController::new(tier.initial_wallet_e8()));
@@ -114,12 +117,16 @@ impl ArmRuntime {
         mut r: LedgerClose,
         ts: Ts,
         out: &mut Vec<ClosedTradeBundle>,
-    ) {
+    ) -> Res<()> {
         if let Some(tc) = self.target_cycle.as_mut() {
             tc.on_trade_closed(r.net_pnl_e8, r.reason);
         }
         if let Some(mc) = self.manual_cycle.as_mut() {
             mc.on_trade_closed(r.net_pnl_e8, r.reason);
+        }
+        if self.ledger.apply_manual_reserve_win(r.net_pnl_e8)? > 0 {
+            r.record.wallet_after_e8 = self.ledger.wallet_e8;
+            r.record.drift_e8 = self.ledger.drift_e8()?;
         }
         out.push(self.build_bundle(&mut r));
         if !self.ledger.positions.contains_key(s) {
@@ -127,6 +134,7 @@ impl ArmRuntime {
             self.taker_sent.remove(s);
             on_closed_hardened(self.policy, &mut self.fifo, s, ts);
         }
+        Ok(())
     }
 
     pub(crate) fn run_target_cycle(
@@ -246,7 +254,7 @@ impl ArmRuntime {
                         rec.record.exit_snap = capture_exit_micro_snap(st_s, rec.record.side, t);
                         rec.record.exit_queue_wait_ms =
                             resolve_exit_queue_wait_ms(r, tk, f.queue_wait_ms);
-                        self.on_closed(s, rec, ts, out);
+                        self.on_closed(s, rec, ts, out)?;
                     } else if let Some(p) = self.ledger.positions.get(s).filter(|_| sync) {
                         let rt = (&mut self.fifo, &mut self.green_tp, &mut self.forensics);
                         let cx = (f_sg, f_bbo, spm.get(s), ts);

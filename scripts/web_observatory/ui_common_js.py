@@ -4,22 +4,25 @@ from __future__ import annotations
 
 COMMON_JS: str = r"""
 const ARMS_ORDER = [
-  "M3Ref", "M3CycleV2", "M3TargetV3",
-  "M5HeavyRef", "M5HeavyCycleV2", "M5HeavyTargetV3",
-  "M4Ref", "M4FortressV3", "M4TargetV3", "M4TargetV4", "M4Manual",
+  "M3Ref", "M3CycleV2", "M3TargetV3", "M3Target01",
+  "M5HeavyRef", "M5HeavyCycleV2", "M5HeavyTargetV3", "M5HeavyTarget01",
+  "M4Ref", "M4FortressV3", "M4TargetV3", "M4TargetV4", "M4Target01", "M4Manual",
 ];
 const ARM_META_UI = {
-  M3Ref: { code: "M3R", fam: "M3", univ: "M3_11", variant: "Ref", isTarget: false, usesSS: false, usesDD: false },
-  M3CycleV2: { code: "M3V2", fam: "M3", univ: "M3_11", variant: "V2+", isTarget: false, usesSS: false, usesDD: false },
-  M3TargetV3: { code: "M3V3", fam: "M3", univ: "M3_11", variant: "Target V3 (+1.0%)", isTarget: true, usesSS: false, usesDD: false },
-  M5HeavyRef: { code: "M5R", fam: "M5", univ: "M5_17", variant: "Ref", isTarget: false, usesSS: false, usesDD: false },
-  M5HeavyCycleV2: { code: "M5V2", fam: "M5", univ: "M5_17", variant: "V2+", isTarget: false, usesSS: false, usesDD: false },
-  M5HeavyTargetV3: { code: "M5V3", fam: "M5", univ: "M5_17", variant: "Target V3 (+1.0%)", isTarget: true, usesSS: false, usesDD: false },
-  M4Ref: { code: "M4R", fam: "M4", univ: "U18", variant: "Ref", isTarget: false, usesSS: false, usesDD: false },
-  M4FortressV3: { code: "M4F3", fam: "M4", univ: "U18", variant: "V3 Fortress", isTarget: false, usesSS: true, usesDD: false },
-  M4TargetV3: { code: "M4V3", fam: "M4", univ: "U18", variant: "Target V3 (+1.0% A2.4)", isTarget: true, usesSS: true, usesDD: true },
-  M4TargetV4: { code: "M4V4", fam: "M4", univ: "U18", variant: "Target V4 (+3.0%/+1.0%)", isTarget: true, usesSS: true, usesDD: true },
-  M4Manual: { code: "M4M", fam: "M4", univ: "U18", variant: "MANUAL", isTarget: false, usesSS: true, usesDD: true },
+  M3Ref: { code: "M3R", fam: "M3", univ: "M3_11", variant: "Ref", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
+  M3CycleV2: { code: "M3V2", fam: "M3", univ: "M3_11", variant: "V2+", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
+  M3TargetV3: { code: "M3V3", fam: "M3", univ: "M3_11", variant: "Target V3 (+1.0%)", isTarget: true, isTarget01: false, usesSS: false, usesDD: false },
+  M3Target01: { code: "M3T1", fam: "M3", univ: "M3_11", variant: "Target01 (+0.10%/+0.07%)", isTarget: true, isTarget01: true, usesSS: false, usesDD: false },
+  M5HeavyRef: { code: "M5R", fam: "M5", univ: "M5_17", variant: "Ref", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
+  M5HeavyCycleV2: { code: "M5V2", fam: "M5", univ: "M5_17", variant: "V2+", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
+  M5HeavyTargetV3: { code: "M5V3", fam: "M5", univ: "M5_17", variant: "Target V3 (+1.0%)", isTarget: true, isTarget01: false, usesSS: false, usesDD: false },
+  M5HeavyTarget01: { code: "M5T1", fam: "M5", univ: "M5_17", variant: "Target01 (+0.10%/+0.07%)", isTarget: true, isTarget01: true, usesSS: false, usesDD: false },
+  M4Ref: { code: "M4R", fam: "M4", univ: "U18", variant: "Ref", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
+  M4FortressV3: { code: "M4F3", fam: "M4", univ: "U18", variant: "V3 Fortress", isTarget: false, isTarget01: false, usesSS: true, usesDD: false },
+  M4TargetV3: { code: "M4V3", fam: "M4", univ: "U18", variant: "Target V3 (+1.0% A2.4)", isTarget: true, isTarget01: false, usesSS: true, usesDD: true },
+  M4TargetV4: { code: "M4V4", fam: "M4", univ: "U18", variant: "Target V4 (+3.0%/+1.0%)", isTarget: true, isTarget01: false, usesSS: true, usesDD: true },
+  M4Target01: { code: "M4T1", fam: "M4", univ: "U18", variant: "Target01 (+0.10%/+0.07%)", isTarget: true, isTarget01: true, usesSS: false, usesDD: false },
+  M4Manual: { code: "M4M", fam: "M4", univ: "U18", variant: "MANUAL", isTarget: false, isTarget01: false, usesSS: true, usesDD: true },
 };
 const DEFAULT_TIERS = ["Tier100", "Tier200", "Tier1000", "Tier2000"];
 const MAX_TOTAL_SLOTS = 10;
@@ -29,9 +32,9 @@ const M3_11 = ["ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUS
 const M5_17 = M3_11.concat(["AAVEUSDT", "LTCUSDT", "INJUSDT", "HBARUSDT", "APTUSDT", "OPUSDT"]);
 const U18 = M3_11.concat(["PENDLEUSDT", "EDENUSDT", "ENAUSDT", "STRKUSDT", "1000PEPEUSDT", "AAVEUSDT", "ALGOUSDT"]);
 const FALLBACK_UNIV = {
-  M3Ref: M3_11, M3CycleV2: M3_11, M3TargetV3: M3_11,
-  M5HeavyRef: M5_17, M5HeavyCycleV2: M5_17, M5HeavyTargetV3: M5_17,
-  M4Ref: U18, M4FortressV3: U18, M4TargetV3: U18, M4TargetV4: U18, M4Manual: U18,
+  M3Ref: M3_11, M3CycleV2: M3_11, M3TargetV3: M3_11, M3Target01: M3_11,
+  M5HeavyRef: M5_17, M5HeavyCycleV2: M5_17, M5HeavyTargetV3: M5_17, M5HeavyTarget01: M5_17,
+  M4Ref: U18, M4FortressV3: U18, M4TargetV3: U18, M4TargetV4: U18, M4Target01: U18, M4Manual: U18,
 };
 function getArmMetaUi(st, arm) {
   const m = st && Array.isArray(st.arms_meta) && st.arms_meta.find((x) => x.arm === arm);
@@ -40,25 +43,28 @@ function getArmMetaUi(st, arm) {
       code: m.short || arm, fam: arm.slice(0, 2), univ: m.universe_name || "-",
       variant: m.arm_badge || (m.cycle_variant ? m.cycle_variant : "Ref"),
       isTarget: Boolean(m.is_target || arm.includes("Target")),
+      isTarget01: Boolean(m.is_target01 || arm.includes("Target01")),
       usesSS: Boolean(m.uses_storm_shield || m.is_fortress || arm.includes("Fortress")),
       usesDD: Boolean(m.uses_dir_drift),
     };
   }
   if (ARM_META_UI[arm]) return ARM_META_UI[arm];
-  const fam = arm.slice(0, 2);
-  const v = arm === "M4TargetV4" ? "Target V4 (+3.0%/+1.0%)"
-    : (arm.includes("Target") ? "Target V3 (+1.0%)"
-      : (arm.includes("Fortress") ? "V3 Fortress"
-        : (arm.includes("CycleV2") ? "V2+" : (arm.includes("Cycle") ? "V1+" : "Ref"))));
+  const fam = arm.slice(0, 2), isT01 = arm.includes("Target01");
+  const v = isT01 ? "Target01 (+0.10%/+0.07%)"
+    : (arm === "M4TargetV4" ? "Target V4 (+3.0%/+1.0%)"
+      : (arm.includes("Target") ? "Target V3 (+1.0%)"
+        : (arm.includes("Fortress") ? "V3 Fortress"
+          : (arm.includes("CycleV2") ? "V2+" : (arm.includes("Cycle") ? "V1+" : "Ref")))));
   return {
     code: arm.replace(/Heavy|Cycle|Fortress|Target/g, (s) => (s === "Fortress" ? "F" : "")).slice(0, 5),
     fam, univ: fam === "M4" ? "U18" : (fam === "M5" ? "M5_17" : "M3_11"),
-    variant: v, isTarget: arm.includes("Target"), usesSS: arm.includes("Fortress"), usesDD: arm.startsWith("M4Target"),
+    variant: v, isTarget: arm.includes("Target"), isTarget01: isT01, usesSS: arm.includes("Fortress"), usesDD: arm === "M4TargetV3" || arm === "M4TargetV4",
   };
 }
 function badgeClassForVariant(v) {
   const s = String(v || "Ref");
   if (s === "MANUAL") return "b-manual";
+  if (s.includes("Target01")) return "b-t01";
   if (s === "V3 Fortress") return "b-f3";
   if (s.includes("Target V4")) return "b-tv4";
   if (s.includes("Target V3")) return "b-tv3";
@@ -188,6 +194,8 @@ function normPort(p) {
   const gUsd = Number(p.cycle_op_gain_usd ?? (p.cycle_op_gain_e8 != null ? p.cycle_op_gain_e8 / 1e8 : 0));
   const ldUsd = Number(p.liq_debt_usd ?? (p.liq_debt_e8 != null ? p.liq_debt_e8 / 1e8 : 0));
   const dpUsd = Number(p.debt_paid_usd ?? (p.debt_paid_e8 != null ? p.debt_paid_e8 / 1e8 : 0));
+  const isTgt01 = Boolean(p.is_target01 || (p.arm && String(p.arm).includes("Target01")));
+  const mrUsd = Number(p.manual_reserve_usd ?? (p.manual_reserve_e8 != null ? p.manual_reserve_e8 / 1e8 : 0));
   return {
     ...p, w0_usd: w0, w_op_usd: wOp, op_wallet_usd: opW, e_total_mtm_usd: eMtm,
     e_mtm_pct_w0: Number(p.e_mtm_pct_w0 ?? p.mtm_pct ?? ((eMtm - w0) / Math.max(w0, 1)) * 100),
@@ -198,33 +206,38 @@ function normPort(p) {
     b_max_usd: Number(p.b_max_usd ?? (p.b_max_e8 != null ? p.b_max_e8 / 1e8 : wOp * 0.035)),
     min_sweep_lot_usd: Number(p.min_sweep_lot_usd ?? (p.min_sweep_lot_e8 != null ? p.min_sweep_lot_e8 / 1e8 : w0 * 0.01)),
     cycle_variant: cv, cycle_state: String(p.cycle_state || (cv ? (isTgt ? "TARGET_ARMED" : "LOCKED_24H") : "N/A (Ref)")),
-    cycle_elapsed_h: Number(p.cycle_elapsed_h || 0), cycle_op_gain_usd: gUsd,
-    liq_debt_usd: ldUsd, debt_paid_usd: dpUsd, babies_spared: Number(p.babies_spared || 0),
-    g_min_usd: Number(p.g_min_usd || 0), red_positions_count: Number(p.red_positions_count || 0),
-    red_close_cost_usd: Number(p.red_close_cost_usd || 0), ratio_pct: Number(p.ratio_pct || 0),
-    theta_pct: Number(p.theta_pct || 0), cycles_completed: Number(p.cycles_completed || 0),
-    limbo_hours: Number(p.limbo_hours || 0), vetoes: p.vetoes || {},
+    cycle_elapsed_h: Number(p.cycle_elapsed_h || 0), cycle_op_gain_usd: gUsd, liq_debt_usd: ldUsd, debt_paid_usd: dpUsd,
+    babies_spared: Number(p.babies_spared || 0), g_min_usd: Number(p.g_min_usd || 0),
+    red_positions_count: Number(p.red_positions_count || 0), red_close_cost_usd: Number(p.red_close_cost_usd || 0),
+    ratio_pct: Number(p.ratio_pct || 0), theta_pct: Number(p.theta_pct || 0),
+    cycles_completed: Number(p.cycles_completed || 0), limbo_hours: Number(p.limbo_hours || 0), vetoes: p.vetoes || {},
     vol_cap_vetoes: Number(p.vol_cap_vetoes ?? (p.vetoes && p.vetoes.vol_cap) ?? 0),
     storm_shield_vetoes: Number(p.storm_shield_vetoes ?? (p.vetoes && p.vetoes.storm_shield) ?? 0),
     dir_drift_vetoes: Number(p.dir_drift_vetoes ?? (p.vetoes && p.vetoes.dir_drift) ?? 0),
-    target_bps: tbps, target_pct: tpct,
-    cycle_start_w_op_usd: Number(p.cycle_start_w_op_usd ?? wOp),
+    target_bps: tbps, target_pct: tpct, cycle_start_w_op_usd: Number(p.cycle_start_w_op_usd ?? wOp),
     realizable_equity_usd: Number(p.realizable_equity_usd ?? (opW + Number(p.upnl_usd || 0))),
-    vault_swept_usd: Number(p.vault_swept_usd ?? 0),
-    closed_positions: Number(p.closed_positions ?? p.red_positions_count ?? 0),
-    is_fortress: Boolean(p.is_fortress), is_target: isTgt,
-    uses_storm_shield: Boolean(p.uses_storm_shield || p.is_fortress),
-    uses_dir_drift: Boolean(p.uses_dir_drift),
+    vault_swept_usd: Number(p.vault_swept_usd ?? 0), closed_positions: Number(p.closed_positions ?? p.red_positions_count ?? 0),
+    manual_reserve_usd: mrUsd, manual_win_mod5: Number(p.manual_win_mod5 || 0),
+    is_fortress: Boolean(p.is_fortress), is_target: isTgt, is_target01: isTgt01,
+    uses_storm_shield: Boolean(p.uses_storm_shield || p.is_fortress), uses_dir_drift: Boolean(p.uses_dir_drift),
     arm_badge: String(p.arm_badge || (ARM_META_UI[p.arm] && ARM_META_UI[p.arm].variant) || (cv ? cv : "Ref")),
   };
 }
-function normPos(p, wOpUsd) {
+function normPos(p, wOpUsd, manualResUsd) {
   const e = Number(p.entry_px || 0), m = Number(p.mark_px || 0), d = p.side === "Long" ? 1 : -1;
   const pctPx = p.upnl_pct_price != null ? Number(p.upnl_pct_price) : (e > 0 ? ((m - e) / e) * 100 * d : 0);
   const roi5 = p.upnl_roi_5x_pct != null ? Number(p.upnl_roi_5x_pct) : (Number(p.margin_usd || 0) > 0 ? (Number(p.upnl_usd || 0) / Number(p.margin_usd)) * 100 : pctPx * 5);
   const wOp = Number(p.w_op_usd ?? wOpUsd ?? TIER_W0[p.tier] ?? 100);
   const pctCap = p.upnl_pct_cap != null ? Number(p.upnl_pct_cap) : (wOp > 0 ? (Number(p.upnl_usd || 0) / wOp) * 100 : 0);
-  return { ...p, w_op_usd: wOp, upnl_pct_cap: pctCap, upnl_pct_price: pctPx, upnl_roi_5x_pct: roi5, age_secs: Number(p.age_secs ?? p.hold_secs ?? 0) };
+  const mrUsd = Number(p.manual_reserve_usd ?? manualResUsd ?? 0);
+  const ccUsd = p.close_cost_taker_usd != null ? Number(p.close_cost_taker_usd) : (p.close_cost_taker_e8 != null ? Number(p.close_cost_taker_e8) / 1e8 : Math.max(0, -Number(p.upnl_usd || 0)));
+  const rCov = p.reserve_covered != null ? Boolean(p.reserve_covered) : (ccUsd <= mrUsd);
+  const rShort = p.reserve_shortfall_usd != null ? Number(p.reserve_shortfall_usd) : (p.reserve_shortfall_e8 != null ? Number(p.reserve_shortfall_e8) / 1e8 : Math.max(0, ccUsd - mrUsd));
+  return {
+    ...p, w_op_usd: wOp, upnl_pct_cap: pctCap, upnl_pct_price: pctPx, upnl_roi_5x_pct: roi5,
+    age_secs: Number(p.age_secs ?? p.hold_secs ?? 0),
+    manual_reserve_usd: mrUsd, close_cost_taker_usd: ccUsd, reserve_covered: rCov, reserve_shortfall_usd: rShort,
+  };
 }
 function normTrade(raw) {
   const r = raw.record || raw, f = raw.forensics || raw, mk = raw.markouts || raw, e8 = 1e8;
@@ -261,8 +274,17 @@ function renderOpenRows(open, selSym, clickFn, withMae) {
     const sel = selSym && p.symbol === selSym ? "row-sel" : "";
     const rc = p.dist_liq_pct != null && p.dist_liq_pct < 5 ? "row-danger" : (p.age_secs > 300 ? "row-zombie" : "");
     const clk = clickFn ? `class="clickable ${sel} ${rc}" onclick="${clickFn}('${esc(p.symbol)}')"` : `class="${rc}"`;
-    const act = isManualArm(p.arm)
-      ? `<button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event)">Cerrar</button>` : "-";
+    let act = "-";
+    if (isManualArm(p.arm)) {
+      const cc = Number(p.close_cost_taker_usd || 0), mr = Number(p.manual_reserve_usd || 0), sf = Number(p.reserve_shortfall_usd || 0);
+      if (!p.reserve_covered) {
+        act = `<button type="button" class="btn-manual" disabled title="Falta ${fmtUsd(sf, false, 2)} en F1/5">Cerrar (Falta ${fmtUsd(sf, false, 2)})</button>`;
+      } else if (cc > 1e-9) {
+        act = `<span class="badge b-cov">CUBIERTO F1/5</span> <button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event,${cc.toFixed(4)},${mr.toFixed(4)})">Cerrar</button>`;
+      } else {
+        act = `<button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event,0,${mr.toFixed(4)})">Cerrar</button>`;
+      }
+    }
     return `<tr ${clk}><th scope="row">${esc(p.symbol)}</th><td class="l"><span class="${p.side === "Long" ? "b-long" : "b-short"}">${esc(p.side)}</span></td>`
       + `<td>${fmtNum(p.qty, 4)}</td><td>${fmtPx(p.entry_px)}</td><td>${fmtPx(p.mark_px)}</td><td>${fmtPx(p.tp_px)}</td><td>${fmtPx(p.liq_px)}</td>`
       + `<td class="${p.dist_liq_pct != null && p.dist_liq_pct < 5 ? "neg" : "pos"}">${p.dist_liq_pct != null ? fmtNum(p.dist_liq_pct, 2, true) + "%" : "-"}</td>`
@@ -272,41 +294,19 @@ function renderOpenRows(open, selSym, clickFn, withMae) {
   }).join("");
 }
 async function fetchVaultTrades(arm, tier, optsOrLimit, offsetArg, symArg) {
-  const opts = (optsOrLimit && typeof optsOrLimit === "object")
-    ? optsOrLimit
-    : { limit: optsOrLimit, offset: offsetArg, symbol: symArg };
-  const qs = new URLSearchParams();
-  qs.set("tier", String(tier || "Tier100"));
-  qs.set("limit", String(opts.limit ?? 100));
-  qs.set("offset", String(opts.offset ?? 0));
-  const sortBy = String(opts.sort_by || "ts");
-  const sortDir = String(opts.sort_dir || "desc");
-  qs.set("sort_by", sortBy);
-  qs.set("sort_dir", sortDir);
-  if (opts.symbol) qs.set("symbol", String(opts.symbol));
-  if (opts.side) qs.set("side", String(opts.side));
-  if (opts.reason) qs.set("reason", String(opts.reason));
-  if (opts.pnl) qs.set("pnl", String(opts.pnl));
-  if (opts.stub) qs.set("stub", String(opts.stub));
+  const o = (optsOrLimit && typeof optsOrLimit === "object") ? optsOrLimit : { limit: optsOrLimit, offset: offsetArg, symbol: symArg };
+  const sortBy = String(o.sort_by || "ts"), sortDir = String(o.sort_dir || "desc");
+  const qs = new URLSearchParams({ tier: String(tier || "Tier100"), limit: String(o.limit ?? 100), offset: String(o.offset ?? 0), sort_by: sortBy, sort_dir: sortDir });
+  for (const k of ["symbol", "side", "reason", "pnl", "stub"]) if (o[k]) qs.set(k, String(o[k]));
   const r = await fetch(`/api/vault/${encodeURIComponent(arm)}/trades?${qs.toString()}`, { cache: "no-store" });
   if (!r.ok) return null;
   const d = await r.json(), items = (d.items || d.trades || []).map(normTrade);
-  const fTot = Number(d.filtered_total ?? d.total ?? d.total_matched ?? items.length);
-  const uTot = Number(d.unfiltered_total ?? fTot);
-  return {
-    total: fTot, filtered_total: fTot, unfiltered_total: uTot,
-    sort_by: String(d.sort_by || sortBy), sort_dir: String(d.sort_dir || sortDir),
-    available_symbols: Array.isArray(d.available_symbols) ? d.available_symbols : null,
-    available_reasons: Array.isArray(d.available_reasons) ? d.available_reasons : null,
-    items,
-  };
+  const fTot = Number(d.filtered_total ?? d.total ?? d.total_matched ?? items.length), uTot = Number(d.unfiltered_total ?? fTot);
+  return { total: fTot, filtered_total: fTot, unfiltered_total: uTot, sort_by: String(d.sort_by || sortBy), sort_dir: String(d.sort_dir || sortDir), available_symbols: Array.isArray(d.available_symbols) ? d.available_symbols : null, available_reasons: Array.isArray(d.available_reasons) ? d.available_reasons : null, items };
 }
 function updatePagerUi(rangeId, infoId, prevId, nextId, off, size, filteredTotal, count, unfilteredTotal) {
-  const pg = Math.floor(off / size) + 1, totPg = Math.max(1, Math.ceil(filteredTotal / size));
-  const totAll = unfilteredTotal != null ? Number(unfilteredTotal) : Number(filteredTotal);
-  byId(rangeId).textContent = count
-    ? `Mostrando ${off + 1}\u2013${off + count} de ${filteredTotal} filtrados (de ${totAll} totales)`
-    : `Mostrando 0 de ${filteredTotal} filtrados (de ${totAll} totales)`;
+  const pg = Math.floor(off / size) + 1, totPg = Math.max(1, Math.ceil(filteredTotal / size)), totAll = unfilteredTotal != null ? Number(unfilteredTotal) : Number(filteredTotal);
+  byId(rangeId).textContent = count ? `Mostrando ${off + 1}\u2013${off + count} de ${filteredTotal} filtrados (de ${totAll} totales)` : `Mostrando 0 de ${filteredTotal} filtrados (de ${totAll} totales)`;
   byId(infoId).textContent = `Pagina ${pg} / ${totPg}`;
   byId(prevId).disabled = off <= 0;
   byId(nextId).disabled = off + size >= filteredTotal;
@@ -322,8 +322,8 @@ function syncSortHeaders(theadSelector, sortBy, sortDir) {
   });
 }
 function nextSortState(curBy, curDir, clickedBy) {
-  if (clickedBy === curBy) return { sortBy: curBy, sortDir: curDir === "desc" ? "asc" : "desc" };
-  return { sortBy: clickedBy, sortDir: (clickedBy === "symbol" || clickedBy === "side" || clickedBy === "reason") ? "asc" : "desc" };
+  return clickedBy === curBy ? { sortBy: curBy, sortDir: curDir === "desc" ? "asc" : "desc" }
+    : { sortBy: clickedBy, sortDir: (clickedBy === "symbol" || clickedBy === "side" || clickedBy === "reason") ? "asc" : "desc" };
 }
 function renderTopbarCommon(d) {
   const st = String(d.status || "WAITING").toUpperCase(), sb = byId("stBadge");
@@ -331,12 +331,10 @@ function renderTopbarCommon(d) {
   const dr = Number(d.global_max_abs_drift_e8 || 0), db = byId("driftBadge");
   if (db) { db.className = "badge " + (dr === 0 ? "b-ok" : "b-bad"); db.textContent = "DRIFT_E8: " + dr; }
   const vb = byId("verBanner");
-  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 339} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1773).toFixed(4)}`;
+  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 342} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1793).toFixed(4)}`;
   const ml = byId("metaLine");
   if (ml) ml.textContent = `pulse #${d.pulse_seq ?? d.pulses ?? 0} | ${d.utc_now || "-"} | Eventos: ${Number(d.events_processed || 0).toLocaleString("en-US")} | Run: ${d.run_id || "-"} | ${d.classification || "DIAGNOSTIC_ABLATION_ONLY"}`;
-  const el = Math.max(0, Number(d.elapsed_h || 0)), tgt = Math.max(1, Number(d.target_h || 168));
-  const rem = Math.max(0, tgt - el), pct = Math.max(0, Math.min(100, (el / tgt) * 100));
-  const pulses = Number(d.pulses ?? d.pulse_seq ?? 0);
+  const el = Math.max(0, Number(d.elapsed_h || 0)), tgt = Math.max(1, Number(d.target_h || 168)), rem = Math.max(0, tgt - el), pct = Math.max(0, Math.min(100, (el / tgt) * 100)), pulses = Number(d.pulses ?? d.pulse_seq ?? 0);
   let msTxt = `LOCKED_24H (faltan ${Math.max(0, 24 - el).toFixed(2)}h para ciclos)`, msCls = "b-warn";
   if (st === "EOF" || st === "FINAL_SUMMARY" || el >= tgt) { msTxt = "COMPLETADO (EOF)"; msCls = "b-info"; }
   else if (el < 24) { msTxt = `LOCKED_24H (faltan ${(24 - el).toFixed(2)}h para ciclos)`; msCls = "b-warn"; }
@@ -349,10 +347,7 @@ function renderTopbarCommon(d) {
   const tbFill = byId("timeBarFill");
   if (tbFill) tbFill.style.width = `${pct.toFixed(2)}%`;
   const tbTrack = byId("timeBarTrack");
-  if (tbTrack) {
-    tbTrack.setAttribute("aria-valuemax", String(tgt)); tbTrack.setAttribute("aria-valuenow", el.toFixed(2));
-    tbTrack.setAttribute("aria-valuetext", `${el.toFixed(2)}h de ${tgt.toFixed(1)}h (${pct.toFixed(2)}%)`);
-  }
+  if (tbTrack) { tbTrack.setAttribute("aria-valuemax", String(tgt)); tbTrack.setAttribute("aria-valuenow", el.toFixed(2)); tbTrack.setAttribute("aria-valuetext", `${el.toFixed(2)}h de ${tgt.toFixed(1)}h (${pct.toFixed(2)}%)`); }
 }
 async function copyAuditText() {
   const btn = byId("btnAudit");
@@ -417,10 +412,12 @@ async function postManualCmd(url, body, msg) {
     setTimeout(() => { if (typeof refreshStatus === "function") refreshStatus(); else if (typeof refreshMatrix === "function") refreshMatrix(); }, 1500);
   } catch (e) { if (bar) { bar.className = "badge b-bad"; bar.textContent = "Error red manual: " + String(e); } }
 }
-function manualClosePos(arm, tier, symbol, side, ev) {
+function manualClosePos(arm, tier, symbol, side, ev, lossUsd, mrUsd) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
   if (!isManualArm(arm)) return;
-  return postManualCmd("/api/manual/close-position", { arm: "M4Manual", tier, symbol, side }, `Confirmar cierre 1-a-1 M4Manual (${tier})?\n${symbol} ${side} (Cooldown 30m)`);
+  const l = Number(lossUsd || 0), m = Number(mrUsd || 0);
+  const fNote = l > 0 ? `\nReembolso F1/5: +${fmtUsd(l, false, 4)} (Saldo F1/5: ${fmtUsd(m, false, 4)} -> ${fmtUsd(Math.max(0, m - l), false, 4)})` : "";
+  return postManualCmd("/api/manual/close-position", { arm: "M4Manual", tier, symbol, side }, `Confirmar cierre 1-a-1 M4Manual (${tier})?\n${symbol} ${side} (Cooldown 30m)${fNote}`);
 }
 function manualCloseCycle(arm, tier, ev) {
   if (ev && ev.stopPropagation) ev.stopPropagation();

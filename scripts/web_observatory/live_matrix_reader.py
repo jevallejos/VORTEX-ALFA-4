@@ -14,7 +14,7 @@ from . import (
     T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS, norm_tier_or_empty,
 )
 from .vault_history import (
-    arm_badge_any, is_fortress_any, is_manual_any, is_target_any,
+    arm_badge_any, is_fortress_any, is_manual_any, is_target01_any, is_target_any,
     sort_arms_canonical, synth_arm_meta, target_bps_any,
     uses_dir_drift_any, uses_storm_shield_any,
 )
@@ -62,15 +62,16 @@ def _normalize_portfolio(p: dict[str, Any]) -> dict[str, Any] | None:
     w0_e8, cf = (w0_usd := _TIER_MAP[tier][1]) * E8, p.get("cycle_flush") if isinstance(p.get("cycle_flush"), dict) else {}
     op_e8 = _e8(p, {}, "op_wallet_e8", "op_wallet_usd", w0_e8, "wallet_e8", "wallet_usd")
     up_e8, vl_e8 = _e8(p, {}, "upnl_e8", "upnl_usd", 0, "unrealized_pnl_e8"), _e8(p, cf, "vault_locked_e8", "vault_locked_usd", 0)
-    eq_e8, net_e8, w_op_e8 = op_e8 + up_e8 + vl_e8, _e8(p, {}, "realized_net_e8", "realized_net_usd", 0, "", "net_usd"), _e8(p, cf, "w_op_e8", "w_op_usd", op_e8)
-    op_usd, up_usd, vl_usd, eq_usd, net_usd, w_op_usd = op_e8 / E8_F, up_e8 / E8_F, vl_e8 / E8_F, eq_e8 / E8_F, net_e8 / E8_F, w_op_e8 / E8_F
+    mr_e8, mw_mod5 = _e8(p, {}, "manual_reserve_e8", "manual_reserve_usd", 0), _i(p.get("manual_win_mod5"))
+    eq_e8, net_e8, w_op_e8 = op_e8 + up_e8 + vl_e8 + mr_e8, _e8(p, {}, "realized_net_e8", "realized_net_usd", 0, "", "net_usd"), _e8(p, cf, "w_op_e8", "w_op_usd", op_e8)
+    op_usd, up_usd, vl_usd, mr_usd, eq_usd, net_usd, w_op_usd = op_e8 / E8_F, up_e8 / E8_F, vl_e8 / E8_F, mr_e8 / E8_F, eq_e8 / E8_F, net_e8 / E8_F, w_op_e8 / E8_F
     upnl_pct_cap = _f(p["upnl_pct_cap"]) if p.get("upnl_pct_cap") is not None else ((up_e8 / float(w_op_e8)) * 100.0 if w_op_e8 > 0 else 0.0)
     wr_pct = _f(p["win_rate_pct"]) if p.get("win_rate_pct") is not None else (_f(p.get("win_rate")) * 100.0)
     act_l, act_s = _i(_pick(p, {}, "active_longs", "active_long")), _i(_pick(p, {}, "active_shorts", "active_short"))
     act_slots = _i(p["active_slots"], act_l + act_s) if p.get("active_slots") is not None else (act_l + act_s)
     vb = p.get("vetoes") if isinstance(p.get("vetoes"), dict) else (p.get("veto_breakdown") if isinstance(p.get("veto_breakdown"), dict) else {})
     vc, ss, dd = (_i(p[k]) if p.get(k) is not None else _i(vb.get(vk)) for k, vk in (("vol_cap_vetoes", "vol_cap"), ("storm_shield_vetoes", "storm_shield"), ("dir_drift_vetoes", "dir_drift")))
-    is_fort, is_tgt, is_man = is_fortress_any(arm), is_target_any(arm), is_manual_any(arm)
+    is_fort, is_tgt, is_tgt01, is_man = is_fortress_any(arm), is_target_any(arm), is_target01_any(arm), is_manual_any(arm)
     cvar = str(p.get("cycle_variant") or cf.get("variant") or cyc_def or "")
     cstate = str(p.get("cycle_state") or cf.get("cycle_state") or ("N/A (Ref)" if not cvar else ("MANUAL" if is_man else ("TARGET_ARMED" if is_tgt else "LOCKED_24H"))))
     tbps = _i(p.get("target_bps") or cf.get("target_bps") or (target_bps_any(arm, tier) or 0))
@@ -89,7 +90,8 @@ def _normalize_portfolio(p: dict[str, Any]) -> dict[str, Any] | None:
         "cycle_start_w_op_usd": round(_usd(p, cf, "cycle_start_w_op_usd", "cycle_start_w_op_e8", w_op_usd), 4), "realizable_equity_usd": round(_usd(p, cf, "realizable_equity_usd", "realizable_equity_e8", op_usd + up_usd), 4),
         "closed_positions": _i(_pick(p, cf, "closed_positions")), "vol_cap_vetoes": vc, "storm_shield_vetoes": ss, "dir_drift_vetoes": dd,
         "vetoes": {**{str(k): _i(v) for k, v in vb.items()}, "vol_cap": vc, "storm_shield": ss, "dir_drift": dd}, "is_fortress": is_fort, "is_target": is_tgt,
-        "is_manual": is_man, "uses_storm_shield": uses_storm_shield_any(arm), "uses_dir_drift": uses_dir_drift_any(arm), "arm_badge": arm_badge_any(arm),
+        "is_target01": is_tgt01, "is_manual": is_man, "uses_storm_shield": uses_storm_shield_any(arm), "uses_dir_drift": uses_dir_drift_any(arm), "arm_badge": arm_badge_any(arm),
+        "manual_reserve_e8": mr_e8, "manual_reserve_usd": round(mr_usd, 4), "manual_win_mod5": mw_mod5,
     }
 
 
@@ -105,7 +107,7 @@ def _normalize_matrix_payload(raw: dict[str, Any], *, live_source: str, live_seq
     arms_meta = [
         meta_in[a] if a in meta_in else {
             "arm": a, "vault_dir": m[0], "short": m[1], "label": m[2], "treasury_enabled": m[3], "universe_name": m[4], "cycle_variant": m[5],
-            "is_fortress": is_fortress_any(a), "is_target": is_target_any(a), "is_manual": is_manual_any(a), "uses_storm_shield": uses_storm_shield_any(a),
+            "is_fortress": is_fortress_any(a), "is_target": is_target_any(a), "is_target01": is_target01_any(a), "is_manual": is_manual_any(a), "uses_storm_shield": uses_storm_shield_any(a),
             "uses_dir_drift": uses_dir_drift_any(a), "target_bps_by_tier": TARGET_BPS_BY_ARM.get(a, {}), "arm_badge": arm_badge_any(a),
         } for a in active_arms for m in ((ARM_META[a] if a in ARM_META else synth_arm_meta(a, "")),)
     ]

@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4.3 Dedicated Anti-Spam Telegram Notifier (11 Vaults, Tier200, CycleV2+TargetV3/V4+FortressV3+M4Manual Alerts, No Summary)
+Description=VORTEX-ALFA-4.3 Dedicated Anti-Spam Telegram Notifier (14 Vaults, Tier200, CycleV2+TargetV3/V4+FortressV3+M4Manual Alerts, Target01/Ref Silenced, No Summary)
 After=vortex-alfa4-168h.service network-online.target
 Wants=vortex-alfa4-168h.service network-online.target
 

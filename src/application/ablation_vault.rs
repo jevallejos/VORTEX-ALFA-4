@@ -272,8 +272,7 @@ impl AblationVaultHub {
             rid,
             (seq, ts_ns),
             ed,
-            sn,
-            &pulse.open_positions,
+            (sn, &pulse.open_positions),
         )?;
         self.last_pulse_written = true;
         Ok(())
@@ -313,7 +312,7 @@ impl AblationVaultHub {
         if !self.last_pulse_written {
             let (rd, rid) = (&self.root_dir, self.run_id_str().into());
             let ed = (sum.events_total, sum.global_max_abs_drift_e8);
-            write_latest_state(rd, rid, (0, eof_ns), ed, sp, &[])?;
+            write_latest_state(rd, rid, (0, eof_ns), ed, (sp, &[]))?;
         }
         Ok(())
     }

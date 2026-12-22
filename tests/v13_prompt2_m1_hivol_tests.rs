@@ -417,17 +417,17 @@ fn symbol_mask_strict_disjoint_isolation_20_specs() -> TestResult {
         serde_json::from_str(&fs::read_to_string(v_dir.join("summary_all.json"))?)?;
     check(
         sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.m_cum_ref == 339
+            && sum_all.summary.m_cum_ref == 342
             && sum_all.summary.specs_loaded == 20
-            && sum_all.summary.portfolios.len() == 55
-            && sum_all.arm_vaults.len() == 11,
-        "20-spec 5-tier run must yield 55 portfolios, 11 vaults, m_cum_ref=339, 0 drift",
+            && sum_all.summary.portfolios.len() == 70
+            && sum_all.arm_vaults.len() == 14,
+        "20-spec 5-tier run must yield 70 portfolios, 14 vaults, m_cum_ref=342, 0 drift",
     )?;
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(v_dir.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
-        "latest_state 55 snaps",
+        latest.snapshots.len() == 70 && latest.global_max_abs_drift_e8 == 0,
+        "latest_state 70 snaps",
     )?;
 
     let m5_dir = v_dir.join("M5_Heavy_Ref");
@@ -1517,9 +1517,9 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_p)?)?;
     check(
         summary.global_max_abs_drift_e8 == 0
-            && summary.portfolios.len() == 44
-            && summary.m_cum_ref == 339,
-        "default 44 portfolios (11 arms x 4 tiers), m_cum_ref=339, 0 drift",
+            && summary.portfolios.len() == 56
+            && summary.m_cum_ref == 342,
+        "default 56 portfolios (14 arms x 4 tiers), m_cum_ref=342, 0 drift",
     )?;
     for arm in ArmId::ALL {
         for tier in CapitalTier::ALL {
@@ -1628,9 +1628,9 @@ fn frozen_parity_m0_m2_m3_on_golden_tape() -> TestResult {
     let summary_64: AblationSummary = serde_json::from_str(&fs::read_to_string(&s_64)?)?;
     check(
         summary_64.global_max_abs_drift_e8 == 0
-            && summary_64.portfolios.len() == 22
-            && summary_64.m_cum_ref == 339,
-        "2-tier 22 portfolios, m_cum_ref=339, 0 drift",
+            && summary_64.portfolios.len() == 28
+            && summary_64.m_cum_ref == 342,
+        "2-tier 28 portfolios, m_cum_ref=342, 0 drift",
     )?;
     let expected = [
         (

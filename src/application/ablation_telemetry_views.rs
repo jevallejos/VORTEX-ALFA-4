@@ -28,6 +28,12 @@ pub struct OpenPositionView {
     pub upnl_e8: i128,
     pub hold_secs: f64,
     pub entry_ts_ns: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_cost_taker_e8: Option<i128>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve_covered: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve_shortfall_e8: Option<i128>,
 }
 
 #[must_use]
@@ -85,6 +91,17 @@ pub fn build_open_positions(
         let sl_px_e8 = policy
             .telemetry_sl_bps(&p.sprt, sigma)
             .map(|r| bps_px_e8(p, r, sp, p.side != Side::Long));
+        let (cc_e8, r_cov, r_short) = if l.arm == ArmId::M4Manual {
+            let avail = l.manual_reserve_e8().max(0);
+            let loss = (-upnl_e8).max(0);
+            (
+                Some(loss),
+                Some(loss <= avail),
+                Some(loss.saturating_sub(avail).max(0)),
+            )
+        } else {
+            (None, None, None)
+        };
         out.push(OpenPositionView {
             arm: l.arm,
             tier: l.tier,
@@ -99,6 +116,9 @@ pub fn build_open_positions(
             upnl_e8,
             hold_secs: (now_ns.saturating_sub(p.entry_ts_ns).max(0) as f64) * 1e-9,
             entry_ts_ns: p.entry_ts_ns,
+            close_cost_taker_e8: cc_e8,
+            reserve_covered: r_cov,
+            reserve_shortfall_e8: r_short,
         });
     }
     Ok(out)

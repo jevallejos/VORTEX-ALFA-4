@@ -4,6 +4,7 @@ use crate::application::ablation_fifo::FifoDualClockEngine;
 use crate::application::ablation_hooks::bbo_px;
 use crate::application::ablation_ledger::PortfolioLedger;
 use crate::application::ablation_ledger_ops::BookMap;
+use crate::application::ablation_manual_state::collect_fifo_symbols;
 use crate::application::ablation_telemetry::LedgerClose;
 use crate::application::ablation_v43_sensors::{
     capture_exit_micro_snap, resolve_exit_queue_wait_ms,
@@ -40,6 +41,7 @@ const _: () = assert!(std::mem::size_of::<TargetCycleState>() == 128);
 pub struct TargetCycleController {
     pub state: TargetCycleState,
     pub cumulative_debt_paid_e8: i128,
+    pub sweep_to_vault: bool,
 }
 
 impl TargetCycleController {
@@ -59,7 +61,14 @@ impl TargetCycleController {
                 last_flush_ts_ns: 0,
             },
             cumulative_debt_paid_e8: 0,
+            sweep_to_vault: true,
         }
+    }
+
+    #[must_use]
+    pub const fn with_sweep_to_vault(mut self, sweep: bool) -> Self {
+        self.sweep_to_vault = sweep;
+        self
     }
 
     pub fn ensure_started(&mut self, ts_ns: i64) {
@@ -96,10 +105,12 @@ impl TargetCycleController {
     /// Records isolated liquidation debt or operational net PnL on trade closure.
     pub fn on_trade_closed(&mut self, net_pnl_e8: i128, reason: ExitReason) {
         if reason == ExitReason::IsolatedLiquidation {
-            self.state.liq_debt_e8 = self
-                .state
-                .liq_debt_e8
-                .saturating_add(net_pnl_e8.saturating_neg().max(0));
+            if self.sweep_to_vault {
+                self.state.liq_debt_e8 = self
+                    .state
+                    .liq_debt_e8
+                    .saturating_add(net_pnl_e8.saturating_neg().max(0));
+            }
         } else if reason != ExitReason::CycleTargetFlush {
             self.state.cycle_op_gain_e8 = self.state.cycle_op_gain_e8.saturating_add(net_pnl_e8);
         }
@@ -133,50 +144,57 @@ impl TargetCycleController {
         }
 
         let mut closed_positions = 0usize;
-        if !ledger.positions.is_empty() {
-            let syms: Vec<String> = ledger.positions.keys().cloned().collect();
-            for sym in syms {
-                let _ = fifo.cancel_all_for_symbol(&sym, false, ts.0, ts.1);
-                let _ = fifo.cancel_all_for_symbol(&sym, true, ts.0, ts.1);
-                green_tp.remove(&sym);
-                taker_sent.remove(&sym);
-                let Some((exit_px, qty)) = ledger
-                    .positions
-                    .get(&sym)
-                    .map(|p| (bbo_px(books, p), p.qty_e8))
-                else {
-                    continue;
-                };
-                if let Some(mut rec) = ledger.apply_exit_fill(
-                    &sym,
-                    exit_px,
-                    qty,
-                    true,
-                    ts_ns,
-                    ExitReason::CycleTargetFlush,
-                )? {
-                    let st = sig_eng.symbol_state(&sym);
-                    rec.record.exit_snap = capture_exit_micro_snap(st, rec.record.side, ts_ns);
-                    rec.record.exit_queue_wait_ms =
-                        resolve_exit_queue_wait_ms(ExitReason::CycleTargetFlush, true, 0);
-                    on_closed(ledger, rec)?;
-                    closed_positions = closed_positions.saturating_add(1);
-                }
+        let syms: Vec<String> = ledger.positions.keys().cloned().collect();
+        let fifo_syms = collect_fifo_symbols(fifo, &syms);
+        for sym in &syms {
+            let _ = fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
+            let _ = fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
+            let Some((exit_px, qty)) = ledger
+                .positions
+                .get(sym)
+                .map(|p| (bbo_px(books, p), p.qty_e8))
+            else {
+                continue;
+            };
+            if let Some(mut rec) = ledger.apply_exit_fill(
+                sym,
+                exit_px,
+                qty,
+                true,
+                ts_ns,
+                ExitReason::CycleTargetFlush,
+            )? {
+                let st = sig_eng.symbol_state(sym);
+                rec.record.exit_snap = capture_exit_micro_snap(st, rec.record.side, ts_ns);
+                rec.record.exit_queue_wait_ms =
+                    resolve_exit_queue_wait_ms(ExitReason::CycleTargetFlush, true, 0);
+                on_closed(ledger, rec)?;
+                closed_positions = closed_positions.saturating_add(1);
             }
         }
+        for sym in fifo_syms {
+            let _ = fifo.cancel_all_for_symbol(&sym, false, ts.0, ts.1);
+            let _ = fifo.cancel_all_for_symbol(&sym, true, ts.0, ts.1);
+        }
+        green_tp.clear();
+        taker_sent.clear();
         if !ledger.positions.is_empty() || ledger.compute_unrealized_mtm_e8(books)? != 0 {
             return Err(DomainError::InvalidStatParam("target_cycle_unclosed"));
         }
 
         let w_op_post = ledger.wallet_e8;
         let net_gain = w_op_post.saturating_sub(w_base).max(0);
-        let liq_debt_paid = net_gain.min(self.state.liq_debt_e8.max(0));
-        self.state.liq_debt_e8 = self.state.liq_debt_e8.saturating_sub(liq_debt_paid);
-        self.cumulative_debt_paid_e8 = self.cumulative_debt_paid_e8.saturating_add(liq_debt_paid);
-        let half_sweep = net_gain.saturating_sub(liq_debt_paid) / 2;
-        let max_above_w0 = w_op_post.saturating_sub(self.state.w0_e8).max(0);
-        let vault_swept =
-            [0, half_sweep.min(max_above_w0)][usize::from(w_op_post > self.state.w0_e8)];
+        let (liq_debt_paid, vault_swept) = if self.sweep_to_vault {
+            let paid = net_gain.min(self.state.liq_debt_e8.max(0));
+            self.state.liq_debt_e8 = self.state.liq_debt_e8.saturating_sub(paid);
+            self.cumulative_debt_paid_e8 = self.cumulative_debt_paid_e8.saturating_add(paid);
+            let half = net_gain.saturating_sub(paid) / 2;
+            let max_above_w0 = w_op_post.saturating_sub(self.state.w0_e8).max(0);
+            let sw = [0, half.min(max_above_w0)][usize::from(w_op_post > self.state.w0_e8)];
+            (paid, sw)
+        } else {
+            (0, 0)
+        };
         ledger.apply_cycle_vault_transfer(vault_swept)?;
         self.state.vault_locked_e8 = self.state.vault_locked_e8.saturating_add(vault_swept);
 

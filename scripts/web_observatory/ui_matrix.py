@@ -65,11 +65,14 @@ a.btn:hover, button:hover { background: #243652; }
 .b-v1 { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.45); }
 .b-v2 { background: #134e4a; color: #5eead4; border: 1px solid rgba(45, 212, 191, 0.45); }
 .b-f3 { background: #78350f; color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.55); }
+.b-t01 { background: #1e293b; color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.55); }
+.b-cov { background: #064e3b; color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.5); }
 .b-tv3 { background: #1e3a5f; color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.55); }
 .b-tv4 { background: #4c1d95; color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.55); }
 .b-manual { background: #431407; color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.65); }
 .btn-manual { background: #9a3412; color: #fff7ed; border: 1px solid #fb923c; border-radius: 5px; padding: 1px 6px; font-size: 9.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-.btn-manual:hover { background: #c2410c; border-color: #fdba74; }
+.btn-manual:hover:not(:disabled) { background: #c2410c; border-color: #fdba74; }
+.btn-manual:disabled { opacity: 0.45; cursor: not-allowed; }
 .b-dd { background: #422006; color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.45); }
 .b-univ { background: #1e293b; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
 .mx-prog {
@@ -91,7 +94,7 @@ a.btn:hover, button:hover { background: #243652; }
   border: 1px solid var(--bd); border-radius: 8px; background: var(--surf);
 }
 table.mx-table {
-  width: 100%; height: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed;
+  width: 100%; height: auto; min-height: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed;
   font-variant-numeric: tabular-nums;
 }
 .mx-table thead th {
@@ -105,7 +108,7 @@ table.mx-table {
 .mx-table tbody tr.mx-fam-sep > td { border-top: 2px solid rgba(56, 189, 248, 0.5); }
 .mx-row-hd {
   background: #0a1222; border-right: 1px solid rgba(148, 163, 184, 0.22);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14); padding: 4px 7px; text-align: left; vertical-align: middle;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14); padding: 3px 6px; text-align: left; vertical-align: middle;
 }
 .mx-arm-top { display: flex; align-items: baseline; gap: 5px; margin-bottom: 2px; }
 .mx-arm-code { font-size: 12px; font-weight: 800; color: #f8fafc; }
@@ -113,7 +116,7 @@ table.mx-table {
 .mx-arm-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .mx-tag { padding: 1px 5px; font-size: 9.5px; }
 .mx-cell {
-  padding: 4px 7px; text-align: left; vertical-align: middle; cursor: pointer;
+  padding: 3px 6px; text-align: left; vertical-align: middle; cursor: pointer;
   border-left: 1px solid rgba(148, 163, 184, 0.14); border-bottom: 1px solid rgba(148, 163, 184, 0.14);
   transition: box-shadow 0.15s ease, filter 0.15s ease;
 }
@@ -204,13 +207,16 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
       cycCls = "warn";
     } else if (isTgt) {
       const tb = Number(c.target_bps || 0);
-      const tgtLbl = tb > 0 ? `+${(tb / 100).toFixed(1)}%` : "+1.0%";
+      const tgtLbl = tb > 0 ? `+${(tb / 100).toFixed(tb < 100 ? 2 : 1)}%` : "+1.0%";
       cycTxt = c.cycles_completed > 0 ? `${tgtLbl} #${c.cycles_completed}` : `Tgt ${tgtLbl}`;
       cycCls = "info";
     } else if (c.cycle_state === "WATCHING") { cycTxt = `${fmtNum(c.ratio_pct, 1)}%/${fmtNum(c.theta_pct, 0)}%`; cycCls = "info"; }
     else if (c.cycle_state === "LOCKED_24H") { cycTxt = "LOCK"; cycCls = "mut"; }
     else { cycTxt = c.cycle_state || "CYCLE"; cycCls = "info"; }
   }
+  const f15Html = isMan
+    ? `<span class="mx-pair" title="Fondo 1/5 asistido"><span class="mx-k">F1/5</span><span class="mx-v pos">${fmtUsd(c.manual_reserve_usd ?? 0, false, 2)} (${Number(c.manual_win_mod5 || 0)}/5)</span></span>`
+    : "";
   const a24Html = (isFort || ss > 0)
     ? `<span class="mx-pair mx-a24" title="A2.4 StormShield Vetoes"><span class="mx-k">A2.4</span><span class="mx-v ${ss > 0 ? "warn" : "mut"}">${ss}</span></span>`
     : "";
@@ -229,7 +235,7 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
     + `<span class="mx-pair"><span class="mx-k">Slots</span><span class="mx-v">${c.active_slots} (${c.active_longs}/${c.active_shorts})</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Liq</span><span class="mx-v ${c.liquidations > 0 ? "mx-liq-bad" : ""}">${c.liquidations}</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Est</span><span class="mx-v ${cycCls}">${esc(cycTxt)}</span></span>`
-    + `${a24Html}${ddHtml}`;
+    + `${f15Html}${a24Html}${ddHtml}`;
   return { cls: `mx-cell${c.liquidations > 0 ? " mx-has-liq" : ""}`, bg: mxBg(pct), topHtml, footHtml };
 }
 function rebuildMatrixSkeleton(d, arms, tiers, sig) {
@@ -369,17 +375,17 @@ def render_matrix_html() -> str:
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta name="color-scheme" content="dark">\n'
-        '<title>Matriz de Mando 11x4 // VORTEX-ALFA-4.3</title>\n'
+        '<title>Matriz de Mando 14x4 // VORTEX-ALFA-4.3</title>\n'
         f'<style>{MATRIX_CSS}\n{ARM_TOOLTIP_CSS}</style>\n</head>\n<body>\n'
         '<div class="mx-shell">\n'
         '  <header class="mx-top">\n'
         '    <div class="mx-brand">\n'
-        '      <h1>Matriz de Mando <span id="mxDim">11&times;4</span></h1>\n'
+        '      <h1>Matriz de Mando <span id="mxDim">14&times;4</span></h1>\n'
         '      <span id="mxClock" class="mx-clock">0.00h / 168h</span>\n'
         '      <span id="stBadge" class="badge b-warn">WAITING</span>\n'
         '      <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>\n'
         '      <span id="srcBadge" class="badge b-univ">60s Vault</span>\n'
-        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=339 | t_crit=4.1773</span>\n'
+        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=342 | t_crit=4.1793</span>\n'
         '      <span id="manualStatusMsg" class="badge b-lock"></span>\n'
         '      <span id="metaLine" class="mx-meta">Conectando a /api/matrix...</span>\n'
         '    </div>\n'

@@ -1,4 +1,4 @@
-"""Floating 11-arm tooltip metadata, CSS, and delegated hover/focus JS for /matrix."""
+"""Floating 14-arm tooltip metadata, CSS, and delegated hover/focus JS for /matrix."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,7 @@ _U_M3 = "M3_11 (11 pares)"
 _U_M5 = "M5_HEAVY_17 (+AAVE,LTC,INJ,HBAR,APT,OP)"
 _U_M4 = "UNIVERSE_18 (+PENDLE,AAVE,ALGO,EDEN,ENA,STRK,1000PEPE)"
 _ALERT_REF = "Telegram Tier200: Silenciado (Ref) + BG-01 [1T]"
+_ALERT_T01 = "Telegram Tier200: Silenciado (Target01) + BG-01 [1T]"
 _ALERT_ACT = "Telegram Tier200: Activo + BG-01 [1T]"
 
 
@@ -40,6 +41,11 @@ ARM_TOOLTIP_META: dict[str, dict[str, object]] = {
         "Laboratorio Target ALL sobre 11 majors; sin reloj 24h, cierra 100% abiertas al cruzar +1.0% neto post-taker y reinicia ciclo.",
         _U_M3, "Target +1% ALL", _ALERT_ACT, hyper=True,
     ),
+    "M3Target01": _entry(
+        "M3T1", "M3Target01", "M3", 11,
+        "Base Ref + TargetMtmAll (+0.10% T100/200, +0.07% T1000/2000) sobre 11 majors; 100% compuesto en OpWallet (0% barrido a Vault) + Poda L2A.",
+        _U_M3, "Target +0.10%/+0.07% ALL (Sin Tesoreria)", _ALERT_T01, volcap=False, poda=True,
+    ),
     "M5HeavyRef": _entry(
         "M5R", "M5HeavyRef", "M5", 17,
         "Control clasico congelado (sin ciclos, Poda L2A/L2B) sobre 17 pesadas (M3_11 + AAVE, LTC, INJ, HBAR, APT, OP).",
@@ -54,6 +60,11 @@ ARM_TOOLTIP_META: dict[str, dict[str, object]] = {
         "M5V3", "M5HeavyTargetV3", "M5", 17,
         "Laboratorio Target ALL sobre 17 pesadas; sin reloj 24h, cierra 100% abiertas al cruzar +1.0% neto post-taker y reinicia ciclo.",
         _U_M5, "Target +1% ALL", _ALERT_ACT, hyper=True,
+    ),
+    "M5HeavyTarget01": _entry(
+        "M5T1", "M5HeavyTarget01", "M5", 17,
+        "Base Ref + TargetMtmAll (+0.10% T100/200, +0.07% T1000/2000) sobre 17 pesadas; 100% compuesto en OpWallet (0% barrido a Vault) + Poda L2A.",
+        _U_M5, "Target +0.10%/+0.07% ALL (Sin Tesoreria)", _ALERT_T01, volcap=False, poda=True,
     ),
     "M4Ref": _entry(
         "M4R", "M4Ref", "M4", 18,
@@ -75,10 +86,15 @@ ARM_TOOLTIP_META: dict[str, dict[str, object]] = {
         "Igual a M4V3 pero con meta diferenciada por capital: +3.0% en Tier100/Tier200 y +1.0% en Tier1000/Tier2000 (cierre ALL + A2.4 + EXP_05).",
         _U_M4, "Target +3%/+1% ALL", _ALERT_ACT, hyper=True, a24=True, exp05=True,
     ),
+    "M4Target01": _entry(
+        "M4T1", "M4Target01", "M4", 18,
+        "Base Ref + TargetMtmAll (+0.10% T100/200, +0.07% T1000/2000) sobre 18 pares; 100% compuesto en OpWallet (0% barrido a Vault) + Poda L2A.",
+        _U_M4, "Target +0.10%/+0.07% ALL (Sin Tesoreria)", _ALERT_T01, volcap=False, poda=True,
+    ),
     "M4Manual": _entry(
         "M4M", "M4Manual", "M4", 18,
-        "Brazo discrecional exclusivo sobre 18 pares con A2.4 + EXP_05 y sin auto-ciclos; cierres 1-a-1 (cooldown 30m) y cierre de ciclo via botones web.",
-        _U_M4, "Manual Web", _ALERT_ACT, hyper=True, a24=True, exp05=True,
+        "Brazo discrecional sobre 18 pares con A2.4 + EXP_05 y Fondo 1/5 asistido (1 de cada 5 wins netos positivos mueve 100% a manual_reserve_e8; bloqueo estricto UI+Rust en cierres 1-a-1 si loss_taker > F1/5; reembolso 100% deja OpWallet intacto).",
+        _U_M4, "Manual Web + Fondo 1/5 asistido", _ALERT_ACT, hyper=True, a24=True, exp05=True,
     ),
 }
 
@@ -111,6 +127,7 @@ _ARM_TOOLTIP_JSON: str = json.dumps(ARM_TOOLTIP_META, ensure_ascii=True, separat
 ARM_TOOLTIP_JS: str = (
     f"const ARM_TOOLTIP_META = {_ARM_TOOLTIP_JSON};\n"
     f"const _ALERT_REF_JS = {json.dumps(_ALERT_REF, ensure_ascii=True)};\n"
+    f"const _ALERT_T01_JS = {json.dumps(_ALERT_T01, ensure_ascii=True)};\n"
     f"const _ALERT_ACT_JS = {json.dumps(_ALERT_ACT, ensure_ascii=True)};\n"
     + r"""const ARM_DEF_LABELS = [["volcap", "VolCap 120"], ["hyper", "Hyper1200"], ["a24", "A2.4 (72/40)"], ["exp05", "EXP_05 (6h)"], ["poda", "Poda L2A/L2B"]];
 let _mxTipTh = null, _mxTipArm = "", _mxTipDismissed = null;
@@ -119,7 +136,8 @@ function buildArmTooltipMeta(arm) {
   const st = typeof MX !== "undefined" ? MX.status : null;
   const m = typeof getArmMetaUi === "function" ? getArmMetaUi(st, arm) : { code: arm, fam: arm.slice(0, 2), univ: "-", variant: "Ref" };
   const fam = String(m.fam || arm.slice(0, 2)), fch = fam.charAt(1);
-  const isRef = arm.endsWith("Ref") || m.variant === "Ref";
+  const isT01 = Boolean(m.isTarget01 || arm.includes("Target01"));
+  const isRef = !isT01 && (arm.endsWith("Ref") || m.variant === "Ref");
   const isFort = Boolean(m.usesSS || arm.includes("Fortress"));
   const isTgt = Boolean(m.isTarget || arm.includes("Target"));
   const isV2 = arm.includes("CycleV2") || m.variant === "V2+";
@@ -127,16 +145,19 @@ function buildArmTooltipMeta(arm) {
   const isMan = typeof isManualArm === "function" && isManualArm(arm);
   const nPairs = fch === "4" ? 18 : (fch === "5" ? 17 : (fch === "3" ? 11 : 1));
   const univ = m.univ && m.univ !== "-" ? `${m.univ} (${nPairs} ${nPairs === 1 ? "par" : "pares"})` : `${fam} (${nPairs} ${nPairs === 1 ? "par" : "pares"})`;
-  const cycle = isMan ? "Manual Web" : (isTgt ? "Target ALL" : ((isV2 || isFort) ? "CycleV2 24h 10-35%" : (isLegacyCyc ? "Ciclo V1+ (historico)" : "OptA+")));
-  const desc = isFort ? `Variante historica Fortress sobre ${univ} con escudo StormShield A2.4 y ciclos.`
-    : (isTgt ? `Variante historica Target ALL sobre ${univ} con cierre de ciclo por meta MTM.`
-      : (isRef ? `Control historico congelado sobre ${univ} sin ciclos y con Poda L2A/L2B.`
-        : `Brazo historico (${m.variant || cycle}) sobre ${univ} con telemetria aislada.`));
+  const cycle = isT01 ? "Target +0.10%/+0.07% ALL (Sin Tesoreria)" : (isMan ? "Manual Web + Fondo 1/5 asistido" : (isTgt ? "Target ALL" : ((isV2 || isFort) ? "CycleV2 24h 10-35%" : (isLegacyCyc ? "Ciclo V1+ (historico)" : "OptA+"))));
+  const desc = isT01 ? `Base Ref + TargetMtmAll (+0.10%/+0.07%) sobre ${univ}; 100% compuesto en OpWallet (0% barrido a Vault) + Poda L2A.`
+    : (isFort ? `Variante historica Fortress sobre ${univ} con escudo StormShield A2.4 y ciclos.`
+      : (isTgt ? `Variante historica Target ALL sobre ${univ} con cierre de ciclo por meta MTM.`
+        : (isRef ? `Control historico congelado sobre ${univ} sin ciclos y con Poda L2A/L2B.`
+          : `Brazo historico (${m.variant || cycle}) sobre ${univ} con telemetria aislada.`)));
   return {
     title: `${m.code || arm} / ${arm} \u2022 ${fam} (${nPairs} ${nPairs === 1 ? "par" : "pares"})`,
     desc, universe: univ, cycle,
-    defenses: { volcap: !isRef, hyper: !isRef, a24: isFort || Boolean(m.usesSS), exp05: Boolean(m.usesDD), poda: isRef },
-    alerts: isRef ? _ALERT_REF_JS : _ALERT_ACT_JS,
+    defenses: isT01
+      ? { volcap: false, hyper: false, a24: false, exp05: false, poda: true }
+      : { volcap: !isRef, hyper: !isRef, a24: isFort || Boolean(m.usesSS), exp05: Boolean(m.usesDD), poda: isRef },
+    alerts: isT01 ? _ALERT_T01_JS : (isRef ? _ALERT_REF_JS : _ALERT_ACT_JS),
   };
 }
 function renderArmTipHtml(meta) {

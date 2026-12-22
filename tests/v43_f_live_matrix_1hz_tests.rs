@@ -179,7 +179,7 @@ fn assert_all_portfolios_parity(val: &Value) -> Result<&Vec<Value>, Box<dyn Erro
     let ports = val["portfolios"]
         .as_array()
         .ok_or("portfolios must be an array")?;
-    assert_eq!(ports.len(), 44);
+    assert_eq!(ports.len(), 56);
     for p in ports {
         let op = p["op_wallet_e8"]
             .as_i64()
@@ -190,13 +190,17 @@ fn assert_all_portfolios_parity(val: &Value) -> Result<&Vec<Value>, Box<dyn Erro
             .as_i64()
             .map(i128::from)
             .ok_or("vault_locked_e8")?;
+        let mr = p["manual_reserve_e8"]
+            .as_i64()
+            .map(i128::from)
+            .ok_or("manual_reserve_e8")?;
         let eq = p["e_total_mtm_e8"]
             .as_i64()
             .map(i128::from)
             .ok_or("e_total_mtm_e8")?;
         let drift = p["max_abs_drift_e8"].as_i64().ok_or("max_abs_drift_e8")?;
         let w_op = p["w_op_e8"].as_i64().ok_or("w_op_e8")?;
-        assert_eq!(eq, op + upnl + vl);
+        assert_eq!(eq, op + upnl + vl + mr);
         assert_eq!(drift, 0);
         assert!(w_op > 0);
     }
@@ -267,7 +271,7 @@ fn live_matrix_atomic_1hz_write_and_exact_i128_e8_parity() -> Result<(), Box<dyn
     let val = read_json(&nested_path)?;
     assert_eq!(val["schema_version"], 1);
     assert_eq!(val["status"], "RUNNING");
-    assert_eq!(val["m_cum_ref"], 339);
+    assert_eq!(val["m_cum_ref"], 342);
     assert_eq!(val["global_max_abs_drift_e8"], 0);
     assert_eq!(val["pulse_seq"], 0);
     assert!(val["live_seq"].as_u64().unwrap_or(0) >= 1);
@@ -363,9 +367,9 @@ fn live_matrix_flushes_immediately_on_manual_position_close_and_cycle_flush(
     init.push(book_l2_ev(
         "SOLUSDT",
         16_000_000_000,
+        101 * E8,
         100 * E8,
-        100 * E8,
-        100 * E8 + 100_000,
+        101 * E8 + 100_000,
         100 * E8,
     )?);
     for e in &init {

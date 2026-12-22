@@ -11,9 +11,13 @@ const DIFF_SPECS = [
   ["m3_v2_minus_m3_ref", "M3V2 - M3Ref", "M3CycleV2", "M3Ref"],
   ["m3_v3_minus_m3_v2", "M3V3 - M3V2", "M3TargetV3", "M3CycleV2"],
   ["m3_v3_minus_m3_ref", "M3V3 - M3Ref", "M3TargetV3", "M3Ref"],
+  ["m3_t01_minus_m3_ref", "M3T1 - M3Ref", "M3Target01", "M3Ref"],
+  ["m3_t01_minus_m3_v3", "M3T1 - M3V3", "M3Target01", "M3TargetV3"],
   ["m5_heavy_v2_minus_m5_heavy_ref", "M5V2 - M5Ref", "M5HeavyCycleV2", "M5HeavyRef"],
   ["m5_heavy_v3_minus_m5_heavy_v2", "M5V3 - M5V2", "M5HeavyTargetV3", "M5HeavyCycleV2"],
   ["m5_heavy_v3_minus_m5_heavy_ref", "M5V3 - M5Ref", "M5HeavyTargetV3", "M5HeavyRef"],
+  ["m5_heavy_t01_minus_m5_heavy_ref", "M5T1 - M5Ref", "M5HeavyTarget01", "M5HeavyRef"],
+  ["m5_heavy_t01_minus_m5_heavy_v3", "M5T1 - M5V3", "M5HeavyTarget01", "M5HeavyTargetV3"],
   ["m5_heavy_v2_minus_m3_v2", "M5V2 - M3V2", "M5HeavyCycleV2", "M3CycleV2"],
   ["m5_heavy_v3_minus_m3_v3", "M5V3 - M3V3", "M5HeavyTargetV3", "M3TargetV3"],
   ["m5_heavy_ref_minus_m3_ref", "M5Ref - M3Ref", "M5HeavyRef", "M3Ref"],
@@ -23,6 +27,8 @@ const DIFF_SPECS = [
   ["m4_v4_minus_m4_fortress_v3", "M4V4 - M4FortressV3", "M4TargetV4", "M4FortressV3"],
   ["m4_v4_minus_m4_v3", "M4V4 - M4V3", "M4TargetV4", "M4TargetV3"],
   ["m4_v4_minus_m4_ref", "M4V4 - M4Ref", "M4TargetV4", "M4Ref"],
+  ["m4_t01_minus_m4_ref", "M4T1 - M4Ref", "M4Target01", "M4Ref"],
+  ["m4_t01_minus_m4_v3", "M4T1 - M4V3", "M4Target01", "M4TargetV3"],
   ["m4_ref_minus_m3_ref", "M4Ref - M3Ref", "M4Ref", "M3Ref"],
   ["m4_fortress_v3_minus_m3_v2", "M4FortressV3 - M3V2", "M4FortressV3", "M3CycleV2"],
   ["m4_manual_minus_m4_ref", "M4Manual - M4Ref", "M4Manual", "M4Ref"],
@@ -68,13 +74,15 @@ function renderTab1(d) {
   byId("cycleBody").innerHTML = ports.length ? ports.map((p) => {
     const c = Boolean(p.cycle_variant), t = Boolean(p.is_target), mn = Boolean(p.is_manual || isManualArm(p.arm));
     const curGainUsd = t ? (p.realizable_equity_usd - p.cycle_start_w_op_usd) : p.cycle_op_gain_usd;
+    const tDec = Number(p.target_bps || 0) > 0 && Number(p.target_bps || 0) < 100 ? 2 : 1;
     const gs = c ? (t
-      ? `<span class="${clsNum(curGainUsd)}">${fmtUsd(curGainUsd, true, 2)}</span> <span class="sub">/ +${fmtNum(p.target_pct || 1.0, 1)}% (${fmtUsd(p.target_usd, false, 2)})</span>`
+      ? `<span class="${clsNum(curGainUsd)}">${fmtUsd(curGainUsd, true, 2)}</span> <span class="sub">/ +${fmtNum(p.target_pct || 1.0, tDec)}% (${fmtUsd(p.target_usd, false, 2)})</span>`
       : `<span class="${clsNum(p.cycle_op_gain_usd)}">${fmtUsd(p.cycle_op_gain_usd, true, 2)}</span> <span class="sub">/ ${fmtUsd(p.g_min_usd, false, 2)}</span>`) : "-";
     const ds = c ? `<span class="${p.liq_debt_usd > 0 ? "neg" : ""}">${fmtUsd(p.liq_debt_usd, false, 2)}</span> <span class="sub">/ ${fmtUsd(p.debt_paid_usd, false, 2)}</span>` : "-";
     const rs = c ? (t ? `${p.closed_positions ?? 0} cerradas` : `${p.red_positions_count} (${fmtUsd(p.red_close_cost_usd, false, 2)}) / ${p.babies_spared}`) : "-";
     const curPct = (t && p.cycle_start_w_op_usd > 0) ? ((curGainUsd / p.cycle_start_w_op_usd) * 100.0) : p.ratio_pct;
-    const rt = c ? (mn ? "Manual 1-a-1" : (t ? `${fmtNum(curPct, 2, true)}% / +${fmtNum(p.target_pct || 1.0, 1)}%` : `${fmtNum(p.ratio_pct, 2)}% vs ${fmtNum(p.theta_pct, 2)}%`)) : "-";
+    const f15Lbl = `F1/5: ${fmtUsd(p.manual_reserve_usd ?? 0, false, 2)} (${p.manual_win_mod5 || 0}/5)`;
+    const rt = c ? (mn ? `Manual 1-a-1 | ${f15Lbl}` : (t ? `${fmtNum(curPct, 2, true)}% / +${fmtNum(p.target_pct || 1.0, tDec)}%` : `${fmtNum(p.ratio_pct, 2)}% vs ${fmtNum(p.theta_pct, 2)}%`)) : "-";
     const manBtn = mn ? ` <button type="button" class="btn-manual" onclick="event.stopPropagation();manualCloseCycle('${esc(p.arm)}','${esc(p.tier)}',event)">Cerrar Ciclo</button>` : "";
     return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${cycStateBadge(p.cycle_state)}${manBtn}</td><td>${c ? fmtNum(p.cycle_elapsed_h, 2) + "h" : "-"}</td><td>${gs}</td><td>${ds}</td><td>${rs}</td><td>${rt}</td><td>${p.cycles_completed}</td><td>${c ? fmtNum(p.limbo_hours, 2) + "h" : "-"}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
   }).join("") : '<tr><td colspan="11" class="l mut">Sin telemetria de ciclos aun.</td></tr>';
@@ -86,7 +94,9 @@ function renderTab1(d) {
 function renderTab2(d) {
   const rawP = (d.portfolios || []).find((x) => x.arm === ST.arm && x.tier === ST.tier);
   const wOpUsd = rawP ? Number(rawP.w_op_usd ?? rawP.op_wallet_usd ?? TIER_W0[ST.tier] ?? 100) : (TIER_W0[ST.tier] || 100);
-  const open = (d.open_positions || []).filter((p) => p.arm === ST.arm && p.tier === ST.tier).map((p) => normPos(p, wOpUsd));
+  const mrUsd = rawP ? Number(rawP.manual_reserve_usd ?? (rawP.manual_reserve_e8 != null ? rawP.manual_reserve_e8 / 1e8 : 0)) : 0;
+  const mwMod5 = rawP ? Number(rawP.manual_win_mod5 || 0) : 0;
+  const open = (d.open_positions || []).filter((p) => p.arm === ST.arm && p.tier === ST.tier).map((p) => normPos(p, wOpUsd, mrUsd));
   const univ = getUniverse(d, ST.arm), defSym = open.length && univ.includes(open[0].symbol) ? open[0].symbol : (univ[0] || "");
   ST.kSym = syncSelectOpts("kSym", univ, null, univ.includes(ST.kSym) ? ST.kSym : defSym);
   const pos = open.find((p) => p.symbol === ST.kSym) || null;
@@ -100,7 +110,7 @@ function renderTab2(d) {
   byId("openCnt").textContent = `${open.length}/${MAX_TOTAL_SLOTS}`;
   if (byId("manualCycleBar")) {
     byId("manualCycleBar").innerHTML = isManualArm(ST.arm)
-      ? `<button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(ST.arm)}','${esc(ST.tier)}',event)">Cerrar Ciclo</button>` : "";
+      ? `<span class="badge b-cov">F1/5: ${fmtUsd(mrUsd, false, 2)} (${mwMod5}/5)</span> <button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(ST.arm)}','${esc(ST.tier)}',event)">Cerrar Ciclo</button>` : "";
   }
   byId("openBody").innerHTML = renderOpenRows(open, ST.kSym, "pickSymbol", true);
 }
@@ -111,19 +121,21 @@ function renderTab3(d) {
   if (p.is_manual || isManualArm(p.arm) || String(p.cycle_variant || "").toLowerCase() === "manual") {
     const gainUsd = p.realizable_equity_usd - p.cycle_start_w_op_usd;
     const manAction = `<button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(p.arm)}','${esc(p.tier)}',event)">Cerrar Ciclo</button>`;
+    const f15Txt = `F1/5: ${fmtUsd(p.manual_reserve_usd ?? 0, false, 2)} (${p.manual_win_mod5 || 0}/5)`;
     box.innerHTML = `<div class="grid-3">
-      <div class="card"><div class="lbl">Control Manual (${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val">${cycStateBadge(p.cycle_state || "MANUAL")} ${manAction}</div><div class="sub" style="margin-top:6px">Ciclo: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Flushes manuales: <b>${p.cycles_completed}</b></div><div class="sub">VolCap: <b>${vc}</b> | A2.4: <b>${ss}</b> | DirDrift: <b>${dd}</b></div></div>
-      <div class="card"><div class="lbl">Equity Realizable vs Base</div><div class="val ${clsNum(gainUsd)}">${fmtUsd(p.realizable_equity_usd, false, 2)} <span class="sub">(${fmtUsd(gainUsd, true, 2)})</span></div><div class="sub">W_start: ${fmtUsd(p.cycle_start_w_op_usd)} &rarr; EqRealiz: ${fmtUsd(p.realizable_equity_usd)}</div><div class="sub">Reglas: Sin CycleV2 / Sin TargetV3-V4 / Cooldown 30m 1-a-1</div></div>
+      <div class="card"><div class="lbl">Control Manual (${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val">${cycStateBadge(p.cycle_state || "MANUAL")} ${manAction}</div><div class="sub" style="margin-top:6px">Ciclo: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Flushes manuales: <b>${p.cycles_completed}</b> | <b class="pos">${esc(f15Txt)}</b></div><div class="sub">VolCap: <b>${vc}</b> | A2.4: <b>${ss}</b> | DirDrift: <b>${dd}</b></div></div>
+      <div class="card"><div class="lbl">Equity Realizable vs Base &amp; Fondo 1/5</div><div class="val ${clsNum(gainUsd)}">${fmtUsd(p.realizable_equity_usd, false, 2)} <span class="sub">(${fmtUsd(gainUsd, true, 2)})</span></div><div class="sub">W_start: ${fmtUsd(p.cycle_start_w_op_usd)} &rarr; EqRealiz: ${fmtUsd(p.realizable_equity_usd)} | ${esc(f15Txt)}</div><div class="sub">Reglas: 1/5 wins &rarr; F1/5 | Reembolso 100% 1-a-1 | Cooldown 30m</div></div>
       <div class="card"><div class="lbl">LiqDebt, VaultLocked &amp; Drift</div><div class="val pos">${fmtUsd(p.vault_locked_usd)}</div><div class="sub">LiqDebt: <b class="${p.liq_debt_usd > 0 ? "neg" : "pos"}">${fmtUsd(p.liq_debt_usd)}</b> | DebtPaid: <b class="pos">${fmtUsd(p.debt_paid_usd)}</b></div><div class="sub">W_op: ${fmtUsd(p.w_op_usd)} | Drift E8: <span class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</span></div></div></div>`;
     return;
   }
   if (p.is_target) {
-    const tgtPct = Number(p.target_pct || 1.0), gainUsd = p.realizable_equity_usd - p.cycle_start_w_op_usd;
+    const tgtPct = Number(p.target_pct || 1.0), tDec = Number(p.target_bps || 0) > 0 && Number(p.target_bps || 0) < 100 ? 2 : 1;
+    const gainUsd = p.realizable_equity_usd - p.cycle_start_w_op_usd;
     const gainPct = p.cycle_start_w_op_usd > 0 ? (gainUsd / p.cycle_start_w_op_usd) * 100.0 : 0.0;
     const barPct = Math.max(0, Math.min(100, tgtPct > 0 ? (gainPct / tgtPct) * 100.0 : 0));
     box.innerHTML = `<div class="grid-3">
-      <div class="card"><div class="lbl">CycleTargetFlush (${esc(p.cycle_variant)} | ${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val info">${cycStateBadge(p.cycle_state)} <span class="badge b-tv3">+${fmtNum(tgtPct, 1)}% (${p.target_bps || 100}bp)</span></div><div class="sub" style="margin-top:6px">Ciclo transcurrido: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Flushes completados: <b>${p.cycles_completed}</b></div><div class="sub">VolCap (&sigma;&gt;120): <b class="${vc > 0 ? "warn" : ""}">${vc}</b> | A2.4: <b class="${ss > 0 ? "warn" : ""}">${ss}</b> | DirDrift: <b class="${dd > 0 ? "warn" : ""}">${dd}</b></div></div>
-      <div class="card"><div class="lbl">Meta MTM Realizable (+${fmtNum(tgtPct, 1)}% TargetMtmAll)</div><div class="val ${clsNum(gainUsd)}">${fmtNum(gainPct, 2, true)}% <span class="sub">/ +${fmtNum(tgtPct, 1)}% (${fmtUsd(p.target_usd, false, 2)})</span></div><div class="bar-track"><div class="bar-fill" style="width:${barPct.toFixed(1)}%"></div><span class="bar-tick" style="left:100%"><span class="bar-tick-lbl" style="transform:translateX(-90%)">+${fmtNum(tgtPct, 1)}%</span></span></div><div class="sub">W_start: ${fmtUsd(p.cycle_start_w_op_usd)} &rarr; EqRealiz: ${fmtUsd(p.realizable_equity_usd)} | Cerradas: <b>${p.closed_positions ?? 0}</b></div></div>
+      <div class="card"><div class="lbl">CycleTargetFlush (${esc(p.cycle_variant)} | ${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val info">${cycStateBadge(p.cycle_state)} <span class="badge ${p.is_target01 ? "b-t01" : "b-tv3"}">+${fmtNum(tgtPct, tDec)}% (${p.target_bps || 100}bp)</span></div><div class="sub" style="margin-top:6px">Ciclo transcurrido: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Flushes completados: <b>${p.cycles_completed}</b></div><div class="sub">VolCap (&sigma;&gt;120): <b class="${vc > 0 ? "warn" : ""}">${vc}</b> | A2.4: <b class="${ss > 0 ? "warn" : ""}">${ss}</b> | DirDrift: <b class="${dd > 0 ? "warn" : ""}">${dd}</b></div></div>
+      <div class="card"><div class="lbl">Meta MTM Realizable (+${fmtNum(tgtPct, tDec)}% TargetMtmAll)</div><div class="val ${clsNum(gainUsd)}">${fmtNum(gainPct, 2, true)}% <span class="sub">/ +${fmtNum(tgtPct, tDec)}% (${fmtUsd(p.target_usd, false, 2)})</span></div><div class="bar-track"><div class="bar-fill" style="width:${barPct.toFixed(1)}%"></div><span class="bar-tick" style="left:100%"><span class="bar-tick-lbl" style="transform:translateX(-90%)">+${fmtNum(tgtPct, tDec)}%</span></span></div><div class="sub">W_start: ${fmtUsd(p.cycle_start_w_op_usd)} &rarr; EqRealiz: ${fmtUsd(p.realizable_equity_usd)} | Cerradas: <b>${p.closed_positions ?? 0}</b></div></div>
       <div class="card"><div class="lbl">LiqDebt, VaultLocked &amp; Podas</div><div class="val ${clsNum(gainUsd)}">${fmtUsd(gainUsd, true)} <span class="sub">/ Target ${fmtUsd(p.target_usd, false, 2)}</span></div><div class="sub">LiqDebt: <b class="${p.liq_debt_usd > 0 ? "neg" : "pos"}">${fmtUsd(p.liq_debt_usd)}</b> | DebtPaid: <b class="pos">${fmtUsd(p.debt_paid_usd)}</b></div><div class="sub">VaultLocked: <b class="pos">${fmtUsd(p.vault_locked_usd)}</b> | W_op: ${fmtUsd(p.w_op_usd)} | Drift E8: <span class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</span></div><div class="sub">Podas: AntiStub=${p.prunes_anti_stub ?? 0} | BE Decay=${p.prunes_breakeven_decay ?? 0} | Clip: ${fmtUsd(p.effective_clip_usd)}</div></div></div>`;
     return;
   }
@@ -157,7 +169,7 @@ function renderEventsTable(rows) {
         dlt = fmtUsd(usd(ev.vault_transfer_usd, ev.vault_transfer_e8), true);
         post = `Paid:${fmtUsd(usd(ev.debt_paid_usd, ev.debt_paid_e8), false, 2)} VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
       } else if (isTgt) {
-        const tbps = Number(ev.target_bps || 0), tPct = tbps > 0 ? `+${(tbps / 100).toFixed(1)}%` : "+1.0%";
+        const tbps = Number(ev.target_bps || 0), tPct = tbps > 0 ? `+${(tbps / 100).toFixed(tbps < 100 ? 2 : 1)}%` : "+1.0%";
         const closed = ev.closed_positions ?? ev.reds_closed ?? 0;
         const wStart = usd(ev.cycle_start_w_op_usd, ev.cycle_start_w_op_e8), eqReal = usd(ev.realizable_equity_usd, ev.realizable_equity_e8);
         const swept = usd(ev.vault_swept_usd ?? ev.vault_transfer_usd, ev.vault_swept_e8 ?? ev.vault_transfer_e8);
@@ -171,12 +183,17 @@ function renderEventsTable(rows) {
         post = `G_c:${fmtUsd(usd(ev.cycle_op_gain_usd, ev.cycle_op_gain_e8 ?? ev.g_cycle_e8), true, 2)} Paid:${fmtUsd(usd(ev.debt_paid_usd, ev.debt_paid_e8), false, 2)} Net:${fmtUsd(usd(ev.net_post_usd, ev.net_post_e8), true, 2)} VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
       }
     } else if (t === "manual_command_ack") {
+      const reimb = ev.reserve_reimbursed_e8 != null ? usd(null, ev.reserve_reimbursed_e8) : 0;
+      const mrAfter = ev.manual_reserve_after_e8 != null ? ` | F1/5:${fmtUsd(usd(null, ev.manual_reserve_after_e8), false, 2)}` : "";
+      const reimbTxt = reimb > 0 ? ` | Reimb:+${fmtUsd(reimb, false, 2)}` : "";
       det = `${ev.action || "ManualAck"} cmd:${ev.cmd_id || "-"} ${ev.side || ""}`.trim();
       dlt = fmtUsd(usd(ev.realized_net_usd, ev.realized_net_e8), true);
-      post = ev.cycles_completed != null ? `Ciclo #${ev.cycles_completed} (Cerradas:${ev.closed_count ?? 0})` : `Cooldown 30m (Cerradas:${ev.closed_count ?? 1})`;
+      post = (ev.cycles_completed != null ? `Ciclo #${ev.cycles_completed} (Cerradas:${ev.closed_count ?? 0})` : `Cooldown 30m (Cerradas:${ev.closed_count ?? 1})`) + reimbTxt + mrAfter;
     } else if (t === "manual_command_rejected") {
+      const reqR = ev.required_reserve_e8 != null ? ` | Req:${fmtUsd(usd(null, ev.required_reserve_e8), false, 2)}` : "";
+      const avR = ev.available_reserve_e8 != null ? ` | F1/5:${fmtUsd(usd(null, ev.available_reserve_e8), false, 2)}` : "";
       det = `RECHAZADO (${ev.reason || "-"}) arm:${ev.requested_arm || "-"} cmd:${ev.cmd_id || "-"}`;
-      post = `Action:${ev.action || "-"}`;
+      post = `Action:${ev.action || "-"}${reqR}${avR}`;
     } else if (t === "vault_sweep") {
       det = `Fase: ${ev.phase_after || "-"}`; dlt = fmtUsd(usd(ev.amount_usd, ev.amount_e8), true);
       post = `VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
@@ -203,7 +220,7 @@ function renderTab5(d) {
   }).join("");
   drawGoalSeriesChart(byId("goalCanvas"), g);
   const au = ST.audit || {}, cls = au.classification || d.classification || "DIAGNOSTIC_ABLATION_ONLY";
-  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 339)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1773)}</span>`;
+  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 342)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1793)}</span>`;
   const fh = au.feeder_health || d.feeder_health || {}, pc = au.post_close_summary || d.post_close_summary || {}, mc = au.mid_e8_coverage || d.mid_e8_coverage || {};
   const rss = au.rss_kib || d.rss_kib || {}, bg = au.bg01_events || d.bg01_events || {}, b1t = au.bg01_1t || d.bg01_1t || {}, fbb = au.flight_bb || d.flight_bb || {};
   const r10 = b1t.run_10_20 || {}, bg4 = b1t.bg04 || {}, bg6 = b1t.bg06 || {};

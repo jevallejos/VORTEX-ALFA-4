@@ -904,7 +904,15 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
     // Unit checks on max_entry_sigma_60s_bps and check_entry boundaries
     for arm in ArmId::ALL {
         let pol = policy_for(arm);
-        let is_cycle = !matches!(arm, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref);
+        let is_cycle = !matches!(
+            arm,
+            ArmId::M3Ref
+                | ArmId::M3Target01
+                | ArmId::M5HeavyRef
+                | ArmId::M5HeavyTarget01
+                | ArmId::M4Ref
+                | ArmId::M4Target01
+        );
         let exp = if is_cycle { Some(120.0) } else { None };
         check(
             pol.max_entry_sigma_60s_bps() == exp,
@@ -1057,7 +1065,15 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
         ))?
         .ok_or("expected pulse after DOGEUSDT spike")?;
     for s in &p2.snapshots {
-        let is_cycle = !matches!(s.arm, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref);
+        let is_cycle = !matches!(
+            s.arm,
+            ArmId::M3Ref
+                | ArmId::M3Target01
+                | ArmId::M5HeavyRef
+                | ArmId::M5HeavyTarget01
+                | ArmId::M4Ref
+                | ArmId::M4Target01
+        );
         if is_cycle {
             check(
                 s.veto_breakdown.vol_cap >= 1 && s.active_slots == 1 && s.trades_closed == 0,
@@ -1149,7 +1165,10 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
     for s in &p3.snapshots {
         let exp_slots = if matches!(
             s.arm,
-            ArmId::M5HeavyRef | ArmId::M5HeavyCycleV2 | ArmId::M5HeavyTargetV3
+            ArmId::M5HeavyRef
+                | ArmId::M5HeavyCycleV2
+                | ArmId::M5HeavyTargetV3
+                | ArmId::M5HeavyTarget01
         ) {
             4
         } else {
@@ -1173,14 +1192,15 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
 fn test_m3_cycle_v2_isolated_on_m3_11_and_zero_v3_symbols() -> TestResult {
     let reg = active_arm_registry();
     check(
-        ArmId::ALL.len() == 11 && reg.len() == 11,
-        "must have 11 arms",
+        ArmId::ALL.len() == 14 && reg.len() == 14,
+        "must have 14 arms",
     )?;
 
     let expected = [
         (ArmId::M3Ref, "M3_REF", "M3_Ref"),
         (ArmId::M3CycleV2, "M3_CYCLE_V2", "M3_CycleV2"),
         (ArmId::M3TargetV3, "M3_TARGET_V3", "M3_TargetV3"),
+        (ArmId::M3Target01, "M3_TARGET_01", "M3_Target01"),
         (ArmId::M5HeavyRef, "M5_HEAVY_REF", "M5_Heavy_Ref"),
         (
             ArmId::M5HeavyCycleV2,
@@ -1192,10 +1212,16 @@ fn test_m3_cycle_v2_isolated_on_m3_11_and_zero_v3_symbols() -> TestResult {
             "M5_HEAVY_TARGET_V3",
             "M5_Heavy_TargetV3",
         ),
+        (
+            ArmId::M5HeavyTarget01,
+            "M5_HEAVY_TARGET_01",
+            "M5_Heavy_Target01",
+        ),
         (ArmId::M4Ref, "M4_REF", "M4_Ref"),
         (ArmId::M4FortressV3, "M4_FORTRESS_V3", "M4_FortressV3"),
         (ArmId::M4TargetV3, "M4_TARGET_V3", "M4_TargetV3"),
         (ArmId::M4TargetV4, "M4_TARGET_V4", "M4_TargetV4"),
+        (ArmId::M4Target01, "M4_TARGET_01", "M4_Target01"),
         (ArmId::M4Manual, "M4_MANUAL", "M4_Manual"),
     ];
     for (idx, (id, name, vdir)) in expected.iter().enumerate() {
@@ -1337,8 +1363,8 @@ fn test_uniform_tier_naming_24_portfolios_e2e_zero_drift() -> TestResult {
         "CapitalTier Display naming mismatch",
     )?;
     check(
-        (t_crit_holm(339)? - 4.1773).abs() < 0.0002,
-        "t_crit_holm(339) mismatch",
+        (t_crit_holm(342)? - 4.1793).abs() < 0.0002,
+        "t_crit_holm(342) mismatch",
     )?;
 
     let dir = TempDirGuard::new("v41b_cli_24_portfolios")?;
@@ -1436,16 +1462,16 @@ fn test_uniform_tier_naming_24_portfolios_e2e_zero_drift() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_txt)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_txt)?;
     check(
-        cli_sum.m_cum_ref == 339
+        cli_sum.m_cum_ref == 342
             && cli_sum.specs_loaded == 24
-            && cli_sum.portfolios.len() == 44
+            && cli_sum.portfolios.len() == 56
             && cli_sum.global_max_abs_drift_e8 == 0
-            && sum_all.arm_vaults.len() == 11
-            && sum_all.summary.portfolios.len() == 44
+            && sum_all.arm_vaults.len() == 14
+            && sum_all.summary.portfolios.len() == 56
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 44
+            && latest.snapshots.len() == 56
             && latest.global_max_abs_drift_e8 == 0,
-        "44-portfolio CLI / summary_all / latest_state check failed",
+        "56-portfolio CLI / summary_all / latest_state check failed",
     )?;
 
     for arm in ArmId::ALL {

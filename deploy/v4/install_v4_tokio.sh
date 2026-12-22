@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: install_v4_tokio.sh [OPTIONS]
 
-Idempotent VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4, Fortress V3 & M4Manual deployment installer for sniper-tokio-4 (24 Symbols, 11 Arms, 4 Tiers, 44 Portfolios, 11 Vaults + market_1m.jsonl, CycleV2+TargetV3/V4+M4Manual unified, single-shot disabled).
+Idempotent VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual deployment installer for sniper-tokio-4 (24 Symbols, 14 Arms, 4 Tiers, 56 Portfolios, 14 Vaults + market_1m.jsonl, CycleV2+TargetV3/V4+Target01+M4Manual unified, single-shot disabled).
 
 Options:
   --dry-run             Run read-only checks and print commands without mutating or calling sudo
@@ -283,7 +283,7 @@ fi
 cat <<EOF
 
 ========================================================================
-VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Fortress V3 & M4Manual, 24 Symbols, 11 Arms x 4 Tiers = 44 Portfolios, 11 Vaults + market_1m.jsonl) — Operator Runbook
+VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual, 24 Symbols, 14 Arms x 4 Tiers = 56 Portfolios, 14 Vaults + market_1m.jsonl) — Operator Runbook
 ========================================================================
 
 1. MANUAL LAUNCH (SINGLE-SHOT 168h RULE — DO NOT RUN 'systemctl enable'!):
@@ -311,7 +311,7 @@ VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Fortress V3 & M4Manual, 24 Symbols, 
 4. CLEAN EARLY STOP (PRESERVES EOF close_all_eof_mtm() & FLUSH):
    KillMode=mixed + KillSignal=SIGINT delivers SIGINT ONLY to the wrapper,
    which forwards SIGINT ONLY to live_feeder_bybit.py so vortex-alfa
-   consumes EOF, closes open positions MTM, and flushes all 11 vaults +
+   consumes EOF, closes open positions MTM, and flushes all 14 vaults +
    market_1m.jsonl + summary_all.json + v4_168h_summary.json before exiting:
 
    sudo systemctl stop vortex-alfa4-tg.service vortex-alfa4-web.service vortex-alfa4-168h.service

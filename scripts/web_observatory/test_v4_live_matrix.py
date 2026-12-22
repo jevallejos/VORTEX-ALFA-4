@@ -48,6 +48,7 @@ def _build_live_matrix_payload(*, status: str = "RUNNING", live_seq: int = 1, pu
             ports.append({
                 "arm": arm, "tier": tier, "w0_e8": w0_e8, "w_op_e8": w0_e8 + vl_e8,
                 "op_wallet_e8": op_e8, "vault_locked_e8": vl_e8, "upnl_e8": upnl_e8,
+                "manual_reserve_e8": 0, "manual_reserve_usd": 0.0, "manual_win_mod5": 0,
                 "e_total_mtm_e8": op_e8 + upnl_e8 + vl_e8, "realized_net_e8": op_e8 - w0_e8 + vl_e8,
                 "max_abs_drift_e8": 0, "trades_closed": a_idx + t_idx, "win_rate_pct": 60.0,
                 "active_slots": 1, "active_longs": 1, "active_shorts": 0, "zombies_open": 0,
@@ -129,10 +130,13 @@ class TestV4LiveMatrix(unittest.TestCase):
                     data = json.loads(body)
                     self.assertEqual(data["live_source"], "ram_1hz")
                     self.assertEqual(data["live_seq"], 7)
-                    self.assertEqual(len(data["portfolios"]), 44)
+                    self.assertEqual(len(data["portfolios"]), 56)
                     for p in data["portfolios"]:
-                        self.assertEqual(p["e_total_mtm_e8"], p["op_wallet_e8"] + p["upnl_e8"] + p["vault_locked_e8"])
-                    self.assertEqual(len(data["arms_meta"]), 11)
+                        self.assertEqual(
+                            p["e_total_mtm_e8"],
+                            p["op_wallet_e8"] + p["upnl_e8"] + p["vault_locked_e8"] + int(p.get("manual_reserve_e8") or 0),
+                        )
+                    self.assertEqual(len(data["arms_meta"]), 14)
                     self.assertTrue(all("symbols" not in m for m in data["arms_meta"]))
                 self.assertEqual(calls[0], 0)
                 self.assertEqual(handler.live_reader.parse_count, 1)
@@ -171,22 +175,22 @@ class TestV4LiveMatrix(unittest.TestCase):
                 # Fallback 1: corrupt JSON
                 _write_live_file(live_path, "{corrupt_json", age_s=-1.0)
                 d1 = json.loads(_http_get(base_url, "/api/matrix")[2])
-                self.assertEqual((d1["live_source"], len(d1["portfolios"])), ("vault_fallback", 44))
+                self.assertEqual((d1["live_source"], len(d1["portfolios"])), ("vault_fallback", 56))
 
                 # Fallback 2: stale mtime (> 15s)
                 _write_live_file(live_path, json.dumps(_build_live_matrix_payload(live_seq=4)), age_s=30.0)
                 d2 = json.loads(_http_get(base_url, "/api/matrix")[2])
-                self.assertEqual((d2["live_source"], len(d2["portfolios"])), ("vault_fallback", 44))
+                self.assertEqual((d2["live_source"], len(d2["portfolios"])), ("vault_fallback", 56))
 
                 # Fallback 3: missing file
                 live_path.unlink()
                 d3 = json.loads(_http_get(base_url, "/api/matrix")[2])
-                self.assertEqual((d3["live_source"], len(d3["portfolios"])), ("vault_fallback", 44))
+                self.assertEqual((d3["live_source"], len(d3["portfolios"])), ("vault_fallback", 56))
 
                 # Fallback 4a: FINAL_SUMMARY status
                 _write_live_file(live_path, json.dumps(_build_live_matrix_payload(status="FINAL_SUMMARY", live_seq=5)))
                 d4a = json.loads(_http_get(base_url, "/api/matrix")[2])
-                self.assertEqual((d4a["live_source"], len(d4a["portfolios"])), ("vault_fallback", 44))
+                self.assertEqual((d4a["live_source"], len(d4a["portfolios"])), ("vault_fallback", 56))
 
                 # Fallback 4b: summary_all.json EOF even while live_matrix.json says RUNNING
                 _write_live_file(live_path, json.dumps(_build_live_matrix_payload(status="RUNNING", live_seq=6)), age_s=-2.0)
@@ -198,7 +202,7 @@ class TestV4LiveMatrix(unittest.TestCase):
                     encoding="utf-8",
                 )
                 d4b = json.loads(_http_get(base_url, "/api/matrix")[2])
-                self.assertEqual((d4b["live_source"], len(d4b["portfolios"])), ("vault_fallback", 44))
+                self.assertEqual((d4b["live_source"], len(d4b["portfolios"])), ("vault_fallback", 56))
             finally:
                 srv.shutdown()
                 srv.server_close()

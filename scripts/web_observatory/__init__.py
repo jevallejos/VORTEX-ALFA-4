@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 E8, E8_F = 100_000_000, 100_000_000.0
-CLASSIFICATION, M_CUM_V4, T_CRIT_V4 = "DIAGNOSTIC_ABLATION_ONLY", 339, 4.1773
+CLASSIFICATION, M_CUM_V4, T_CRIT_V4 = "DIAGNOSTIC_ABLATION_ONLY", 342, 4.1793
 GOAL_START_USD, GOAL_TARGET_USD = 100.0, 150.0
 TIER100_W0_E8, TARGET_150_E8 = 100 * E8, 150 * E8
 
@@ -12,18 +12,22 @@ V4_ARMS: tuple[tuple[str, str, str, str, bool, str, str], ...] = (
     ("M3Ref", "M3_Ref", "M3R", "M3Ref - M3_11 Ref (2A+2B+OptA+)", True, "M3_11", ""),
     ("M3CycleV2", "M3_CycleV2", "M3V2", "M3CycleV2 - M3_11 Cycle V2 (10%->35% + H1200)", False, "M3_11", "V2"),
     ("M3TargetV3", "M3_TargetV3", "M3V3", "M3TargetV3 - M3_11 Target V3 (+1.0% TargetMtmAll)", False, "M3_11", "TargetMtmAll"),
+    ("M3Target01", "M3_Target01", "M3T1", "M3Target01 - M3_11 Target 01 Base Ref (+0.10%/+0.07% Sin Tesoreria)", False, "M3_11", "TargetMtmAll"),
     ("M5HeavyRef", "M5_Heavy_Ref", "M5R", "M5HeavyRef - M5_Heavy_17 Ref (2A+2B+OptA+)", True, "M5_HEAVY_17", ""),
     ("M5HeavyCycleV2", "M5_Heavy_CycleV2", "M5V2", "M5HeavyCycleV2 - M5_Heavy_17 Cycle V2 (10%->35% + H1200)", False, "M5_HEAVY_17", "V2"),
     ("M5HeavyTargetV3", "M5_Heavy_TargetV3", "M5V3", "M5HeavyTargetV3 - M5_Heavy_17 Target V3 (+1.0% TargetMtmAll)", False, "M5_HEAVY_17", "TargetMtmAll"),
+    ("M5HeavyTarget01", "M5_Heavy_Target01", "M5T1", "M5HeavyTarget01 - M5_Heavy_17 Target 01 Base Ref (+0.10%/+0.07% Sin Tesoreria)", False, "M5_HEAVY_17", "TargetMtmAll"),
     ("M4Ref", "M4_Ref", "M4R", "M4Ref - UNIVERSE_18 Ref (2A+2B+OptA+)", True, "UNIVERSE_18", ""),
     ("M4FortressV3", "M4_FortressV3", "M4F3", "M4FortressV3 - UNIVERSE_18 Fortress V3 (V2+H1200+A2.4 72/40)", False, "UNIVERSE_18", "V2+A2.4"),
     ("M4TargetV3", "M4_TargetV3", "M4V3", "M4TargetV3 - UNIVERSE_18 Target V3 (+1.0% TargetMtmAll + A2.4 + DirDrift)", False, "UNIVERSE_18", "TargetMtmAll+A2.4"),
     ("M4TargetV4", "M4_TargetV4", "M4V4", "M4TargetV4 - UNIVERSE_18 Target V4 (+3.0%/+1.0% TargetMtmAll + A2.4 + DirDrift)", False, "UNIVERSE_18", "TargetMtmAll+A2.4"),
-    ("M4Manual", "M4_Manual", "M4M", "M4Manual - UNIVERSE_18 Manual Close/Cycle (+A2.4 + DirDrift)", False, "UNIVERSE_18", "Manual+A2.4"),
+    ("M4Target01", "M4_Target01", "M4T1", "M4Target01 - UNIVERSE_18 Target 01 Base Ref (+0.10%/+0.07% Sin Tesoreria)", False, "UNIVERSE_18", "TargetMtmAll"),
+    ("M4Manual", "M4_Manual", "M4M", "M4Manual - UNIVERSE_18 Manual Close/Cycle (+A2.4 + DirDrift + Fondo 1/5)", False, "UNIVERSE_18", "Manual+A2.4"),
 )
 FORTRESS_ARMS: frozenset[str] = frozenset({"M4FortressV3"})
 STORM_SHIELD_ARMS: frozenset[str] = frozenset({"M4FortressV3", "M4TargetV3", "M4TargetV4", "M4Manual"})
-TARGET_ARMS: frozenset[str] = frozenset({"M3TargetV3", "M5HeavyTargetV3", "M4TargetV3", "M4TargetV4"})
+TARGET01_ARMS: frozenset[str] = frozenset({"M3Target01", "M5HeavyTarget01", "M4Target01"})
+TARGET_ARMS: frozenset[str] = frozenset({"M3TargetV3", "M5HeavyTargetV3", "M4TargetV3", "M4TargetV4", "M3Target01", "M5HeavyTarget01", "M4Target01"})
 DIR_DRIFT_ARMS: frozenset[str] = frozenset({"M4TargetV3", "M4TargetV4", "M4Manual"})
 MANUAL_ARMS: frozenset[str] = frozenset({"M4Manual"})
 V4_TIERS: tuple[tuple[str, str, int], ...] = (
@@ -38,6 +42,9 @@ TARGET_BPS_BY_ARM: dict[str, dict[str, int]] = {
     "M5HeavyTargetV3": {t: 100 for t in V4_DEFAULT_TIERS},
     "M4TargetV3": {t: 100 for t in V4_DEFAULT_TIERS},
     "M4TargetV4": {"Tier100": 300, "Tier200": 300, "Tier1000": 100, "Tier2000": 100},
+    "M3Target01": {"Tier100": 10, "Tier200": 10, "Tier1000": 7, "Tier2000": 7},
+    "M5HeavyTarget01": {"Tier100": 10, "Tier200": 10, "Tier1000": 7, "Tier2000": 7},
+    "M4Target01": {"Tier100": 10, "Tier200": 10, "Tier1000": 7, "Tier2000": 7},
 }
 
 _M3_11 = (
@@ -61,9 +68,13 @@ CAUSAL_DIFF_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("m3_v2_minus_m3_ref", "M3V2 - M3Ref", "M3CycleV2", "M3Ref"),
     ("m3_v3_minus_m3_v2", "M3V3 - M3V2", "M3TargetV3", "M3CycleV2"),
     ("m3_v3_minus_m3_ref", "M3V3 - M3Ref", "M3TargetV3", "M3Ref"),
+    ("m3_t01_minus_m3_ref", "M3T1 - M3Ref", "M3Target01", "M3Ref"),
+    ("m3_t01_minus_m3_v3", "M3T1 - M3V3", "M3Target01", "M3TargetV3"),
     ("m5_heavy_v2_minus_m5_heavy_ref", "M5V2 - M5Ref", "M5HeavyCycleV2", "M5HeavyRef"),
     ("m5_heavy_v3_minus_m5_heavy_v2", "M5V3 - M5V2", "M5HeavyTargetV3", "M5HeavyCycleV2"),
     ("m5_heavy_v3_minus_m5_heavy_ref", "M5V3 - M5Ref", "M5HeavyTargetV3", "M5HeavyRef"),
+    ("m5_heavy_t01_minus_m5_heavy_ref", "M5T1 - M5Ref", "M5HeavyTarget01", "M5HeavyRef"),
+    ("m5_heavy_t01_minus_m5_heavy_v3", "M5T1 - M5V3", "M5HeavyTarget01", "M5HeavyTargetV3"),
     ("m5_heavy_v2_minus_m3_v2", "M5V2 - M3V2", "M5HeavyCycleV2", "M3CycleV2"),
     ("m5_heavy_v3_minus_m3_v3", "M5V3 - M3V3", "M5HeavyTargetV3", "M3TargetV3"),
     ("m5_heavy_ref_minus_m3_ref", "M5Ref - M3Ref", "M5HeavyRef", "M3Ref"),
@@ -73,6 +84,8 @@ CAUSAL_DIFF_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("m4_v4_minus_m4_fortress_v3", "M4V4 - M4FortressV3", "M4TargetV4", "M4FortressV3"),
     ("m4_v4_minus_m4_v3", "M4V4 - M4V3", "M4TargetV4", "M4TargetV3"),
     ("m4_v4_minus_m4_ref", "M4V4 - M4Ref", "M4TargetV4", "M4Ref"),
+    ("m4_t01_minus_m4_ref", "M4T1 - M4Ref", "M4Target01", "M4Ref"),
+    ("m4_t01_minus_m4_v3", "M4T1 - M4V3", "M4Target01", "M4TargetV3"),
     ("m4_ref_minus_m3_ref", "M4Ref - M3Ref", "M4Ref", "M3Ref"),
     ("m4_fortress_v3_minus_m3_v2", "M4FortressV3 - M3V2", "M4FortressV3", "M3CycleV2"),
     ("m4_manual_minus_m4_ref", "M4Manual - M4Ref", "M4Manual", "M4Ref"),
@@ -92,13 +105,16 @@ _RUST_NAMES = {
     "M3Ref": "M3_REF",
     "M3CycleV2": "M3_CYCLE_V2",
     "M3TargetV3": "M3_TARGET_V3",
+    "M3Target01": "M3_TARGET_01",
     "M5HeavyRef": "M5_HEAVY_REF",
     "M5HeavyCycleV2": "M5_HEAVY_CYCLE_V2",
     "M5HeavyTargetV3": "M5_HEAVY_TARGET_V3",
+    "M5HeavyTarget01": "M5_HEAVY_TARGET_01",
     "M4Ref": "M4_REF",
     "M4FortressV3": "M4_FORTRESS_V3",
     "M4TargetV3": "M4_TARGET_V3",
     "M4TargetV4": "M4_TARGET_V4",
+    "M4Target01": "M4_TARGET_01",
     "M4Manual": "M4_MANUAL",
 }
 ARM_ALIASES: dict[str, str] = {}
@@ -198,6 +214,11 @@ def is_target_arm(arm: str) -> bool:
     return resolve_arm_strict(arm) in TARGET_ARMS
 
 
+def is_target01_arm(arm: str) -> bool:
+    """Return True if arm is a Target01 base Ref variant (+0.10%/+0.07%, no treasury)."""
+    return resolve_arm_strict(arm) in TARGET01_ARMS
+
+
 def uses_storm_shield_arm(arm: str) -> bool:
     """Return True if arm enforces StormShield A2.4 entry gating."""
     return resolve_arm_strict(arm) in STORM_SHIELD_ARMS
@@ -209,7 +230,7 @@ def uses_dir_drift_arm(arm: str) -> bool:
 
 
 def target_bps_for(arm: str, tier: str) -> int | None:
-    """Return cycle target threshold in bps (100 or 300) for TargetMtmAll arms, else None."""
+    """Return cycle target threshold in bps (10, 7, 100, or 300) for TargetMtmAll arms, else None."""
     canon_arm = resolve_arm_strict(arm)
     canon_tier = resolve_tier_strict(tier)
     tbl = TARGET_BPS_BY_ARM.get(canon_arm)
@@ -222,10 +243,12 @@ def is_manual_arm(arm: str) -> bool:
 
 
 def arm_badge_label(arm: str) -> str:
-    """Return canonical UI badge label ('Ref', 'V2+', 'V3 Fortress', 'Target V3/V4', 'MANUAL') for an arm."""
+    """Return canonical UI badge label ('Ref', 'V2+', 'V3 Fortress', 'Target01', 'Target V3/V4', 'MANUAL') for an arm."""
     canon = resolve_arm_strict(arm)
     if canon in MANUAL_ARMS:
         return "MANUAL"
+    if canon in TARGET01_ARMS:
+        return "Target01 (+0.10%/+0.07%)"
     if canon == "M4TargetV4":
         return "Target V4 (+3.0%/+1.0%)"
     if canon == "M4TargetV3":

@@ -318,16 +318,17 @@ fn py_compute_shield_flags(sigmas: &[f64], release_bps: f64) -> Vec<u8> {
 }
 
 #[test]
-fn test_arm_matrix_11_arms_canonical_order_m3_m5_m4_and_only_m4_fortress() -> TestResult {
+fn test_arm_matrix_14_arms_canonical_order_m3_m5_m4_and_only_m4_fortress() -> TestResult {
     let reg = active_arm_registry();
     check(
-        ACTIVE_ARMS.len() == 11 && reg.len() == 11 && ArmId::ALL.len() == 11,
-        "expected exactly 11 arms",
+        ACTIVE_ARMS.len() == 14 && reg.len() == 14 && ArmId::ALL.len() == 14,
+        "expected exactly 14 arms",
     )?;
     let expected = [
         (ArmId::M3Ref, "M3_REF", "M3_Ref", false),
         (ArmId::M3CycleV2, "M3_CYCLE_V2", "M3_CycleV2", false),
         (ArmId::M3TargetV3, "M3_TARGET_V3", "M3_TargetV3", false),
+        (ArmId::M3Target01, "M3_TARGET_01", "M3_Target01", false),
         (ArmId::M5HeavyRef, "M5_HEAVY_REF", "M5_Heavy_Ref", false),
         (
             ArmId::M5HeavyCycleV2,
@@ -341,10 +342,17 @@ fn test_arm_matrix_11_arms_canonical_order_m3_m5_m4_and_only_m4_fortress() -> Te
             "M5_Heavy_TargetV3",
             false,
         ),
+        (
+            ArmId::M5HeavyTarget01,
+            "M5_HEAVY_TARGET_01",
+            "M5_Heavy_Target01",
+            false,
+        ),
         (ArmId::M4Ref, "M4_REF", "M4_Ref", false),
         (ArmId::M4FortressV3, "M4_FORTRESS_V3", "M4_FortressV3", true),
         (ArmId::M4TargetV3, "M4_TARGET_V3", "M4_TargetV3", true),
         (ArmId::M4TargetV4, "M4_TARGET_V4", "M4_TargetV4", true),
+        (ArmId::M4Target01, "M4_TARGET_01", "M4_Target01", false),
         (ArmId::M4Manual, "M4_MANUAL", "M4_Manual", true),
     ];
     for (idx, &(id, name, vdir, exp_shield)) in expected.iter().enumerate() {
@@ -815,12 +823,12 @@ fn test_fortress_v3_drain_only_preserves_open_exits_tp_hyper1200_and_cycle_flush
 }
 
 #[test]
-fn test_m_cum_339_t_crit_41773_and_19_causal_differentials() -> TestResult {
-    check(M_CUM_REF == 339, "M_CUM_REF must equal 339")?;
+fn test_m_cum_342_t_crit_41793_and_25_causal_differentials() -> TestResult {
+    check(M_CUM_REF == 342, "M_CUM_REF must equal 342")?;
     let tc = t_crit_holm(M_CUM_REF)?;
     check(
-        (tc - 4.1773).abs() < 0.0002,
-        &format!("t_crit_holm(339) mismatch: {tc}"),
+        (tc - 4.1793).abs() < 0.0002,
+        &format!("t_crit_holm(342) mismatch: {tc}"),
     )?;
 
     let mut run = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);
@@ -831,10 +839,10 @@ fn test_m_cum_339_t_crit_41773_and_19_causal_differentials() -> TestResult {
     }
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 339
-            && summary.portfolios.len() == 44
+        summary.m_cum_ref == 342
+            && summary.portfolios.len() == 56
             && summary.global_max_abs_drift_e8 == 0,
-        "summary 11x4 header mismatch",
+        "summary 14x4 header mismatch",
     )?;
     let diffs = [
         (ArmId::M3CycleV2, ArmId::M3Ref, &summary.m3_v2_minus_m3_ref),
@@ -843,6 +851,16 @@ fn test_m_cum_339_t_crit_41773_and_19_causal_differentials() -> TestResult {
             ArmId::M3TargetV3,
             ArmId::M3CycleV2,
             &summary.m3_v3_minus_m3_v2,
+        ),
+        (
+            ArmId::M3Target01,
+            ArmId::M3Ref,
+            &summary.m3_t01_minus_m3_ref,
+        ),
+        (
+            ArmId::M3Target01,
+            ArmId::M3TargetV3,
+            &summary.m3_t01_minus_m3_v3,
         ),
         (
             ArmId::M5HeavyCycleV2,
@@ -858,6 +876,16 @@ fn test_m_cum_339_t_crit_41773_and_19_causal_differentials() -> TestResult {
             ArmId::M5HeavyTargetV3,
             ArmId::M5HeavyCycleV2,
             &summary.m5_heavy_v3_minus_m5_heavy_v2,
+        ),
+        (
+            ArmId::M5HeavyTarget01,
+            ArmId::M5HeavyRef,
+            &summary.m5_heavy_t01_minus_m5_heavy_ref,
+        ),
+        (
+            ArmId::M5HeavyTarget01,
+            ArmId::M5HeavyTargetV3,
+            &summary.m5_heavy_t01_minus_m5_heavy_v3,
         ),
         (
             ArmId::M5HeavyCycleV2,
@@ -881,6 +909,16 @@ fn test_m_cum_339_t_crit_41773_and_19_causal_differentials() -> TestResult {
         ),
         (ArmId::M4TargetV3, ArmId::M4Ref, &summary.m4_v3_minus_m4_ref),
         (ArmId::M4TargetV4, ArmId::M4Ref, &summary.m4_v4_minus_m4_ref),
+        (
+            ArmId::M4Target01,
+            ArmId::M4Ref,
+            &summary.m4_t01_minus_m4_ref,
+        ),
+        (
+            ArmId::M4Target01,
+            ArmId::M4TargetV3,
+            &summary.m4_t01_minus_m4_v3,
+        ),
         (
             ArmId::M4TargetV3,
             ArmId::M4FortressV3,
@@ -1067,13 +1105,13 @@ fn test_full_e2e_6_arms_24_portfolios_zero_drift() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_txt)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_txt)?;
     check(
-        sum.m_cum_ref == 339
-            && sum.portfolios.len() == 44
+        sum.m_cum_ref == 342
+            && sum.portfolios.len() == 56
             && sum.global_max_abs_drift_e8 == 0
-            && sum_all.arm_vaults.len() == 11
-            && latest.snapshots.len() == 44
+            && sum_all.arm_vaults.len() == 14
+            && latest.snapshots.len() == 56
             && latest.global_max_abs_drift_e8 == 0,
-        "11x4 summary / summary_all / latest_state count or drift failed",
+        "14x4 summary / summary_all / latest_state count or drift failed",
     )?;
     let got_arms: Vec<ArmId> = sum.portfolios.iter().step_by(4).map(|p| p.arm).collect();
     check(

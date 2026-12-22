@@ -14,6 +14,7 @@ pub mod ablation_ledger_ops;
 pub mod ablation_live_matrix;
 pub mod ablation_manual_cmd;
 pub mod ablation_manual_parse;
+pub mod ablation_manual_reserve;
 pub mod ablation_manual_state;
 pub mod ablation_manual_vault;
 pub mod ablation_market_1m;

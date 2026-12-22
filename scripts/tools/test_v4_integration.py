@@ -594,10 +594,10 @@ class TestV4Integration(unittest.TestCase):
 
         svc_168 = contents["vortex-alfa4-168h.service"]
         for req in (
-            "44 Portfolios, 11 Vaults",
+            "56 Portfolios, 14 Vaults",
             "market_1m.jsonl",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
-            "MemoryHigh=640M",
+            "MemoryHigh=768M",
             "MemoryMax=1024M",
             "Restart=no",
             "KillMode=mixed",
@@ -612,7 +612,7 @@ class TestV4Integration(unittest.TestCase):
 
         svc_web = contents["vortex-alfa4-web.service"]
         for req in (
-            "/matrix 11x4",
+            "/matrix 14x4",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "VORTEX_WEB_PORT=8794",
             "VORTEX_VAULT_DIR=data_local/vault_v4_168h",
@@ -629,7 +629,7 @@ class TestV4Integration(unittest.TestCase):
 
         svc_tg = contents["vortex-alfa4-tg.service"]
         for req in (
-            "11 Vaults",
+            "14 Vaults",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env",
             "MemoryHigh=96M",
@@ -666,8 +666,8 @@ class TestV4Integration(unittest.TestCase):
         inst_sh = contents["install_v4_tokio.sh"]
         for req in (
             "sniper-tokio-4",
-            "44 Portfolios",
-            "11 Vaults",
+            "56 Portfolios",
+            "14 Vaults",
             "market_1m.jsonl",
             "/matrix",
             "vortex-alfa4-168h.service",
@@ -709,7 +709,7 @@ class TestV4Integration(unittest.TestCase):
 
         run_web = contents["run_v4_web.sh"]
         self.assertIn("8794", run_web)
-        self.assertIn("44 Portfolios", run_web)
+        self.assertIn("56 Portfolios", run_web)
         self.assertIn("data_local/vault_v4_168h", run_web)
         self.assertIn("--vault-dir", run_web)
         self.assertIn("--manual-cmd-dir", run_web)
@@ -911,16 +911,16 @@ class TestV4Integration(unittest.TestCase):
             self.assertEqual(summary["malformed_lines"], 0)
             self.assertEqual(summary["specs_loaded"], 24)
             self.assertEqual(summary["m_cum_ref"], M_CUM_V4)
-            self.assertEqual(M_CUM_V4, 339)
+            self.assertEqual(M_CUM_V4, 342)
             self.assertEqual(summary["global_max_abs_drift_e8"], 0)
 
             ports = summary["portfolios"]
-            self.assertEqual(len(ports), 44)
+            self.assertEqual(len(ports), 56)
             expected_arms = {arm for arm, *_ in V4_ARMS}
             expected_tiers = {"Tier100", "Tier200", "Tier1000", "Tier2000"}
             self.assertEqual({p["arm"] for p in ports}, expected_arms)
             self.assertEqual({p["tier"] for p in ports}, expected_tiers)
-            self.assertEqual(len(CAUSAL_DIFF_SPECS), 19)
+            self.assertEqual(len(CAUSAL_DIFF_SPECS), 25)
             for dk, *_ in CAUSAL_DIFF_SPECS:
                 self.assertIn(dk, summary)
                 self.assertEqual(len(summary[dk]), 4, msg=f"expected 4 tiers in {dk}")
@@ -933,7 +933,7 @@ class TestV4Integration(unittest.TestCase):
             self.assertTrue(market_p.is_file())
             sum_all = json.loads(sum_all_p.read_text(encoding="utf-8"))
             self.assertEqual(sum_all["global_max_abs_drift_e8"], 0)
-            self.assertEqual(len(sum_all["arm_vaults"]), 11)
+            self.assertEqual(len(sum_all["arm_vaults"]), 14)
 
             mkt_rows = [json.loads(ln) for ln in market_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
             self.assertGreater(len(mkt_rows), 0, msg="expected non-empty root market_1m.jsonl")

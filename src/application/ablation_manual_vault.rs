@@ -4,9 +4,8 @@ use crate::application::ablation_forensics::ForensicTracker;
 use crate::application::ablation_hooks::ClosedTradeBundle;
 use crate::application::ablation_io::flush_writers;
 use crate::application::ablation_ledger::PortfolioLedger;
-use crate::application::ablation_manual_state::{
-    ManualCommandAckRecord, ManualCommandRejectedRecord, MANUAL_COOLDOWN_NS,
-};
+use crate::application::ablation_manual_reserve::{ManualAckEvent, ManualRejectEvent};
+use crate::application::ablation_manual_state::{ManualCommandAckRecord, MANUAL_COOLDOWN_NS};
 use crate::application::ablation_metrics::{AblationPulse, RingQuantileBuffer};
 use crate::application::ablation_pruning::PruningTracker;
 use crate::application::ablation_telemetry::LedgerClose;
@@ -21,7 +20,7 @@ impl AblationVaultHub {
     pub fn on_manual_command_ack(
         &mut self,
         ai: usize,
-        rec: ManualCommandAckRecord,
+        rec: ManualAckEvent,
     ) -> Result<(), DomainError> {
         let ts = rec.ts_ns;
         self.log_ev(
@@ -36,7 +35,7 @@ impl AblationVaultHub {
     pub fn on_manual_command_rejected(
         &mut self,
         ai: usize,
-        rec: ManualCommandRejectedRecord,
+        rec: ManualRejectEvent,
     ) -> Result<(), DomainError> {
         let ts = rec.ts_ns;
         let ev = VaultEventRecord::ManualCommandRejected(rec);
@@ -73,8 +72,7 @@ fn write_pulse_state(
         rid,
         (pulse_seq, pulse.ts_ns),
         (pulse.events_processed, dr),
-        &pulse.snapshots,
-        &pulse.open_positions,
+        (&pulse.snapshots, &pulse.open_positions),
     )
 }
 
@@ -97,6 +95,36 @@ pub(crate) fn finalize_manual_bundle(
         .saturating_sub(ledger.initial_wallet_e8)
         .max(0);
     b
+}
+
+pub(crate) fn ack_pos_ev(
+    ts_ns: i64,
+    arm: ArmId,
+    tier: CapitalTier,
+    cmd_id: String,
+    pos: (String, Side, Option<u64>),
+    res: (i64, i128, i128, i128),
+) -> ManualAckEvent {
+    ManualAckEvent::from_ack(
+        ack_pos(ts_ns, arm, tier, cmd_id, pos, (res.0, res.1)),
+        res.2,
+        res.3,
+    )
+}
+
+pub(crate) fn ack_cyc_ev(
+    ts_ns: i64,
+    arm: ArmId,
+    tier: CapitalTier,
+    cmd_id: String,
+    cyc: (usize, i128, u64),
+    reserve_after_e8: i128,
+) -> ManualAckEvent {
+    ManualAckEvent::from_ack(
+        ack_cycle(ts_ns, arm, tier, cmd_id, cyc),
+        0,
+        reserve_after_e8,
+    )
 }
 
 pub(crate) fn ack_pos(

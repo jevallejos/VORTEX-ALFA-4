@@ -66,6 +66,18 @@ pub struct AblationSummary {
     pub m4_manual_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
     #[serde(default)]
     pub m4_manual_minus_m4_fortress_v3: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m3_t01_minus_m3_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m3_t01_minus_m3_v3: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m5_heavy_t01_minus_m5_heavy_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m5_heavy_t01_minus_m5_heavy_v3: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m4_t01_minus_m4_ref: Vec<(CapitalTier, DifferentialMetrics)>,
+    #[serde(default)]
+    pub m4_t01_minus_m4_v3: Vec<(CapitalTier, DifferentialMetrics)>,
 }
 
 #[must_use]
@@ -99,7 +111,7 @@ pub fn diff_pair(
     out
 }
 
-/// Builds the terminal [`AblationSummary`] with 19 cross-arm differential metrics.
+/// Builds the terminal [`AblationSummary`] with 25 cross-arm differential metrics.
 /// `counters` is `(events_total, specs_loaded, counts, malformed_lines)`.
 #[must_use]
 pub fn build_ablation_summary(
@@ -143,6 +155,12 @@ pub fn build_ablation_summary(
         m4_v4_minus_m4_ref: df(ArmId::M4TargetV4, ArmId::M4Ref),
         m4_manual_minus_m4_ref: df(ArmId::M4Manual, ArmId::M4Ref),
         m4_manual_minus_m4_fortress_v3: df(ArmId::M4Manual, ArmId::M4FortressV3),
+        m3_t01_minus_m3_ref: df(ArmId::M3Target01, ArmId::M3Ref),
+        m3_t01_minus_m3_v3: df(ArmId::M3Target01, ArmId::M3TargetV3),
+        m5_heavy_t01_minus_m5_heavy_ref: df(ArmId::M5HeavyTarget01, ArmId::M5HeavyRef),
+        m5_heavy_t01_minus_m5_heavy_v3: df(ArmId::M5HeavyTarget01, ArmId::M5HeavyTargetV3),
+        m4_t01_minus_m4_ref: df(ArmId::M4Target01, ArmId::M4Ref),
+        m4_t01_minus_m4_v3: df(ArmId::M4Target01, ArmId::M4TargetV3),
         portfolios,
     }
 }

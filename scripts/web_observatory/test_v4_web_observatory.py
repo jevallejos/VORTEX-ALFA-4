@@ -57,7 +57,7 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
 
 def _tier_snap(arm: str, tier: str, usd: int, n_tr: int = 2) -> dict:
     w0 = usd * E8
-    vl = (25 * E8) if "Ref" not in arm else 0
+    vl = (25 * E8) if ("Ref" not in arm and "Target01" not in arm) else 0
     net = 12 * E8
     op = w0 + net
     eq = op + vl
@@ -71,7 +71,7 @@ def _tier_snap(arm: str, tier: str, usd: int, n_tr: int = 2) -> dict:
         "mae_p95_bps": 4.2, "mae_p99_bps": 5.5, "hold_median_secs": 30.0, "hold_p95_secs": 90.0,
         "markout_1s_bps": 0.4, "markout_5s_bps": 0.8, "markout_15s_bps": 1.2,
         "veto_breakdown": {
-            "oracle": 1, "hawkes": 0, "friction": 0, "vol_cap": 2 if "Ref" not in arm else 0,
+            "oracle": 1, "hawkes": 0, "friction": 0, "vol_cap": 2 if ("Ref" not in arm and "Target01" not in arm) else 0,
             "storm_shield": 1 if ("Fortress" in arm or arm in ("M4TargetV3", "M4TargetV4", "M4Manual")) else 0,
             "dir_drift": 1 if arm in ("M4TargetV3", "M4TargetV4", "M4Manual") else 0,
             "btc_guard": 0, "slot_cap": 0, "imbalance_penalty": 0,
@@ -80,10 +80,10 @@ def _tier_snap(arm: str, tier: str, usd: int, n_tr: int = 2) -> dict:
             {
                 "variant": "TargetMtmAll", "cycle_state": "TARGET_ARMED", "cycle_elapsed_h": 4.0,
                 "cycle_op_gain_e8": 5 * E8, "liq_debt_e8": 0, "debt_paid_e8": 0,
-                "target_bps": 300 if arm == "M4TargetV4" and tier in ("Tier100", "Tier200") else 100,
+                "target_bps": (10 if tier in ("Tier100", "Tier200") else 7) if "Target01" in arm else (300 if arm == "M4TargetV4" and tier in ("Tier100", "Tier200") else 100),
                 "cycle_start_w_op_e8": w0, "realizable_equity_e8": op, "g_min_e8": (usd // 100) * E8,
                 "red_positions_count": 0, "babies_spared": 0, "red_close_cost_e8": 0,
-                "ratio_pct": 0.0, "theta_pct": 3.0 if arm == "M4TargetV4" and tier in ("Tier100", "Tier200") else 1.0,
+                "ratio_pct": 0.0, "theta_pct": (0.10 if tier in ("Tier100", "Tier200") else 0.07) if "Target01" in arm else (3.0 if arm == "M4TargetV4" and tier in ("Tier100", "Tier200") else 1.0),
                 "cycles_completed": 1, "limbo_hours": 0.0, "vault_locked_e8": vl, "w_op_e8": op,
             } if "Target" in arm else {
                 "variant": "Manual" if "Manual" in arm else "V2",
@@ -178,7 +178,7 @@ def _build_v43_vault(vault_dir: Path, *, trades_per_arm: int = 3, mkt_pulses: in
         asum = {
             "arm": arm, "max_abs_drift_e8": 0,
             "storm_shield_vetoes": 1 if ("Fortress" in arm or arm in ("M4TargetV3", "M4TargetV4", "M4Manual")) else 0,
-            "vol_cap_vetoes": 2 if "Ref" not in arm else 0,
+            "vol_cap_vetoes": 2 if ("Ref" not in arm and "Target01" not in arm) else 0,
             "dir_drift_vetoes": 1 if arm in ("M4TargetV3", "M4TargetV4", "M4Manual") else 0,
             "tiers": [s for s in snaps if s["arm"] == arm],
         }
@@ -222,7 +222,7 @@ class TestWebObservatoryV43(unittest.TestCase):
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
         return f"http://127.0.0.1:{srv.server_address[1]}", store
 
-    def test_v43_endpoints_11x4_matrix_and_purged_http_400(self) -> None:
+    def test_v43_endpoints_14x4_matrix_and_purged_http_400(self) -> None:
         with tempfile.TemporaryDirectory(prefix="va43_web_") as tmp:
             vdir = Path(tmp)
             _build_v43_vault(vdir)
@@ -234,15 +234,15 @@ class TestWebObservatoryV43(unittest.TestCase):
 
             status = json.loads(_http_get(base, "/api/status")[2])
             self.assertEqual(status["m_cum_ref"], M_CUM_V4)
-            self.assertEqual(M_CUM_V4, 339)
+            self.assertEqual(M_CUM_V4, 342)
             self.assertAlmostEqual(float(status["t_crit_ref"]), T_CRIT_V4, places=6)
-            self.assertAlmostEqual(T_CRIT_V4, 4.1773, places=4)
+            self.assertAlmostEqual(T_CRIT_V4, 4.1793, places=4)
             self.assertEqual(status["active_arms"], [a for a, *_ in V4_ARMS])
-            self.assertEqual(len(status["active_arms"]), 11)
-            self.assertEqual(len(status["portfolios"]), 44)
-            self.assertEqual(len(CAUSAL_DIFF_SPECS), 19)
+            self.assertEqual(len(status["active_arms"]), 14)
+            self.assertEqual(len(status["portfolios"]), 56)
+            self.assertEqual(len(CAUSAL_DIFF_SPECS), 25)
             self.assertEqual(len(status["differentials"]), len(CAUSAL_DIFF_SPECS) * 4)
-            self.assertEqual(sum(1 for p in status["portfolios"] if p.get("is_target")), 16)
+            self.assertEqual(sum(1 for p in status["portfolios"] if p.get("is_target")), 28)
             self.assertEqual(sum(1 for p in status["portfolios"] if p.get("is_manual")), 4)
             self.assertEqual(sum(1 for p in status["portfolios"] if p.get("uses_dir_drift")), 12)
 
@@ -277,29 +277,29 @@ class TestWebObservatoryV43(unittest.TestCase):
 
             status = json.loads(_http_get(base, "/api/status")[2])
             bg = status["bg01_1t"]
-            self.assertEqual(bg["total"], 22)
-            self.assertEqual(bg["plus_b"], 11)
-            self.assertEqual(bg["minus_a"], 11)
+            self.assertEqual(bg["total"], 28)
+            self.assertEqual(bg["plus_b"], 14)
+            self.assertEqual(bg["minus_a"], 14)
             self.assertEqual(set(bg["by_arm"].keys()), {a for a, *_ in V4_ARMS})
             bg04 = bg["bg04"]
-            self.assertEqual(bg04["tp_p4_hit"]["count"], 22)
-            self.assertEqual(bg04["tp_p8_hit"]["count"], 11)
+            self.assertEqual(bg04["tp_p4_hit"]["count"], 28)
+            self.assertEqual(bg04["tp_p8_hit"]["count"], 14)
             self.assertEqual(bg04["tp_p12_hit"]["count"], 0)
-            self.assertEqual(bg04["run_5_15_hit"]["count"], 11)
+            self.assertEqual(bg04["run_5_15_hit"]["count"], 14)
             self.assertEqual(bg04["run_8_15_hit"]["count"], 0)
-            self.assertEqual(bg04["run_10_15_hit"]["count"], 11)
+            self.assertEqual(bg04["run_10_15_hit"]["count"], 14)
             bg06 = bg["bg06"]
-            self.assertEqual(bg06["stop10_hit_count"], 11)
+            self.assertEqual(bg06["stop10_hit_count"], 14)
             self.assertAlmostEqual(float(bg06["stop10_hit_spread_bps_avg"]), 6.25, places=3)
             self.assertAlmostEqual(float(bg06["stop10_hit_same_l5_e8_avg"]), float(888 * E8), places=1)
             self.assertAlmostEqual(float(bg06["exit_queue_wait_ms_avg"]), 450.0, places=2)
 
             audit_txt = _http_get(base, "/api/audit?format=text")[2].decode("utf-8")
-            self.assertIn("BG01_1T[ALL]: n=22", audit_txt)
+            self.assertIn("BG01_1T[ALL]: n=28", audit_txt)
             for arm, *_ in V4_ARMS:
                 self.assertIn(f"BG01_1T[{arm}]: n=2", audit_txt)
-            self.assertIn("BG04(p4=22/100.0% p8=11/50.0% p12=0/0.0% r5=11/50.0% r8=0/0.0% r10=11/50.0%)", audit_txt)
-            self.assertIn("BG06(stop10=11,spread=6.25bp,same_l5_e8=88800000000,exit_qwait=450.0ms)", audit_txt)
+            self.assertIn("BG04(p4=28/100.0% p8=14/50.0% p12=0/0.0% r5=14/50.0% r8=0/0.0% r10=14/50.0%)", audit_txt)
+            self.assertIn("BG06(stop10=14,spread=6.25bp,same_l5_e8=88800000000,exit_qwait=450.0ms)", audit_txt)
 
             tr_res = json.loads(_http_get(
                 base, "/api/vault/M3CycleV2/trades?tier=Tier100&side=Long&sort_by=queue_wait_ms&sort_dir=asc"

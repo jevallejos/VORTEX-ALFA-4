@@ -292,11 +292,17 @@ def _assert_anti_double_count(status_payload: dict[str, Any]) -> None:
         op_e8 = int(p["op_wallet_e8"])
         up_e8 = int(p["upnl_e8"])
         vl_e8 = int(p["vault_locked_e8"])
+        mr_e8 = int(p.get("manual_reserve_e8") or 0)
         eq_e8 = int(p["e_total_mtm_e8"])
-        assert eq_e8 == op_e8 + up_e8 + vl_e8, f"E_total_MTM_e8 mismatch on {p['arm']}/{p['tier']}"
+        assert eq_e8 == op_e8 + up_e8 + vl_e8 + mr_e8, f"E_total_MTM_e8 mismatch on {p['arm']}/{p['tier']}"
         diff_usd = abs(
             float(p["equity_mtm_usd"])
-            - (float(p["op_wallet_usd"]) + float(p["upnl_usd"]) + float(p["vault_locked_usd"]))
+            - (
+                float(p["op_wallet_usd"])
+                + float(p["upnl_usd"])
+                + float(p["vault_locked_usd"])
+                + float(p.get("manual_reserve_usd") or 0.0)
+            )
         )
         assert diff_usd < 1e-6, f"USD anti-double-count diff={diff_usd} on {p['arm']}/{p['tier']}"
 
@@ -332,7 +338,7 @@ def _validate_vaults(
     sum_all = json.loads(sum_all_path.read_text(encoding="utf-8"))
     assert int(sum_all["global_max_abs_drift_e8"]) == 0
     arm_vaults = sum_all.get("arm_vaults") or []
-    assert len(arm_vaults) == len(V4_ARMS) == 11, f"expected 11 arm_vaults, got {len(arm_vaults)}"
+    assert len(arm_vaults) == len(V4_ARMS) == 14, f"expected 14 arm_vaults, got {len(arm_vaults)}"
 
     actual_dirs = {p.name for p in vault_dir.iterdir() if p.is_dir()}
     assert actual_dirs == EXPECTED_ARM_VAULTS, f"vault dirs mismatch: {actual_dirs}"
@@ -457,8 +463,9 @@ def _run_cert_a_target_and_exp05_e2e(bin_path: Path, syms_24: list[str]) -> dict
         )
         assert proc.returncode == 0, f"Target E2E rc={proc.returncode}: {proc.stderr}"
         summary = json.loads(sum_p.read_text(encoding="utf-8"))
-        assert int(summary["global_max_abs_drift_e8"]) == 0 and len(summary["portfolios"]) == 44
+        assert int(summary["global_max_abs_drift_e8"]) == 0 and len(summary["portfolios"]) == 56
         target_flushes = 0
+        t01_flushes = 0
         for p in summary["portfolios"]:
             cf = p.get("cycle_flush")
             if p["arm"] in ("M3TargetV3", "M5HeavyTargetV3", "M4TargetV3", "M4TargetV4"):
@@ -466,19 +473,25 @@ def _run_cert_a_target_and_exp05_e2e(bin_path: Path, syms_24: list[str]) -> dict
                 assert int(cf["cycles_completed"]) == 1, f"{p['arm']}/{p['tier']}: expected 1 Target flush, got {cf}"
                 assert int(p["active_slots"]) == 0 and int(cf["vault_locked_e8"]) > 0
                 target_flushes += 1
+            elif p["arm"] in ("M3Target01", "M5HeavyTarget01", "M4Target01"):
+                assert cf is not None and cf["variant"] == "TargetMtmAll"
+                assert int(cf["cycles_completed"]) == 1, f"{p['arm']}/{p['tier']}: expected 1 Target01 flush, got {cf}"
+                assert int(p["active_slots"]) == 0 and int(cf["vault_locked_e8"]) == 0, f"{p['arm']}/{p['tier']}: Target01 VaultLocked must be 0"
+                assert int(p["wallet_e8"]) > 0
+                t01_flushes += 1
             elif p["arm"] == "M4Manual":
                 assert cf is not None and cf["variant"] == "Manual"
                 assert int(cf["cycles_completed"]) == 0, f"M4Manual must NEVER auto-Target-flush: {cf}"
-        assert target_flushes == 16, f"expected 16 TargetMtmAll portfolios flushed, got {target_flushes}"
-        for vdir in ("M3_TargetV3", "M5_Heavy_TargetV3", "M4_TargetV3", "M4_TargetV4"):
+        assert target_flushes == 16 and t01_flushes == 12, f"expected 16+12 TargetMtmAll portfolios flushed, got {target_flushes}+{t01_flushes}"
+        for vdir in ("M3_TargetV3", "M3_Target01", "M5_Heavy_TargetV3", "M5_Heavy_Target01", "M4_TargetV3", "M4_TargetV4", "M4_Target01"):
             trs = [json.loads(ln) for ln in (vault_d / vdir / "trades.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
             ct_trs = [tr for tr in trs if tr["exit_reason"] == "CycleTargetFlush"]
             assert len(ct_trs) == 4 and all(int(tr["exit_queue_wait_ms"]) == 0 and int(tr["drift_e8"]) == 0 for tr in ct_trs), f"{vdir}: CycleTargetFlush mismatch"
-        return {"target_mtm_flushes": target_flushes}
+        return {"target_mtm_flushes": target_flushes, "target01_flushes": t01_flushes}
 
 
 def _run_cert_a_offline_e2e() -> dict[str, Any]:
-    """Run synthetic 24-symbol V4.3 E2E verifying 11x4=44 matrix, M_cum=339, BG-01/04/05/06, TargetMtmAll, and tracemalloc < 25 MiB."""
+    """Run synthetic 24-symbol V4.3 E2E verifying 14x4=56 matrix, M_cum=342, BG-01/04/05/06, TargetMtmAll, and tracemalloc < 25 MiB."""
     bin_path = _release_binary()
     syms_24 = list(feeder.resolve_symbols("v43"))
     assert len(syms_24) == 24 and set(syms_24) == {"BTCUSDT"} | set(feeder.V43_OPERABLE_SYMBOLS)
@@ -512,9 +525,9 @@ def _run_cert_a_offline_e2e() -> dict[str, Any]:
         )
         assert proc.returncode == 0, f"Cert A offline run failed rc={proc.returncode}: {proc.stderr}"
         summary = json.loads(sum_p.read_text(encoding="utf-8"))
-        assert int(summary["specs_loaded"]) == 24 and int(summary["m_cum_ref"]) == 339
-        assert int(summary["global_max_abs_drift_e8"]) == 0 and len(summary["portfolios"]) == 44
-        assert len(CAUSAL_DIFF_SPECS) == 19
+        assert int(summary["specs_loaded"]) == 24 and int(summary["m_cum_ref"]) == 342
+        assert int(summary["global_max_abs_drift_e8"]) == 0 and len(summary["portfolios"]) == 56
+        assert len(CAUSAL_DIFF_SPECS) == 25
         for dk, *_ in CAUSAL_DIFF_SPECS:
             assert dk in summary and len(summary[dk]) == 4, f"missing causal diff {dk}"
         v_rep = _validate_vaults(
@@ -535,13 +548,13 @@ def _run_cert_a_offline_e2e() -> dict[str, Any]:
             tracemalloc.stop()
         peak_mib = round(peak / (1024.0 * 1024.0), 3)
         assert peak < 25 * 1024 * 1024, f"Web Observatory tracemalloc peak {peak_mib} MiB >= 25 MiB"
-        return {"portfolios": 44, "m_cum_ref": 339, "bg01_counts": v_rep["bg01_counts"], **tgt_rep, "tracemalloc_peak_mib": peak_mib}
+        return {"portfolios": 56, "m_cum_ref": 342, "bg01_counts": v_rep["bg01_counts"], **tgt_rep, "tracemalloc_peak_mib": peak_mib}
 
 
 def run_cert_a() -> dict[str, Any]:
     """Cert A: Static V3/V4.0/M1/CycleV1 purge audit, line-count caps, 4 Leyes D, and offline BG E2E."""
-    assert M_CUM_V4 == 339, f"expected M_CUM_V4=339, got {M_CUM_V4}"
-    assert abs(T_CRIT_V4 - 4.1773) < 1e-6, f"expected T_CRIT_V4=4.1773, got {T_CRIT_V4}"
+    assert M_CUM_V4 == 342, f"expected M_CUM_V4=342, got {M_CUM_V4}"
+    assert abs(T_CRIT_V4 - 4.1793) < 1e-6, f"expected T_CRIT_V4=4.1793, got {T_CRIT_V4}"
 
     patterns = _v3_patterns()
     v3_hits: list[str] = []
@@ -796,9 +809,9 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
         summary = json.loads(sum_json.read_text(encoding="utf-8"))
         assert int(summary["specs_loaded"]) == 24
         assert int(summary["malformed_lines"]) == 0
-        assert int(summary["m_cum_ref"]) == M_CUM_V4 == 339
+        assert int(summary["m_cum_ref"]) == M_CUM_V4 == 342
         assert int(summary["global_max_abs_drift_e8"]) == 0
-        assert len(summary["portfolios"]) == 44
+        assert len(summary["portfolios"]) == 56
         v_check = _validate_vaults(vault_dir, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True, require_market_pulses=True, expect_no_post_close=True)
 
         port = _find_free_port()
@@ -809,8 +822,8 @@ def run_cert_b(smoke_secs: float) -> dict[str, Any]:
                 assert code == 200, f"GET {route} returned {code}"
             status = json.loads(_http_get(base_url, "/api/status")[2])
             assert status["status"] == "FINAL_SUMMARY"
-            assert int(status["m_cum"]) == 339 and abs(float(status["t_crit"]) - 4.1773) < 1e-6
-            assert "goal_100_to_150" in status and len(status["goal_100_to_150"]["arms"]) == 11
+            assert int(status["m_cum"]) == 342 and abs(float(status["t_crit"]) - 4.1793) < 1e-6
+            assert "goal_100_to_150" in status and len(status["goal_100_to_150"]["arms"]) == 14
             assert status["feeder_health"]["events_count"] > 0
             assert status["mid_e8_coverage"]["source"] == "market_1m.jsonl"
             assert status["mid_e8_coverage"]["coverage_pct"] == 100.0
@@ -967,8 +980,8 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         assert p1.returncode == 0, f"Chaos 1 failed rc={p1.returncode}: {p1.stderr}"
         s1 = json.loads(sum_p.read_text(encoding="utf-8"))
         assert int(s1["malformed_lines"]) == len(bad_lines)
-        assert int(s1["m_cum_ref"]) == 339
-        assert len(s1["portfolios"]) == 44
+        assert int(s1["m_cum_ref"]) == 342
+        assert len(s1["portfolios"]) == 56
         assert int(s1["global_max_abs_drift_e8"]) == 0
         v1 = _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True, require_market_pulses=True, expect_no_post_close=True, require_bg01_all_arms=True)
         c1_res = {
@@ -1005,7 +1018,7 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         assert p2.returncode == 0, f"Chaos 2 failed rc={p2.returncode}: {p2.stderr}"
         s2 = json.loads(sum_p.read_text(encoding="utf-8"))
         assert int(s2["global_max_abs_drift_e8"]) == 0
-        assert len(s2["portfolios"]) == 44
+        assert len(s2["portfolios"]) == 56
         assert all(int(p["active_slots"]) == 0 for p in s2["portfolios"]), "open positions left after EOF!"
         eof_arms: Counter[str] = Counter()
         for arm, vdir, *_ in V4_ARMS:
@@ -1017,7 +1030,7 @@ def _run_chaos_1_and_2(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
                         eof_arms[arm] += 1
         assert EXPECTED_REF_ARMS.issubset(eof_arms.keys()), f"missing EOF closes on Ref arms: {eof_arms}"
         assert EXPECTED_CYCLE_ARMS.issubset(eof_arms.keys()), f"missing EOF closes on Cycle/Target/Manual arms: {eof_arms}"
-        assert len(eof_arms) == 11, f"expected 11/11 arms with EndOfStreamMtm, got {eof_arms}"
+        assert len(eof_arms) == 14, f"expected 14/14 arms with EndOfStreamMtm, got {eof_arms}"
         _validate_vaults(vault_d, expected_syms_present=True, require_feeder_status=True, check_mid_e8=True, require_market_pulses=False, expect_no_post_close=False)
         c2_res = {
             "rc": p2.returncode,
@@ -1138,8 +1151,8 @@ def _run_chaos_3_and_4(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
                 r_code, _, _ = _http_get(base_url, route)
                 assert r_code == 200, f"Chaos 3 final GET {route} returned {r_code}"
             fin = json.loads(_http_get(base_url, "/api/status")[2])
-            assert fin["status"] == "FINAL_SUMMARY" and int(fin["m_cum"]) == 339 and int(fin["global_max_abs_drift_e8"]) == 0
-            assert len(fin["portfolios"]) == 44
+            assert fin["status"] == "FINAL_SUMMARY" and int(fin["m_cum"]) == 342 and int(fin["global_max_abs_drift_e8"]) == 0
+            assert len(fin["portfolios"]) == 56
             assert int(fin["post_close_summary"]["total"]) == 0
             assert fin["mid_e8_coverage"]["source"] == "market_1m.jsonl"
             _assert_anti_double_count(fin)

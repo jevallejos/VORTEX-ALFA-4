@@ -105,21 +105,24 @@ class TestV4Telegram(unittest.TestCase):
             "M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4,M4Manual",
         )
         self.assertEqual(tg.DEFAULT_TP_TIER, "Tier200")
-        self.assertEqual(tg.M_CUM_V4, 339)
-        self.assertEqual(len(tg.V4_ARMS), 11)
+        self.assertEqual(tg.M_CUM_V4, 342)
+        self.assertEqual(len(tg.V4_ARMS), 14)
         self.assertEqual(
             [a for a, *_ in tg.V4_ARMS],
             [
                 "M3Ref",
                 "M3CycleV2",
                 "M3TargetV3",
+                "M3Target01",
                 "M5HeavyRef",
                 "M5HeavyCycleV2",
                 "M5HeavyTargetV3",
+                "M5HeavyTarget01",
                 "M4Ref",
                 "M4FortressV3",
                 "M4TargetV3",
                 "M4TargetV4",
+                "M4Target01",
                 "M4Manual",
             ],
         )
@@ -505,7 +508,7 @@ class TestV4Telegram(unittest.TestCase):
                         "arm_vaults": [],
                         "summary": {
                             "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                            "m_cum_ref": 339,
+                            "m_cum_ref": 342,
                             "events_total": 1300,
                             "global_max_abs_drift_e8": 0,
                             "portfolios": snaps,
@@ -988,9 +991,9 @@ class TestV4Telegram(unittest.TestCase):
             self.assertEqual(n3, 0)
 
     def test_include_tp_arm_all_and_none_plus_tp_tier_decoupled_from_criticals(self) -> None:
-        all_11 = {arm for arm, *_ in tg.V4_ARMS}
-        self.assertEqual(len(all_11), 11)
-        self.assertEqual(tg.parse_arm_set("ALL"), all_11)
+        all_14 = {arm for arm, *_ in tg.V4_ARMS}
+        self.assertEqual(len(all_14), 14)
+        self.assertEqual(tg.parse_arm_set("ALL"), all_14)
         self.assertEqual(tg.parse_arm_set("NONE"), set())
         args_a = tg.parse_args(["--include-tp-arm", "ALL", "--tp-tier", "Tier100"])
         args_b = tg.parse_args(["--include-tp-arms", "NONE", "--tp-tier", "Tier100"])
@@ -1001,13 +1004,16 @@ class TestV4Telegram(unittest.TestCase):
             "M3Ref": "M3R",
             "M3CycleV2": "M3V2",
             "M3TargetV3": "M3V3",
+            "M3Target01": "M3T1",
             "M5HeavyRef": "M5R",
             "M5HeavyCycleV2": "M5V2",
             "M5HeavyTargetV3": "M5V3",
+            "M5HeavyTarget01": "M5T1",
             "M4Ref": "M4R",
             "M4FortressV3": "M4F3",
             "M4TargetV3": "M4V3",
             "M4TargetV4": "M4V4",
+            "M4Target01": "M4T1",
             "M4Manual": "M4M",
         }
 
@@ -1177,12 +1183,18 @@ class TestV4Telegram(unittest.TestCase):
                 include_tp_arms=tg.parse_arm_set("ALL"),
                 tp_tier="Tier100",
             )
-            # 11 WIN (Tier100) + 11 LOSS (Tier100) + 3 criticals = 25
+            # 11 non-Target01 WIN (Tier100) + 11 non-Target01 LOSS (Tier100) + 3 criticals = 25 (3 Target01 silently suppressed)
             self.assertEqual(n, 25)
 
             trade_msgs = [m for m in sent if ("🟢 WIN |" in m or "🔴 LOSS |" in m)]
             self.assertEqual(len(trade_msgs), 22)
             for arm, short in expected_short.items():
+                if arm in tg.SILENCED_TARGET01_ARMS:
+                    self.assertFalse(
+                        any(arm in m or f"| {short} |" in m for m in sent),
+                        f"SILENCED Target01 arm {arm} leaked alert",
+                    )
+                    continue
                 self.assertTrue(
                     any(f"🟢 WIN | {short} | {arm} ($100) | EDENUSDT Short" in m for m in trade_msgs),
                     f"missing Tier100 WIN short label for {arm}",
@@ -1617,7 +1629,7 @@ class TestV4Telegram(unittest.TestCase):
                         "arm_vaults": [],
                         "summary": {
                             "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                            "m_cum_ref": 339,
+                            "m_cum_ref": 342,
                             "events_total": 9999,
                             "global_max_abs_drift_e8": 0,
                             "portfolios": snaps,
@@ -1653,7 +1665,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertLessEqual(n_eof, 4)
             eof_msg = "\n".join(sent[-n_eof:])
             self.assertIn("RESUMEN FINAL EOF", eof_msg)
-            self.assertIn("M_cum=339", eof_msg)
+            self.assertIn("M_cum=342", eof_msg)
             self.assertEqual(
                 tg.poll_once(
                     vdir,
@@ -1788,7 +1800,7 @@ class TestV4Telegram(unittest.TestCase):
                         "run_id": "v43_cli",
                         "global_max_abs_drift_e8": 0,
                         "arm_vaults": [],
-                        "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 339, "events_total": 50, "global_max_abs_drift_e8": 0, "portfolios": snaps},
+                        "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 342, "events_total": 50, "global_max_abs_drift_e8": 0, "portfolios": snaps},
                     }
                 ),
                 encoding="utf-8",
@@ -1850,7 +1862,7 @@ class TestV4Telegram(unittest.TestCase):
             )
             self.assertEqual(res_eof.returncode, 0, msg=res_eof.stderr)
             self.assertIn("RESUMEN FINAL EOF", res_eof.stdout)
-            self.assertIn("M_cum=339", res_eof.stdout)
+            self.assertIn("M_cum=342", res_eof.stdout)
             self.assertIn("dM3:", res_eof.stdout)
             self.assertIn("dM5:", res_eof.stdout)
             self.assertIn("dM4:", res_eof.stdout)

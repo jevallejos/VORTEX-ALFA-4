@@ -1109,12 +1109,12 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
 
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 339
+        summary.m_cum_ref == 342
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 44
+            && summary.portfolios.len() == 56
             && summary.global_max_abs_drift_e8 == 0,
         &format!(
-            "24-sym 11x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
+            "24-sym 14x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
             summary.m_cum_ref,
             summary.specs_loaded,
             summary.portfolios.len(),
@@ -1122,7 +1122,7 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
         ),
     )?;
 
-    // All 19 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
+    // All 25 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
     let diffs = [
         (
             "m3_v2_minus_m3_ref",
@@ -1143,6 +1143,18 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
             &summary.m3_v3_minus_m3_v2,
         ),
         (
+            "m3_t01_minus_m3_ref",
+            ArmId::M3Target01,
+            ArmId::M3Ref,
+            &summary.m3_t01_minus_m3_ref,
+        ),
+        (
+            "m3_t01_minus_m3_v3",
+            ArmId::M3Target01,
+            ArmId::M3TargetV3,
+            &summary.m3_t01_minus_m3_v3,
+        ),
+        (
             "m5_heavy_v2_minus_m5_heavy_ref",
             ArmId::M5HeavyCycleV2,
             ArmId::M5HeavyRef,
@@ -1159,6 +1171,18 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
             ArmId::M5HeavyTargetV3,
             ArmId::M5HeavyCycleV2,
             &summary.m5_heavy_v3_minus_m5_heavy_v2,
+        ),
+        (
+            "m5_heavy_t01_minus_m5_heavy_ref",
+            ArmId::M5HeavyTarget01,
+            ArmId::M5HeavyRef,
+            &summary.m5_heavy_t01_minus_m5_heavy_ref,
+        ),
+        (
+            "m5_heavy_t01_minus_m5_heavy_v3",
+            ArmId::M5HeavyTarget01,
+            ArmId::M5HeavyTargetV3,
+            &summary.m5_heavy_t01_minus_m5_heavy_v3,
         ),
         (
             "m5_heavy_v2_minus_m3_v2",
@@ -1195,6 +1219,18 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
             ArmId::M4TargetV4,
             ArmId::M4Ref,
             &summary.m4_v4_minus_m4_ref,
+        ),
+        (
+            "m4_t01_minus_m4_ref",
+            ArmId::M4Target01,
+            ArmId::M4Ref,
+            &summary.m4_t01_minus_m4_ref,
+        ),
+        (
+            "m4_t01_minus_m4_v3",
+            ArmId::M4Target01,
+            ArmId::M4TargetV3,
+            &summary.m4_t01_minus_m4_v3,
         ),
         (
             "m4_v3_minus_m4_fortress_v3",
@@ -1277,11 +1313,11 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_raw)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     check(
-        sum_all.arm_vaults.len() == 11
+        sum_all.arm_vaults.len() == 14
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 44
+            && latest.snapshots.len() == 56
             && latest.global_max_abs_drift_e8 == 0,
-        "11-vault summary_all / latest_state checks failed",
+        "14-vault summary_all / latest_state checks failed",
     )?;
 
     for arm in ArmId::ALL {
@@ -1340,8 +1376,13 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
                 let gc = i128::from(raw["g_cycle_e8"].as_i64().ok_or("gc")?);
                 let np = i128::from(raw["net_post_e8"].as_i64().ok_or("np")?);
                 let dr = i128::from(raw["drift_e8"].as_i64().ok_or("dr")?);
+                let exp_vt = if pol.target_cycle_sweeps_vault() {
+                    np / 2
+                } else {
+                    0
+                };
                 check(
-                    dr == 0 && np == gc && vt == np / 2,
+                    dr == 0 && np == gc && vt == exp_vt,
                     &format!("{vdir} CycleFlush conservation mismatch"),
                 )?;
                 cf_tiers.insert(tier_val);

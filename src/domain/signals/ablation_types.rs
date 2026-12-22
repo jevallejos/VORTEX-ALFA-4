@@ -314,6 +314,12 @@ pub struct ArmMetricsSnapshot {
     pub markout_5s_bps: f64,
     pub markout_15s_bps: f64,
     pub veto_breakdown: VetoCounts,
+    #[serde(default)]
+    pub manual_reserve_e8: i128,
+    #[serde(default)]
+    pub manual_reserve_usd: f64,
+    #[serde(default)]
+    pub manual_win_mod5: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle_flush: Option<CycleFlushTelemetry>,
 }

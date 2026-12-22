@@ -10,7 +10,7 @@ from typing import Any, Callable
 from . import (
     ARM_META, CAUSAL_DIFF_IDS, E8_F, UNIVERSES,
     arm_badge_label, compact_arm_key, format_tier_label, is_forbidden_all,
-    is_fortress_arm, is_manual_arm, is_target_arm, norm_arm_any, norm_tier_or_empty,
+    is_fortress_arm, is_manual_arm, is_target01_arm, is_target_arm, norm_arm_any, norm_tier_or_empty,
     target_bps_for, universe_for_arm, uses_dir_drift_arm, uses_storm_shield_arm,
 )
 from .vault_records import MIB, _f, _i
@@ -71,13 +71,13 @@ def collect_server_health(base_dir: Path) -> dict[str, Any]:
     }
 
 _VAULT_SENTINELS = ("trades.jsonl", "events.jsonl", "regime_1m.jsonl", "summary.json", "open_snap_15m.jsonl")
-_HIST_VAULT_DIR_RE = re.compile(r"^M\d+_(?:Heavy_)?(?:Ref|CycleV\d+|FortressV\d+|TargetV\d+)$")
-_ARM_PARTS_RE = re.compile(r"^(M\d+)(?:Heavy)?(Ref|CycleV\d+|FortressV\d+|TargetV\d+)$")
+_HIST_VAULT_DIR_RE = re.compile(r"^M\d+_(?:Heavy_)?(?:Ref|CycleV\d+|FortressV\d+|TargetV\d+|Target01|Manual)$")
+_ARM_PARTS_RE = re.compile(r"^(M\d+)(?:Heavy)?(Ref|CycleV\d+|FortressV\d+|TargetV\d+|Target01|Manual)$")
 _DIFF_ID_PAIR_RE = re.compile(r"^([a-z0-9_]+)_minus_([a-z0-9_]+)$")
 
 
 _ARM_TOKEN_RE = re.compile(
-    r"^(M\d+)(HEAVY)?(REF|R|CYCLEV\d+|V\d+|FORTRESSV\d+|F\d+|TARGETV\d+)$", re.I
+    r"^(M\d+)(HEAVY)?(REF|R|CYCLEV\d+|V\d+|FORTRESSV\d+|F\d+|TARGETV\d+|TARGET01|MANUAL)$", re.I
 )
 
 
@@ -94,6 +94,10 @@ def canon_from_token(raw: str) -> str:
         tail = m.group(3).upper()
         if tail in ("REF", "R"):
             sub = "Ref"
+        elif tail == "TARGET01":
+            sub = "Target01"
+        elif tail == "MANUAL":
+            sub = "Manual"
         elif tail.startswith("CYCLEV"):
             sub = f"CycleV{tail[6:]}"
         elif tail.startswith("V"):
@@ -128,6 +132,9 @@ def synth_arm_meta(arm: str, vdir: str = "") -> tuple[str, str, str, bool, str, 
     if sub.startswith("Fortress"):
         short = f"{fam}F{sub[9:] or '3'}"
         cyc_var = "V1+A2.4"
+    elif sub == "Target01":
+        short = f"{fam}T1"
+        cyc_var = "TargetMtmAll"
     elif sub.startswith("TargetV"):
         short = f"{fam}V{sub[7:]}"
         cyc_var = "TargetMtmAll"
@@ -154,6 +161,12 @@ def arm_badge_any(arm: str) -> str:
     _, _, _, _, _, cyc_var = synth_arm_meta(arm)
     if "Manual" in arm or cyc_var == "Manual":
         return "MANUAL"
+    if "Target01" in arm:
+        return "Target01 (+0.10%/+0.07%)"
+    if "TargetV4" in arm:
+        return "Target V4 (+3.0%/+1.0%)"
+    if "TargetV" in arm:
+        return "Target V3 (+1.0%)"
     if "Fortress" in arm:
         return "V3 Fortress"
     if cyc_var == "V2":
@@ -172,7 +185,12 @@ def is_fortress_any(arm: str) -> bool:
 
 def is_target_any(arm: str) -> bool:
     """Return True if active or historical arm uses TargetMtmAll cycle flushing."""
-    return is_target_arm(arm) if arm in ARM_META else ("TargetV" in arm)
+    return is_target_arm(arm) if arm in ARM_META else ("TargetV" in arm or "Target01" in arm)
+
+
+def is_target01_any(arm: str) -> bool:
+    """Return True if active or historical arm is a Target01 base Ref variant."""
+    return is_target01_arm(arm) if arm in ARM_META else ("Target01" in arm)
 
 
 def is_manual_any(arm: str) -> bool:
@@ -280,7 +298,21 @@ def sort_arms_canonical(present: set[str], active_order: tuple[str, ...] | list[
         m = _ARM_PARTS_RE.match(arm)
         fam = m.group(1) if m else arm[:2]
         sub = m.group(2) if m else arm
-        v_rank = 0 if sub == "Ref" else (1 if sub == "CycleV1" else (2 if sub == "CycleV2" else (3 if sub.startswith("Fortress") else (4 if sub == "TargetV3" else 5))))
+        v_rank = (
+            0 if sub == "Ref" else (
+                1 if sub == "CycleV1" else (
+                    2 if sub == "CycleV2" else (
+                        3 if sub.startswith("Fortress") else (
+                            4 if sub == "TargetV3" else (
+                                5 if sub == "TargetV4" else (
+                                    6 if sub == "Target01" else (7 if sub == "Manual" else 8)
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
         return (fam_rank.get(fam, 9), v_rank, arm)
     return sorted(present, key=_key)
 

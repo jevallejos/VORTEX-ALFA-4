@@ -249,7 +249,7 @@ impl AblationRunner {
                     }
                 }
                 if let Some(rec) = arm.check_isolated_liquidation(sym, lp, ts.0, st)? {
-                    arm.on_closed(sym, rec, ts, &mut self.closed_buf);
+                    arm.on_closed(sym, rec, ts, &mut self.closed_buf)?;
                     if arm.policy.cycle_flush_variant().is_some()
                         || arm
                             .policy

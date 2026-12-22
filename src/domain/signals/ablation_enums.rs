@@ -5,30 +5,36 @@ pub enum ArmId {
     M3Ref,
     M3CycleV2,
     M3TargetV3,
+    M3Target01,
     M5HeavyRef,
     M5HeavyCycleV2,
     M5HeavyTargetV3,
+    M5HeavyTarget01,
     M4Ref,
     M4FortressV3,
     M4TargetV3,
     M4TargetV4,
+    M4Target01,
     M4Manual,
 }
 
 impl ArmId {
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 14;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::M3Ref,
         Self::M3CycleV2,
         Self::M3TargetV3,
+        Self::M3Target01,
         Self::M5HeavyRef,
         Self::M5HeavyCycleV2,
         Self::M5HeavyTargetV3,
+        Self::M5HeavyTarget01,
         Self::M4Ref,
         Self::M4FortressV3,
         Self::M4TargetV3,
         Self::M4TargetV4,
+        Self::M4Target01,
         Self::M4Manual,
     ];
 
@@ -38,13 +44,16 @@ impl ArmId {
             "M3_REF",
             "M3_CYCLE_V2",
             "M3_TARGET_V3",
+            "M3_TARGET_01",
             "M5_HEAVY_REF",
             "M5_HEAVY_CYCLE_V2",
             "M5_HEAVY_TARGET_V3",
+            "M5_HEAVY_TARGET_01",
             "M4_REF",
             "M4_FORTRESS_V3",
             "M4_TARGET_V3",
             "M4_TARGET_V4",
+            "M4_TARGET_01",
             "M4_MANUAL",
         ][self as usize]
     }

@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::application::ablation_hooks::bbo_px;
 pub use crate::application::ablation_manual_parse::ManualCommandProcessor;
 use crate::application::ablation_manual_parse::*;
+use crate::application::ablation_manual_reserve::{
+    check_close_covered, ManualAckEvent, ManualRejectEvent,
+};
 use crate::application::ablation_manual_state::*;
-use crate::application::ablation_manual_vault::*;
+use crate::application::ablation_manual_vault::{ack_cyc_ev, ack_pos_ev, finalize_manual_bundle};
 use crate::application::ablation_runner::AblationRunner;
 use crate::application::ablation_telemetry::ClosedTradeRecord;
 use crate::application::ablation_v43_sensors::{
@@ -20,6 +22,15 @@ use crate::domain::types::Side;
 
 impl AblationRunner {
     fn emit_manual_reject(&mut self, ts_ns: i64, m: RejectMeta) -> Result<(), DomainError> {
+        self.emit_manual_reject_res(ts_ns, m, None)
+    }
+
+    fn emit_manual_reject_res(
+        &mut self,
+        ts_ns: i64,
+        m: RejectMeta,
+        reserve_bounds: Option<(i128, i128)>,
+    ) -> Result<(), DomainError> {
         if let Some(p) = self.manual_cmds.as_mut() {
             p.rejected_count = p.rejected_count.saturating_add(1);
         }
@@ -30,7 +41,7 @@ impl AblationRunner {
         let Some(v) = self.vaults.as_mut() else {
             return Ok(());
         };
-        let rec = ManualCommandRejectedRecord {
+        let base = ManualCommandRejectedRecord {
             ts_ns,
             arm,
             requested_arm: m.requested_arm,
@@ -41,14 +52,15 @@ impl AblationRunner {
             side: m.side,
             reason: m.reason.to_owned(),
         };
+        let rec = ManualRejectEvent::from_reject(
+            base,
+            reserve_bounds.map(|b| b.0),
+            reserve_bounds.map(|b| b.1),
+        );
         v.on_manual_command_rejected(ai, rec)
     }
 
-    fn emit_manual_ack(
-        &mut self,
-        ai: usize,
-        rec: ManualCommandAckRecord,
-    ) -> Result<(), DomainError> {
+    fn emit_manual_ack(&mut self, ai: usize, rec: ManualAckEvent) -> Result<(), DomainError> {
         if let Some(p) = self.manual_cmds.as_mut() {
             p.acks_count = p.acks_count.saturating_add(1);
         }
@@ -210,8 +222,17 @@ impl AblationRunner {
                 RejectMeta::for_pos(cmd_id, tier, symbol, side, "side_mismatch"),
             );
         }
+        let (exit_px_e8, net_close_taker_e8) = self.arms[full_idx]
+            .ledger
+            .position_mtm_e8(&pos, &self.books)?;
+        let avail_res = self.arms[full_idx].ledger.manual_reserve_e8();
+        let Ok(loss_e8) = check_close_covered(net_close_taker_e8, avail_res) else {
+            let req = (-net_close_taker_e8).max(0);
+            let meta =
+                RejectMeta::for_pos(cmd_id, tier, symbol, side, "insufficient_manual_reserve");
+            return self.emit_manual_reject_res(ts.0, meta, Some((req, avail_res)));
+        };
         let arm = &mut self.arms[full_idx];
-        let exit_px_e8 = bbo_px(&self.books, &pos);
         arm.fifo.cancel_all_for_symbol(&symbol, false, ts.0, ts.1);
         arm.fifo.cancel_all_for_symbol(&symbol, true, ts.0, ts.1);
         let rsn = ExitReason::ManualPositionClose;
@@ -221,16 +242,19 @@ impl AblationRunner {
         else {
             return Ok(());
         };
+        let reimbursed_e8 = arm.ledger.reimburse_manual_close_loss(loss_e8)?;
+        rec.record.wallet_after_e8 = arm.ledger.wallet_e8;
+        rec.record.drift_e8 = arm.ledger.drift_e8()?;
         let net_e8 = rec.net_pnl_e8;
         rec.record.exit_snap =
             capture_exit_micro_snap(self.sig_eng.symbol_state(&symbol), rec.record.side, ts.0);
         rec.record.exit_queue_wait_ms = resolve_exit_queue_wait_ms(rsn, true, 0);
         self.closed_buf.clear();
-        arm.on_closed(&symbol, rec, ts, &mut self.closed_buf);
+        arm.on_closed(&symbol, rec, ts, &mut self.closed_buf)?;
         if let Some(si) = self.spec_reg.index_of(&symbol) {
             arm.manual_cooldown.arm_side(si, side, ts.0);
         }
-        let arm_id = arm.policy.spec().id;
+        let (arm_id, res_after) = (arm.policy.spec().id, arm.ledger.manual_reserve_e8());
         Self::log_closed(
             &mut self.vaults,
             &self.spec_reg,
@@ -239,24 +263,23 @@ impl AblationRunner {
             None,
             on_trade,
         )?;
+        let books = &self.books;
         sweep_arm_and_log(
             self.vaults.as_mut(),
             &mut self.arms[full_idx],
             arm_idx,
-            &self.books,
+            books,
             ts.0,
         )?;
-        self.emit_manual_ack(
-            arm_idx,
-            ack_pos(
-                ts.0,
-                arm_id,
-                tier,
-                cmd_id,
-                (symbol, side, trade_id),
-                (exit_px_e8, net_e8),
-            ),
-        )
+        let ack = ack_pos_ev(
+            ts.0,
+            arm_id,
+            tier,
+            cmd_id,
+            (symbol, side, trade_id),
+            (exit_px_e8, net_e8, reimbursed_e8, res_after),
+        );
+        self.emit_manual_ack(arm_idx, ack)
     }
 
     fn exec_manual_cycle_flush<F>(
@@ -295,7 +318,7 @@ impl AblationRunner {
         }
         arm.green_tp.clear();
         arm.taker_sent.clear();
-        let arm_id = arm.policy.spec().id;
+        let (arm_id, res_after) = (arm.policy.spec().id, arm.ledger.manual_reserve_e8());
         Self::log_closed(
             &mut self.vaults,
             &self.spec_reg,
@@ -307,15 +330,14 @@ impl AblationRunner {
         if let Some(v) = self.vaults.as_mut() {
             v.on_cycle_flush(arm_idx, tier, &cf_ev)?;
         }
-        self.emit_manual_ack(
-            arm_idx,
-            ack_cycle(
-                ts.0,
-                arm_id,
-                tier,
-                cmd_id,
-                (cf_ev.reds_closed, cf_ev.net_post_e8, cf_ev.cycle_num),
-            ),
-        )
+        let ack = ack_cyc_ev(
+            ts.0,
+            arm_id,
+            tier,
+            cmd_id,
+            (cf_ev.reds_closed, cf_ev.net_post_e8, cf_ev.cycle_num),
+            res_after,
+        );
+        self.emit_manual_ack(arm_idx, ack)
     }
 }

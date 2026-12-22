@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::application::ablation_hooks::{bbo_px, gross_e8};
 use crate::application::ablation_ledger::{c_add, c_sub, OpenPosition, PortfolioLedger, Res};
-use crate::domain::signals::ablation_types::{CLIP_DEN, CLIP_NUM};
+use crate::domain::signals::ablation_types::{ArmId, CLIP_DEN, CLIP_NUM};
 use crate::domain::treasury::{TreasurySnapshot, TreasuryState, TreasurySweepEvent};
 use crate::domain::types::Side;
 
@@ -16,8 +16,53 @@ impl PortfolioLedger {
         self.treasury
             .map_or(self.cycle_meta.vault_locked_e8, |t| t.vault_locked_e8)
     }
+    pub fn manual_reserve_e8(&self) -> i128 {
+        self.manual_reserve.manual_reserve_e8
+    }
+    pub fn manual_win_mod5(&self) -> u8 {
+        self.manual_reserve.win_mod5()
+    }
     pub fn total_wallet_e8(&self) -> Res<i128> {
-        c_add(self.wallet_e8, self.vault_locked_e8(), "tot_w")
+        let wv = c_add(self.wallet_e8, self.vault_locked_e8(), "tot_w")?;
+        c_add(wv, self.manual_reserve_e8(), "tot_w_mr")
+    }
+    pub fn apply_manual_reserve_win(&mut self, net_pnl_e8: i128) -> Res<i128> {
+        if self.arm != ArmId::M4Manual || net_pnl_e8 <= 0 {
+            return Ok(0);
+        }
+        let mr = &mut self.manual_reserve;
+        mr.manual_win_count = mr.manual_win_count.saturating_add(1);
+        if !mr.manual_win_count.is_multiple_of(5) {
+            return Ok(0);
+        }
+        let dep = net_pnl_e8.min(self.wallet_e8.max(0));
+        if dep <= 0 {
+            return Ok(0);
+        }
+        self.wallet_e8 = c_sub(self.wallet_e8, dep, "mr_dep_w")?;
+        let mr = &mut self.manual_reserve;
+        mr.manual_reserve_e8 = c_add(mr.manual_reserve_e8, dep, "mr_dep_r")?;
+        mr.manual_reserve_deposits_e8 = c_add(mr.manual_reserve_deposits_e8, dep, "mr_dep_tot")?;
+        self.update_max_drift()?;
+        Ok(dep)
+    }
+    pub fn reimburse_manual_close_loss(&mut self, loss_e8: i128) -> Res<i128> {
+        if self.arm != ArmId::M4Manual || loss_e8 <= 0 {
+            return Ok(0);
+        }
+        if loss_e8 > self.manual_reserve.manual_reserve_e8 {
+            return Err(crate::domain::error::DomainError::InvalidStatParam(
+                "insufficient_manual_reserve",
+            ));
+        }
+        self.manual_reserve.manual_reserve_e8 =
+            c_sub(self.manual_reserve.manual_reserve_e8, loss_e8, "mr_use_r")?;
+        self.wallet_e8 = c_add(self.wallet_e8, loss_e8, "mr_use_w")?;
+        let mr = &mut self.manual_reserve;
+        mr.manual_reserve_used_e8 = c_add(mr.manual_reserve_used_e8, loss_e8, "mr_use_tot")?;
+        mr.manual_reserve_reimbursements = mr.manual_reserve_reimbursements.saturating_add(1);
+        self.update_max_drift()?;
+        Ok(loss_e8)
     }
     pub fn realized_net_e8(&self) -> Res<i128> {
         let g_f = c_sub(self.cumulative_gross_pnl_e8, self.cumulative_fees_e8, "rn1")?;

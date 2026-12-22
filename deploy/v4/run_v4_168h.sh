@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4, Fortress V3 & M4Manual Runner (24 Symbols, 11 Arms x 4 Tiers = 44 Portfolios, 11 Vaults + market_1m.jsonl, single-shot)
+# VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual Runner (24 Symbols, 14 Arms x 4 Tiers = 56 Portfolios, 14 Vaults + market_1m.jsonl, single-shot)
 
 MAX_SECS="${VORTEX_MAX_SECS:-604800}"
 HEALTH_SECS="${VORTEX_HEALTH_SECS:-60}"

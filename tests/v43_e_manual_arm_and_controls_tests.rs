@@ -38,7 +38,7 @@ const MS: i64 = 1_000_000;
 const _: () = assert!(size_of::<ManualCycleState>() == 128);
 const _: () = assert!(size_of::<ManualCooldownTable>() == 1024);
 const _: () = assert!(size_of::<ManualCmdDedupRing>() == 2088);
-const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 225_280);
+const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 286_720);
 const _: () = assert!(MANUAL_COOLDOWN_NS == 1_800_000_000_000);
 const _: () = assert!(MANUAL_POLL_INTERVAL_NS == 1_000_000_000);
 
@@ -276,34 +276,37 @@ fn read_vault_trades(
 }
 
 #[test]
-fn test_1_matrix_11x4_24_syms_mcum339_tcrit41773_19_diffs_zero_drift() -> TestResult {
+fn test_1_matrix_14x4_24_syms_mcum342_tcrit41793_25_diffs_zero_drift() -> TestResult {
     let reg = active_arm_registry();
     check(
-        ArmId::COUNT == 11 && ArmId::ALL.len() == 11 && ACTIVE_ARMS.len() == 11 && reg.len() == 11,
-        "canonical matrix must expose exactly 11 arms",
+        ArmId::COUNT == 14 && ArmId::ALL.len() == 14 && ACTIVE_ARMS.len() == 14 && reg.len() == 14,
+        "canonical matrix must expose exactly 14 arms",
     )?;
     let expected_order = [
         ArmId::M3Ref,
         ArmId::M3CycleV2,
         ArmId::M3TargetV3,
+        ArmId::M3Target01,
         ArmId::M5HeavyRef,
         ArmId::M5HeavyCycleV2,
         ArmId::M5HeavyTargetV3,
+        ArmId::M5HeavyTarget01,
         ArmId::M4Ref,
         ArmId::M4FortressV3,
         ArmId::M4TargetV3,
         ArmId::M4TargetV4,
+        ArmId::M4Target01,
         ArmId::M4Manual,
     ];
     check(
         ArmId::ALL == expected_order,
         "canonical M3->M5->M4 order mismatch",
     )?;
-    check(M_CUM_REF == 339, "M_CUM_REF must equal 339")?;
+    check(M_CUM_REF == 342, "M_CUM_REF must equal 342")?;
     let tc = t_crit_holm(M_CUM_REF)?;
     check(
-        (tc - 4.1773).abs() < 0.0002,
-        &format!("t_crit_holm(339) mismatch: {tc}"),
+        (tc - 4.1793).abs() < 0.0002,
+        &format!("t_crit_holm(342) mismatch: {tc}"),
     )?;
 
     let union = all_v43_tradeable_union();
@@ -318,7 +321,7 @@ fn test_1_matrix_11x4_24_syms_mcum339_tcrit41773_19_diffs_zero_drift() -> TestRe
         "universe/tier dimensions mismatch",
     )?;
 
-    let dir = TempDirGuard::new("matrix_11x4")?;
+    let dir = TempDirGuard::new("matrix_14x4")?;
     let mut run = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);
     run.enable_vaults(&dir.0)?;
     seed_24_specs_and_books(&mut run, 100)?;
@@ -327,27 +330,33 @@ fn test_1_matrix_11x4_24_syms_mcum339_tcrit41773_19_diffs_zero_drift() -> TestRe
     let sum_all: VaultSummaryAll =
         serde_json::from_str(&fs::read_to_string(dir.0.join("summary_all.json"))?)?;
     check(
-        summary.m_cum_ref == 339
+        summary.m_cum_ref == 342
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 44
-            && sum_all.arm_vaults.len() == 11
+            && summary.portfolios.len() == 56
+            && sum_all.arm_vaults.len() == 14
             && summary.global_max_abs_drift_e8 == 0
             && sum_all.global_max_abs_drift_e8 == 0,
-        "11x4=44 / M_CUM_REF=339 / 11 vaults / zero drift mismatch",
+        "14x4=56 / M_CUM_REF=342 / 14 vaults / zero drift mismatch",
     )?;
     let diff_lens = [
         summary.m3_v2_minus_m3_ref.len(),
         summary.m3_v3_minus_m3_ref.len(),
         summary.m3_v3_minus_m3_v2.len(),
+        summary.m3_t01_minus_m3_ref.len(),
+        summary.m3_t01_minus_m3_v3.len(),
         summary.m5_heavy_v2_minus_m5_heavy_ref.len(),
         summary.m5_heavy_v3_minus_m5_heavy_ref.len(),
         summary.m5_heavy_v3_minus_m5_heavy_v2.len(),
+        summary.m5_heavy_t01_minus_m5_heavy_ref.len(),
+        summary.m5_heavy_t01_minus_m5_heavy_v3.len(),
         summary.m5_heavy_v2_minus_m3_v2.len(),
         summary.m5_heavy_v3_minus_m3_v3.len(),
         summary.m5_heavy_ref_minus_m3_ref.len(),
         summary.m4_fortress_v3_minus_m4_ref.len(),
         summary.m4_v3_minus_m4_ref.len(),
         summary.m4_v4_minus_m4_ref.len(),
+        summary.m4_t01_minus_m4_ref.len(),
+        summary.m4_t01_minus_m4_v3.len(),
         summary.m4_v3_minus_m4_fortress_v3.len(),
         summary.m4_v4_minus_m4_fortress_v3.len(),
         summary.m4_v4_minus_m4_v3.len(),
@@ -357,8 +366,8 @@ fn test_1_matrix_11x4_24_syms_mcum339_tcrit41773_19_diffs_zero_drift() -> TestRe
         summary.m4_fortress_v3_minus_m3_v2.len(),
     ];
     check(
-        diff_lens.len() == 19 && diff_lens.iter().all(|&n| n == 4),
-        "all 19 causal diffs (76 tuples) must populate",
+        diff_lens.len() == 25 && diff_lens.iter().all(|&n| n == 4),
+        "all 25 causal diffs (100 tuples) must populate",
     )?;
     let raw_sum = fs::read_to_string(dir.0.join("summary_all.json"))?;
     for tok in ["M1", "CycleV1", "CycleV3", "CycleFlushV3"] {
@@ -822,6 +831,14 @@ fn test_5_hard_lock_rejections_and_duplicate_cmd_id_idempotency() -> TestResult 
         r#"{"cmd_id":"r4","arm":"M4Manual","tier":"Tier200","action":"ManualPositionClose","symbol":"SOLUSDT","side":"Short"}"#,
     )?;
     write_cmd_atomic(&cmd_dir, "05_bad", "{not_json")?;
+    run.process_event(&ev_book(
+        t + SEC,
+        "SOLUSDT",
+        101 * E8,
+        101 * E8 + 100_000,
+        1_000 * E8,
+        1_000 * E8,
+    ))?;
     write_cmd_atomic(
         &cmd_dir,
         "06_ok",
@@ -892,13 +909,13 @@ fn test_5_hard_lock_rejections_and_duplicate_cmd_id_idempotency() -> TestResult 
 }
 
 #[test]
-fn test_6_bg01_11_arms_tier100_and_manual_size_of_invariants() -> TestResult {
+fn test_6_bg01_14_arms_tier100_and_manual_size_of_invariants() -> TestResult {
     check(
         size_of::<ManualCycleState>() == 128
             && size_of::<ManualCooldownTable>() == 1024
             && size_of::<ManualCmdDedupRing>() == 2088
-            && size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 225_280,
-        "V4.3-E struct size invariants failed",
+            && size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 286_720,
+        "V4.3-G struct size invariants failed",
     )?;
     let dir = TempDirGuard::new("bg01_11arms")?;
     let mut run = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);

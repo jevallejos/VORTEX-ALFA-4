@@ -4,6 +4,7 @@ use crate::application::ablation_hooks::ClosedTradeBundle;
 pub use crate::application::ablation_market_1m_types::build_open_snap_pos;
 use crate::application::ablation_metrics::extract_tier_vault_fields;
 pub use crate::application::ablation_shield_veto::{classify_slot_veto, SlotVetoInfo};
+use crate::application::ablation_telemetry::OpenPositionView;
 use crate::application::ablation_v43_sensors::{
     EntryMicroSnap, ExitMicroSnap, QueueFillRealism, TpCeilingDiag,
 };
@@ -218,12 +219,15 @@ pub struct VaultRegimeTier {
     pub storm_shield_vetoes: u64,
     #[serde(default)]
     pub dir_drift_vetoes: u64,
+    #[serde(default)]
+    pub manual_reserve_e8: i128,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle_flush: Option<CycleFlushTelemetry>,
 }
 
 impl VaultRegimeTier {
     pub fn from_snapshot(s: &ArmMetricsSnapshot, tr: Option<TreasurySnapshot>) -> Self {
+        let manual_reserve_e8 = s.manual_reserve_e8;
         let w0 = s.tier.initial_wallet_e8().max(1) as f64;
         let (pct, t) = ((s.unrealized_pnl_e8 as f64 / w0) * 100.0, tr.as_ref());
         let (vl, comp, clip, phase, _) =
@@ -246,6 +250,7 @@ impl VaultRegimeTier {
             vol_cap_vetoes: s.veto_breakdown.vol_cap,
             storm_shield_vetoes: s.veto_breakdown.storm_shield,
             dir_drift_vetoes: s.veto_breakdown.dir_drift,
+            manual_reserve_e8,
             cycle_flush: s.cycle_flush.clone(),
         }
     }
@@ -268,7 +273,7 @@ pub struct VaultLatestState {
     pub events_processed: u64,
     pub global_max_abs_drift_e8: i128,
     pub snapshots: Vec<ArmMetricsSnapshot>,
-    pub open_positions: Vec<crate::application::ablation_telemetry::OpenPositionView>,
+    pub open_positions: Vec<OpenPositionView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

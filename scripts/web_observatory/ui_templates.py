@@ -44,7 +44,7 @@ def render_dashboard_html() -> str:
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=339 | t_crit=4.1773</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=342 | t_crit=4.1793</span>
       <span id="manualStatusMsg" class="badge b-lock"></span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
@@ -79,7 +79,7 @@ def render_dashboard_html() -> str:
       <div class="sec-head" style="margin-bottom:0">
         <div>
           <h2>Matriz de Mando <span id="t1MatrixDim">{n_arms}&times;{n_tiers}</span> en Ventana Dedicada</h2>
-          <div class="sub">Vista fullscreen 100vw &times; 100vh en orden M3 &rarr; M5 &rarr; M4 con % Cap, VaultLocked, r%/&theta;% / Target (+1.0%/+3.0%) y vetos A2.4 StormShield + DirDrift</div>
+          <div class="sub">Vista fullscreen 100vw &times; 100vh en orden M3 &rarr; M5 &rarr; M4 con % Cap, VaultLocked, r%/&theta;% / Target (+0.10%/+0.07%/+1.0%/+3.0%), Fondo 1/5 y vetos A2.4 StormShield + DirDrift</div>
         </div>
         <button type="button" class="btn-matrix" onclick="openMatrixWindow()">Matriz de Mando ↗</button>
       </div>
@@ -121,7 +121,7 @@ def render_dashboard_html() -> str:
       </div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">17</span> Pares V4.3)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M3 &rarr; M5 &rarr; M4)</span></div>
+      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">25</span> Pares V4.3)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M3 &rarr; M5 &rarr; M4)</span></div>
       <div class="grid-4" id="diffCards"></div>
     </div>
     <div class="card-sec">
@@ -169,13 +169,13 @@ def render_dashboard_html() -> str:
 
   <section role="tabpanel" id="p-tab3" aria-labelledby="t-tab3" hidden>
     <div class="card-sec">
-      <div class="sec-head"><h2>Ciclos Cycle-Flush, TargetMtmAll, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V2 / TargetMtmAll (+1.0% / +3.0%) / V3 Fortress o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
+      <div class="sec-head"><h2>Ciclos Cycle-Flush, TargetMtmAll, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V2 / TargetMtmAll (+0.10%/+0.07% Target01 sin tesoreria, +1.0% / +3.0%) / V3 Fortress / Manual Fondo 1/5 o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
       <div id="treasuryBox"></div>
     </div>
     <div class="card-sec">
       <div class="sec-head"><h2>Log de Eventos del Baul</h2>
         <label class="ctrl-lbl" for="evType">Tipo:
-          <select id="evType"><option value="">(Cualquier evento)</option><option value="cycle_flush">cycle_flush</option><option value="vault_sweep">vault_sweep</option><option value="prune_action">prune_action</option><option value="liquidation">liquidation</option><option value="funding_settlement">funding_settlement</option><option value="feeder_status">feeder_status</option></select>
+          <select id="evType"><option value="">(Cualquier evento)</option><option value="cycle_flush">cycle_flush</option><option value="manual_command_ack">manual_command_ack</option><option value="manual_command_rejected">manual_command_rejected</option><option value="vault_sweep">vault_sweep</option><option value="prune_action">prune_action</option><option value="liquidation">liquidation</option><option value="funding_settlement">funding_settlement</option><option value="feeder_status">feeder_status</option></select>
         </label>
       </div>
       <div tabindex="0" role="region" aria-label="Eventos de ciclo flush, tesoreria, poda, feeder y liquidacion" class="table-wrap">

@@ -309,18 +309,16 @@ pub(crate) fn write_latest_state(
     run_id: String,
     (pulse_seq, ts_ns): (u64, i64),
     (events_processed, global_max_abs_drift_e8): (u64, i128),
-    s: &[ArmMetricsSnapshot],
-    o: &[OpenPositionView],
+    (s, o): (&[ArmMetricsSnapshot], &[OpenPositionView]),
 ) -> Result<(), DomainError> {
-    let (snapshots, open_positions) = (s.to_vec(), o.to_vec());
     let st = VaultLatestState {
         run_id,
         pulse_seq,
         ts_ns,
         events_processed,
         global_max_abs_drift_e8,
-        snapshots,
-        open_positions,
+        snapshots: s.to_vec(),
+        open_positions: o.to_vec(),
     };
     write_json_pretty_atomic(&root_dir.join("latest_state.json"), &st)
 }

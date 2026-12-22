@@ -53,13 +53,14 @@ def tier100_compact_from_tier(ts_ns: int, tr: dict[str, Any]) -> tuple[int, floa
     """Return compact (ts_s, e_mtm_usd) from a regime_1m tier or snapshot dict without double-counting."""
     op_w = int(tr.get("wallet_e8") or 0)
     upnl = int(tr["upnl_e8"]) if tr.get("upnl_e8") is not None else int(tr.get("unrealized_pnl_e8") or 0)
+    mr_e8 = int(tr.get("manual_reserve_e8") or 0)
     cf = tr.get("cycle_flush") if isinstance(tr.get("cycle_flush"), dict) else {}
     vl_raw = cf.get("vault_locked_e8") if cf.get("vault_locked_e8") is not None else tr.get("vault_locked_e8")
     if vl_raw is not None and (int(vl_raw) > 0 or tr.get("equity_mtm_e8") is None):
         vl = int(vl_raw)
     else:
-        vl = max(0, int(tr.get("equity_mtm_e8") or 0) - op_w - upnl)
-    e_tot = op_w + upnl + vl
+        vl = max(0, int(tr.get("equity_mtm_e8") or 0) - op_w - upnl - mr_e8)
+    e_tot = op_w + upnl + vl + mr_e8
     return (ts_ns // 1_000_000_000, round(e_tot / E8_F, 4))
 
 
@@ -122,12 +123,13 @@ def _live_tier100_metrics(live: dict[str, Any]) -> tuple[int, float, float, floa
     op_w = int(live["op_wallet_e8"]) / E8_F if "op_wallet_e8" in live else float(live.get("op_wallet_usd") or live.get("wallet_usd") or 0.0)
     upnl = int(live["upnl_e8"]) / E8_F if "upnl_e8" in live else float(live.get("upnl_usd") or 0.0)
     vl = int(live["vault_locked_e8"]) / E8_F if "vault_locked_e8" in live else float(live.get("vault_locked_usd") or 0.0)
+    mr = int(live["manual_reserve_e8"]) / E8_F if "manual_reserve_e8" in live else float(live.get("manual_reserve_usd") or 0.0)
     if "e_total_mtm_e8" in live:
         e_tot = int(live["e_total_mtm_e8"]) / E8_F
     elif "e_total_mtm_usd" in live:
         e_tot = float(live["e_total_mtm_usd"])
     else:
-        e_tot = op_w + upnl + vl
+        e_tot = op_w + upnl + vl + mr
     return (ts_s, round(e_tot, 4), round(op_w, 4), round(upnl, 4), round(vl, 4))
 
 
@@ -201,6 +203,10 @@ def compute_goal_100_to_150(
                 if rate_per_hour > 0.0:
                     eta_hours = round((GOAL_TARGET_USD - cur_usd) / rate_per_hour, 2)
 
+        mr_live = (
+            (int(live["manual_reserve_e8"]) / E8_F if "manual_reserve_e8" in live else float(live.get("manual_reserve_usd") or 0.0))
+            if live is not None else 0.0
+        )
         arms_out.append({
             "arm": arm,
             "short": short,
@@ -211,6 +217,7 @@ def compute_goal_100_to_150(
             "op_wallet_usd": round(cur_op, 4),
             "upnl_usd": round(cur_upnl, 4),
             "vault_locked_usd": round(cur_vl, 4),
+            "manual_reserve_usd": round(mr_live, 4),
             "peak_e_mtm_usd": round(peak_usd, 4),
             "delta_from_100_usd": round(delta_usd, 4),
             "pct_from_100": round(pct_from_100, 4),

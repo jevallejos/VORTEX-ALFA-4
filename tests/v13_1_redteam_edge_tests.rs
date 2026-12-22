@@ -1248,15 +1248,21 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
         &s.m3_v2_minus_m3_ref,
         &s.m3_v3_minus_m3_ref,
         &s.m3_v3_minus_m3_v2,
+        &s.m3_t01_minus_m3_ref,
+        &s.m3_t01_minus_m3_v3,
         &s.m5_heavy_v2_minus_m5_heavy_ref,
         &s.m5_heavy_v3_minus_m5_heavy_ref,
         &s.m5_heavy_v3_minus_m5_heavy_v2,
+        &s.m5_heavy_t01_minus_m5_heavy_ref,
+        &s.m5_heavy_t01_minus_m5_heavy_v3,
         &s.m5_heavy_v2_minus_m3_v2,
         &s.m5_heavy_v3_minus_m3_v3,
         &s.m5_heavy_ref_minus_m3_ref,
         &s.m4_fortress_v3_minus_m4_ref,
         &s.m4_v3_minus_m4_ref,
         &s.m4_v4_minus_m4_ref,
+        &s.m4_t01_minus_m4_ref,
+        &s.m4_t01_minus_m4_v3,
         &s.m4_v3_minus_m4_fortress_v3,
         &s.m4_v4_minus_m4_fortress_v3,
         &s.m4_v4_minus_m4_v3,
@@ -1269,13 +1275,13 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
     .map(|v| v.len())
     .sum();
     check(
-        s.m_cum_ref == 339
-            && sum_all.arm_vaults.len() == 11
-            && s.portfolios.len() == 55
-            && latest.snapshots.len() == 55
+        s.m_cum_ref == 342
+            && sum_all.arm_vaults.len() == 14
+            && s.portfolios.len() == 70
+            && latest.snapshots.len() == 70
             && sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && diff_count == 95,
+            && diff_count == 125,
         &format!(
             "RT5 vault summary check failed: m_cum_ref={} vaults={} portfolios={} latest={} diffs={}",
             s.m_cum_ref,
@@ -1296,13 +1302,17 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
         "M3_Ref",
         "M3_CycleV2",
         "M3_TargetV3",
+        "M3_Target01",
         "M5_Heavy_Ref",
         "M5_Heavy_CycleV2",
         "M5_Heavy_TargetV3",
+        "M5_Heavy_Target01",
         "M4_Ref",
         "M4_FortressV3",
         "M4_TargetV3",
         "M4_TargetV4",
+        "M4_Target01",
+        "M4_Manual",
     ];
     for leg in [
         "M1_Ref",
@@ -1418,7 +1428,7 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
     check(
         sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 55
+            && sum_all.summary.portfolios.len() == 70
             && sum_all.summary.malformed_lines == 0
             && sum_all.summary.portfolios.iter().all(|p| p.wallet_e8 > 0),
         "RT5: summary_all / latest_state failed drift, count, or positive-wallet check",

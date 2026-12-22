@@ -7,16 +7,19 @@ const ARM_COLORS = {
   M3Ref: "#94a3b8",
   M3CycleV2: "#22d3ee",
   M3TargetV3: "#60a5fa",
+  M3Target01: "#0ea5e9",
   M5HeavyRef: "#38bdf8",
   M5HeavyCycleV2: "#10b981",
   M5HeavyTargetV3: "#34d399",
+  M5HeavyTarget01: "#14b8a6",
   M4Ref: "#a78bfa",
   M4FortressV3: "#fb7185",
   M4TargetV3: "#f59e0b",
   M4TargetV4: "#e879f9",
+  M4Target01: "#eab308",
   M4Manual: "#f97316",
 };
-const GOAL_FALLBACK_COLORS = ["#38bdf8", "#22d3ee", "#10b981", "#f59e0b", "#a78bfa", "#fb7185", "#eab308", "#60a5fa", "#f472b6", "#2dd4bf", "#94a3b8"];
+const GOAL_FALLBACK_COLORS = ["#38bdf8", "#22d3ee", "#10b981", "#f59e0b", "#a78bfa", "#fb7185", "#eab308", "#60a5fa", "#f472b6", "#2dd4bf", "#94a3b8", "#0ea5e9", "#14b8a6", "#f97316"];
 function prepCanvas(canvas) {
   if (!canvas) return null;
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);

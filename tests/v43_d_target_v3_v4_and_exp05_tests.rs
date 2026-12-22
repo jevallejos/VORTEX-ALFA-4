@@ -48,7 +48,7 @@ const _: () = assert!(size_of::<DirDriftSymbolState>() == 5_824);
 const _: () = assert!(size_of::<[DirDriftSymbolState; MAX_DIR_DRIFT_SYMS]>() == 139_776);
 const _: () = assert!(size_of::<DirDriftTracker>() <= 32);
 const _: () = assert!(size_of::<TargetCycleState>() == 128);
-const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 225_280);
+const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 286_720);
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -343,17 +343,17 @@ impl PyExp05Ref {
 }
 
 #[test]
-fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> TestResult {
+fn test_1_canonical_14x4_matrix_universes_mcum342_and_zero_purged_leakage() -> TestResult {
     let reg = active_arm_registry();
     check(
-        ArmId::COUNT == 11 && ArmId::ALL.len() == 11 && ACTIVE_ARMS.len() == 11 && reg.len() == 11,
-        "canonical matrix must expose exactly 11 arms",
+        ArmId::COUNT == 14 && ArmId::ALL.len() == 14 && ACTIVE_ARMS.len() == 14 && reg.len() == 14,
+        "canonical matrix must expose exactly 14 arms",
     )?;
-    check(M_CUM_REF == 339, "M_CUM_REF must equal 339")?;
+    check(M_CUM_REF == 342, "M_CUM_REF must equal 342")?;
     let tc = t_crit_holm(M_CUM_REF)?;
     check(
-        (tc - 4.1773).abs() < 0.0002,
-        &format!("t_crit_holm(339) mismatch: {tc}"),
+        (tc - 4.1793).abs() < 0.0002,
+        &format!("t_crit_holm(342) mismatch: {tc}"),
     )?;
 
     let union = all_v43_tradeable_union();
@@ -380,6 +380,14 @@ fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> T
             false,
             false,
         ),
+        (
+            ArmId::M3Target01,
+            "M3_Target01",
+            Some(10),
+            Some(7),
+            false,
+            false,
+        ),
         (ArmId::M5HeavyRef, "M5_Heavy_Ref", None, None, false, false),
         (
             ArmId::M5HeavyCycleV2,
@@ -394,6 +402,14 @@ fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> T
             "M5_Heavy_TargetV3",
             Some(100),
             Some(100),
+            false,
+            false,
+        ),
+        (
+            ArmId::M5HeavyTarget01,
+            "M5_Heavy_Target01",
+            Some(10),
+            Some(7),
             false,
             false,
         ),
@@ -422,6 +438,14 @@ fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> T
             true,
             true,
         ),
+        (
+            ArmId::M4Target01,
+            "M4_Target01",
+            Some(10),
+            Some(7),
+            false,
+            false,
+        ),
         (ArmId::M4Manual, "M4_Manual", None, None, true, true),
     ];
 
@@ -430,6 +454,10 @@ fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> T
     {
         let pol = policy_for(arm);
         let is_ref = matches!(arm, ArmId::M3Ref | ArmId::M5HeavyRef | ArmId::M4Ref);
+        let is_t01 = matches!(
+            arm,
+            ArmId::M3Target01 | ArmId::M5HeavyTarget01 | ArmId::M4Target01
+        );
         check(
             reg[idx].spec().id == arm && ArmId::ALL[idx] == arm,
             "canonical order M3 -> M5 -> M4 mismatch",
@@ -461,6 +489,15 @@ fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> T
                     && pol.max_entry_sigma_60s_bps().is_none(),
                 &format!("{arm:?}: Ref invariant failed"),
             )?;
+        } else if is_t01 {
+            check(
+                !pol.uses_treasury_option_a_plus()
+                    && !pol.target_cycle_sweeps_vault()
+                    && pol.uses_emergency_pruning_2a_2b()
+                    && pol.stub_hyper_cap_wop_scaled().is_none()
+                    && pol.max_entry_sigma_60s_bps().is_none(),
+                &format!("{arm:?}: Target01 base-Ref invariant failed"),
+            )?;
         } else {
             check(
                 !pol.uses_treasury_option_a_plus()
@@ -477,25 +514,31 @@ fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> T
     let _t = push_long_tp_win(&mut run, 10 * SEC, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 339
+        summary.m_cum_ref == 342
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 44
+            && summary.portfolios.len() == 56
             && summary.global_max_abs_drift_e8 == 0,
-        "11x4 summary count / M_CUM_REF=339 / drift mismatch",
+        "14x4 summary count / M_CUM_REF=342 / drift mismatch",
     )?;
     let diff_lens = [
         summary.m3_v2_minus_m3_ref.len(),
         summary.m3_v3_minus_m3_ref.len(),
         summary.m3_v3_minus_m3_v2.len(),
+        summary.m3_t01_minus_m3_ref.len(),
+        summary.m3_t01_minus_m3_v3.len(),
         summary.m5_heavy_v2_minus_m5_heavy_ref.len(),
         summary.m5_heavy_v3_minus_m5_heavy_ref.len(),
         summary.m5_heavy_v3_minus_m5_heavy_v2.len(),
+        summary.m5_heavy_t01_minus_m5_heavy_ref.len(),
+        summary.m5_heavy_t01_minus_m5_heavy_v3.len(),
         summary.m5_heavy_v2_minus_m3_v2.len(),
         summary.m5_heavy_v3_minus_m3_v3.len(),
         summary.m5_heavy_ref_minus_m3_ref.len(),
         summary.m4_fortress_v3_minus_m4_ref.len(),
         summary.m4_v3_minus_m4_ref.len(),
         summary.m4_v4_minus_m4_ref.len(),
+        summary.m4_t01_minus_m4_ref.len(),
+        summary.m4_t01_minus_m4_v3.len(),
         summary.m4_v3_minus_m4_fortress_v3.len(),
         summary.m4_v4_minus_m4_fortress_v3.len(),
         summary.m4_v4_minus_m4_v3.len(),
@@ -505,8 +548,8 @@ fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> T
         summary.m4_fortress_v3_minus_m3_v2.len(),
     ];
     check(
-        diff_lens.len() == 19 && diff_lens.iter().all(|&n| n == 4),
-        "all 19 causal diff pairs must hold 4 tiers",
+        diff_lens.len() == 25 && diff_lens.iter().all(|&n| n == 4),
+        "all 25 causal diff pairs must hold 4 tiers",
     )?;
     Ok(())
 }
@@ -887,6 +930,20 @@ fn test_2b_e2e_target_v3_1pct_and_v4_tier_3pct_vs_1pct_with_vaults() -> TestResu
                     )?;
                 }
             }
+            ArmId::M3Target01 | ArmId::M5HeavyTarget01 | ArmId::M4Target01 => {
+                let cfe = cf.ok_or("Target01 must carry cycle_flush telemetry")?;
+                check(
+                    cfe.cycles_completed == 1
+                        && snap.active_slots == 0
+                        && snap.unrealized_pnl_e8 == 0
+                        && cfe.vault_locked_e8 == 0
+                        && snap.wallet_e8 > snap.tier.initial_wallet_e8(),
+                    &format!(
+                        "{:?}@{:?}: expected Target01 +0.10%/+0.07% flush w/ 0 vault sweep",
+                        snap.arm, snap.tier
+                    ),
+                )?;
+            }
             _ => {
                 if let Some(cfe) = cf {
                     check(
@@ -955,11 +1012,11 @@ fn test_2b_e2e_target_v3_1pct_and_v4_tier_3pct_vs_1pct_with_vaults() -> TestResu
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_raw)?;
     check(
-        latest.snapshots.len() == 44
+        latest.snapshots.len() == 56
             && latest.global_max_abs_drift_e8 == 0
-            && sum_all.arm_vaults.len() == 11
+            && sum_all.arm_vaults.len() == 14
             && sum_all.global_max_abs_drift_e8 == 0,
-        "44 snapshots & 11 arm vaults mismatch",
+        "56 snapshots & 14 arm vaults mismatch",
     )?;
     for vdir in [
         "M3_TargetV3",
@@ -1468,7 +1525,7 @@ fn test_5_bg01_10_arms_tier100_and_strict_size_of_invariants() -> TestResult {
             && size_of::<[DirDriftSymbolState; MAX_DIR_DRIFT_SYMS]>() == 139_776
             && size_of::<DirDriftTracker>() <= 32
             && size_of::<TargetCycleState>() == 128
-            && size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 225_280,
+            && size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 286_720,
         "V4.3-E struct size invariants failed",
     )?;
 

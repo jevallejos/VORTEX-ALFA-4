@@ -9,7 +9,7 @@ from . import (
 from .bg01_metrics import format_bg01_audit_lines
 from .vault_arm_cache import _ArmVaultCache
 from .vault_history import (
-    arm_badge_any, is_fortress_any, is_manual_any, is_target_any, synth_arm_meta,
+    arm_badge_any, is_fortress_any, is_manual_any, is_target01_any, is_target_any, synth_arm_meta,
     target_bps_any, uses_dir_drift_any, uses_storm_shield_any,
 )
 from .vault_records import _PRUNE_LVL, _VETO_KEYS, _f, _i
@@ -30,12 +30,17 @@ def _build_portfolio_row(
     )
     raw_cf = r.get("cycle_flush") or (reg_tr or {}).get("cycle_flush") or (sum_tr or {}).get("cycle_flush")
     cf: dict[str, Any] = raw_cf if isinstance(raw_cf, dict) else {}
+    mr_raw = pick("manual_reserve_e8")
+    mr_e8 = _i(mr_raw if mr_raw is not None else cf.get("manual_reserve_e8"))
+    mw_raw = pick("manual_win_mod5")
+    mw_mod5 = _i(mw_raw if mw_raw is not None else cf.get("manual_win_mod5"))
     is_target = is_target_any(arm)
+    is_target01 = is_target01_any(arm)
     is_manual = is_manual_any(arm)
     uses_ss = uses_storm_shield_any(arm)
     uses_dd = uses_dir_drift_any(arm)
     if tr_on:
-        vl = _i(vr) if (vr := pick("vault_locked_e8")) is not None else (max(0, eq_snap - op_w - upnl) if has_data else 0)
+        vl = _i(vr) if (vr := pick("vault_locked_e8")) is not None else (max(0, eq_snap - op_w - upnl - mr_e8) if has_data else 0)
         sf, vp, comp = _i(pick("sinking_fund_e8", "sinking_fund_after_e8")), _i(pick("vault_pending_e8")), _i(pick("compound_e8"))
         w_op = w0_e8 + comp
         eff_clip = ec if (ec := _i(pick("effective_clip_e8"))) > 0 else (w_op * 21) // 64
@@ -44,7 +49,7 @@ def _build_portfolio_row(
         phase = exp_ph if exp_ph and exp_ph != "None" else ("HouseMoney" if vl >= w0_e8 else "Payback")
         sweeps = _i(sum_tr["sweeps_count"]) if sum_tr and sum_tr.get("sweeps_count") is not None else cache.sweep_counts.get(tier, 0)
     elif cyc_var:
-        vl = _i(cf["vault_locked_e8"]) if cf.get("vault_locked_e8") is not None else (max(0, eq_snap - op_w - upnl) if has_data else 0)
+        vl = _i(cf["vault_locked_e8"]) if cf.get("vault_locked_e8") is not None else (max(0, eq_snap - op_w - upnl - mr_e8) if has_data else 0)
         sf = vp = deficit = sweeps = 0
         w_op = _i(cf["w_op_e8"]) if cf.get("w_op_e8") is not None else (w0_e8 + _i(pick("compound_e8")))
         comp = _i(pick("compound_e8")) if pick("compound_e8") is not None else max(0, w_op - w0_e8)
@@ -58,7 +63,7 @@ def _build_portfolio_row(
         _i(sum_tr[k]) if sum_tr and sum_tr.get(k) is not None else d
         for k, d in zip(("prunes_anti_stub", "prunes_breakeven_decay", "prunes_emergency"), cache.prune_counts.get(tier, [0, 0, 0]))
     )
-    e_tot, net_e8, fees_e8, fund_e8 = op_w + upnl + vl, _i(r.get("realized_net_e8")), _i(r.get("fees_e8")), _i(r.get("funding_e8"))
+    e_tot, net_e8, fees_e8, fund_e8 = op_w + upnl + vl + mr_e8, _i(r.get("realized_net_e8")), _i(r.get("fees_e8")), _i(r.get("funding_e8"))
     vb = r.get("veto_breakdown") if isinstance(r.get("veto_breakdown"), dict) else {}
     vetoes_dict = {k: _i(vb.get(k)) for k in _VETO_KEYS}
     ss_raw = vb.get("storm_shield")
@@ -111,8 +116,9 @@ def _build_portfolio_row(
         "active_long": act_l, "active_short": act_s, "vetoes": vetoes_dict,
         "vol_cap_vetoes": vol_cap_vetoes, "storm_shield_vetoes": storm_shield_vetoes,
         "dir_drift_vetoes": dir_drift_vetoes,
-        "is_fortress": is_fortress, "is_target": is_target, "is_manual": is_manual,
+        "is_fortress": is_fortress, "is_target": is_target, "is_target01": is_target01, "is_manual": is_manual,
         "uses_storm_shield": uses_ss, "uses_dir_drift": uses_dd, "arm_badge": arm_badge,
+        "manual_reserve_e8": mr_e8, "manual_reserve_usd": mr_e8 / E8_F, "manual_win_mod5": mw_mod5,
         "cycle_variant": cyc_var or str(cf.get("variant") or ""),
         "cycle_engine_variant": str(cf.get("variant") or cyc_var),
         "cycle_state": str(cf.get("cycle_state") or ("N/A (Ref)" if not cyc_var else ("MANUAL" if is_manual else ("TARGET_ARMED" if is_target else "LOCKED_24H")))),
@@ -182,7 +188,7 @@ def _build_open_position(
             p_state = "Nivel 0"
         else:
             p_state = "Normal"
-    return {
+    pos_out = {
         "arm": arm, "tier": tier, "symbol": sym, "side": side,
         "qty": qty_e8 / E8_F, "qty_e8": qty_e8, "entry_px": entry_px, "mark_px": mark_px, "liq_px": liq_px,
         "notional_usd": notional_e8_i / E8_F, "margin_usd": margin_e8 / E8_F,
@@ -197,6 +203,17 @@ def _build_open_position(
         "mae_bps": round(mae_bps, 2), "fill_ratio": round(fill_ratio, 4),
         "prune_state": p_state, "hold_secs": hold_secs, "entry_ts_ns": entry_ts_ns,
     }
+    if is_manual_any(arm) or any(row.get(k) is not None for k in ("close_cost_taker_e8", "manual_reserve_e8", "reserve_covered", "reserve_shortfall_e8")):
+        mr_e8 = _i(row["manual_reserve_e8"]) if row.get("manual_reserve_e8") is not None else _i(port.get("manual_reserve_e8"))
+        cc_e8 = _i(row["close_cost_taker_e8"]) if row.get("close_cost_taker_e8") is not None else max(0, -upnl_e8)
+        cov = bool(row["reserve_covered"]) if row.get("reserve_covered") is not None else (cc_e8 <= mr_e8)
+        sf_e8 = _i(row["reserve_shortfall_e8"]) if row.get("reserve_shortfall_e8") is not None else max(0, cc_e8 - mr_e8)
+        pos_out.update({
+            "close_cost_taker_e8": cc_e8, "close_cost_taker_usd": cc_e8 / E8_F,
+            "reserve_covered": cov, "reserve_shortfall_e8": sf_e8, "reserve_shortfall_usd": sf_e8 / E8_F,
+            "manual_reserve_e8": mr_e8, "manual_reserve_usd": mr_e8 / E8_F,
+        })
+    return pos_out
 
 
 def build_audit_text(d: dict[str, Any]) -> str:
@@ -234,6 +251,7 @@ def build_audit_text(d: dict[str, Any]) -> str:
     lines += ["", f"=== [2/4] MATRIZ {len(d['portfolios'])} PORTAFOLIOS ({n_a} BRAZOS x {n_t} TIERS) ==="]
     lines += [
         f"{p['short']:5s} {p['tier']:10s} | Op=${p['op_wallet_usd']:9.4f} VL=${p['vault_locked_usd']:8.4f} E_MTM=${p['e_total_mtm_usd']:9.4f} ({p['mtm_pct']:+6.2f}%) | uPnL={p['upnl_usd']:+8.4f} ({p['upnl_pct_cap']:+5.2f}%Cap) | Net={p['net_usd']:+8.4f} | {p['cycle_state']:12s} Cyc={p['cycles_completed']} Tgt={p['target_bps']}bp Gc=${p['cycle_op_gain_usd']:+7.2f} Debt=${p['liq_debt_usd']:6.2f}/Paid=${p['debt_paid_usd']:6.2f} Spared={p['babies_spared']} r={p['ratio_pct']:.2f}%/th={p['theta_pct']:.2f}% VolCap={p['vol_cap_vetoes']} StormShield={p['storm_shield_vetoes']} DirDrift={p['dir_drift_vetoes']} T={p['trades_closed']} {p['wins']}/{p['losses']} L={p['liquidations_count']} D={p['max_abs_drift_e8']}"
+        + (f" F1/5=${p.get('manual_reserve_usd', 0.0):.2f}({p.get('manual_win_mod5', 0)}/5)" if p.get("is_manual") or p.get("arm") == "M4Manual" else "")
         for p in d["portfolios"]
     ]
     lines += ["", "=== [3/4] DIFERENCIALES CAUSALES V4.3 ==="]

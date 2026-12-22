@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::ablation_hooks::{bbo_px, gross_e8, ret_bps};
 use crate::application::ablation_ledger_ops::BookMap;
+use crate::application::ablation_manual_reserve::ManualReserveState;
 pub use crate::application::ablation_telemetry::OpenPosition;
 use crate::application::ablation_telemetry::{build_ledger_close, LedgerClose};
 use crate::domain::cycle_flush::CycleLedgerMeta;
@@ -29,6 +30,8 @@ pub struct PortfolioLedger {
     pub treasury: Option<TreasuryState>,
     #[serde(default)]
     pub cycle_meta: CycleLedgerMeta,
+    #[serde(default)]
+    pub manual_reserve: ManualReserveState,
     pub positions: BTreeMap<String, OpenPosition>,
     pub trades_closed: u64,
     pub wins: u64,
@@ -69,6 +72,7 @@ impl PortfolioLedger {
             max_abs_drift_e8: 0,
             treasury: None,
             cycle_meta: CycleLedgerMeta::for_w0(w),
+            manual_reserve: ManualReserveState::default(),
             positions: BTreeMap::new(),
             trades_closed: 0,
             wins: 0,
