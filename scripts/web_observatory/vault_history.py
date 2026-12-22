@@ -70,6 +70,7 @@ def collect_server_health(base_dir: Path) -> dict[str, Any]:
     }
 
 _VAULT_SENTINELS = ("trades.jsonl", "events.jsonl", "regime_1m.jsonl", "summary.json", "open_snap_15m.jsonl")
+_HIST_VAULT_DIR_RE = re.compile(r"^M\d+_(?:Heavy_)?(?:Ref|CycleV\d+|FortressV\d+)$")
 _ARM_PARTS_RE = re.compile(r"^(M\d+)(?:Heavy)?(Ref|CycleV\d+|FortressV\d+)$")
 _DIFF_ID_PAIR_RE = re.compile(r"^([a-z0-9_]+)_minus_([a-z0-9_]+)$")
 
@@ -183,7 +184,7 @@ def discover_vault_arms(
     for sub in entries:
         if not sub.is_dir() or sub.name in active_vdirs:
             continue
-        if not any((sub / fn).is_file() for fn in _VAULT_SENTINELS):
+        if not (_HIST_VAULT_DIR_RE.match(sub.name) or any((sub / fn).is_file() for fn in _VAULT_SENTINELS)):
             continue
         canon = canon_from_token(sub.name)
         if canon and canon not in active_arms and canon not in hist_arms:

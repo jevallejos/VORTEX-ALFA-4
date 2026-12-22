@@ -226,7 +226,7 @@ class VaultObservatoryStore:
             all_arms = self._all_arms()
             if sym in universe_any(canon_arm) or sym in self._market_bars_by_sym:
                 return True
-            return any(sym in c.seen_symbols for c in all_arms.values())
+            return any(sym in c.seen_symbols or sym in c.mid_history_by_sym for c in all_arms.values())
 
     def _get_health(self, force: bool = False) -> dict[str, Any]:
         now = time.monotonic()

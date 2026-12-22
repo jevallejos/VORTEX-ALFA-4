@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""100% offline unit and contract suite for scripts/vortex_alfa4_telegram.py (V4.2.1).
+"""100% offline unit and contract suite for scripts/vortex_alfa4_telegram.py (V4.3).
 
 Verifies:
-- Default V4.2.1 contract (--tiers Tier100, --heartbeat-secs 0, --eof-summary False, --include-tp-arm ALL):
-  all Tier100 alerts delivered across 11 vaults (M1->M3->M4 incl. M1FortressV3 & M4FortressV3),
-  0 Tier200/1000/2000 leaks, 0 periodic/EOF summaries
-- CycleFlushV1 / CycleFlushV2 alerts (G_c, debt_paid, liq_debt, to_vault, babies_spared, taker)
-- IsolatedLiquidation (-19.45% 5x, LiqDebt acum) across any of the 11 arms with cross-file dedup
-- PruneEmergency (Level 2A / 2B) restricted to M1Ref / M3Ref / M4Ref with cross-file dedup
-- VaultSweep on Ref + Fortress V3 arms & Meta $100 -> $150 anti-double-count E_total_MTM (single trigger)
+- Default V4.3 contract (--tiers Tier100, --heartbeat-secs 0, --eof-summary False,
+  --include-tp-arm M3CycleV2,M5HeavyCycleV2,M4FortressV3):
+  all Tier100 alerts delivered across 6 vaults (M3->M5->M4 incl. CycleV2 & M4FortressV3),
+  0 Tier200/1000/2000 leaks, 0 Ref TP leaks, 0 periodic/EOF summaries
+- CycleFlushV2 alerts (G_c, debt_paid, liq_debt, to_vault, babies_spared, taker)
+- IsolatedLiquidation (-19.45% 5x, LiqDebt acum) across any of the 6 arms with cross-file dedup
+- PruneEmergency (Level 2A / 2B) restricted to M3Ref / M5HeavyRef / M4Ref with cross-file dedup
+- VaultSweep on Ref + M4FortressV3 arms & Meta $100 -> $150 anti-double-count E_total_MTM (single trigger)
 - TakeProfitSv (WIN) / BreakevenDecay (LOSS) / PruneAntiStub & slot_veto_signal silence + --include-tp-arm
-- Explicit opt-in heartbeat & EOF summary (M_cum=329, 11 arms M1->M3->M4, dM1/dM3/dM4 differentials)
+- Explicit opt-in heartbeat & EOF summary (M_cum=334, 6 arms M3/M5/M4, dM3/dM5/dM4/dRef differentials)
 - Atomic state persistence, zero restart duplicates, secret redaction, HTTP 429 retry, and --self-test
 
 Pure Python 3 stdlib (`unittest`). Zero network calls.
@@ -40,7 +41,7 @@ import vortex_alfa4_telegram as tg  # noqa: E402
 
 SCALE_E8 = tg.SCALE_E8
 BASE_NS = 1_770_000_000_000_000_000
-V42_TIERS = (("Tier100", 100), ("Tier200", 200), ("Tier1000", 1000), ("Tier2000", 2000))
+V43_TIERS = (("Tier100", 100), ("Tier200", 200), ("Tier1000", 1000), ("Tier2000", 2000))
 
 
 def _append_jsonl(path: Path, obj: dict) -> None:
@@ -58,7 +59,7 @@ def _make_snapshots(overrides: dict[tuple[str, str], dict] | None = None) -> lis
     ov = overrides or {}
     snaps: list[dict] = []
     for arm, _, _, is_ref, cv in tg.V4_ARMS:
-        for tier, w0_usd in V42_TIERS:
+        for tier, w0_usd in V43_TIERS:
             base: dict = {
                 "arm": arm,
                 "tier": tier,
@@ -95,42 +96,38 @@ def _make_snapshots(overrides: dict[tuple[str, str], dict] | None = None) -> lis
 
 
 class TestV4Telegram(unittest.TestCase):
-    def test_v42_defaults_and_tier100_isolation_zero_summaries(self) -> None:
-        self.assertEqual(tg.DEFAULT_TAG, "🧬 [VORTEX-ALFA-4.2.1 | CICLOS $0]")
+    def test_v43_defaults_and_tier100_isolation_zero_summaries(self) -> None:
+        self.assertEqual(tg.DEFAULT_TAG, "🧬 [VORTEX-ALFA-4.3 | CICLOS $0]")
         self.assertEqual(tg.DEFAULT_TIERS, "Tier100")
         self.assertEqual(tg.DEFAULT_HEARTBEAT_SECS, 0.0)
-        self.assertEqual(tg.DEFAULT_INCLUDE_TP_ARMS, "ALL")
+        self.assertEqual(tg.DEFAULT_INCLUDE_TP_ARMS, "M3CycleV2,M5HeavyCycleV2,M4FortressV3")
         self.assertEqual(tg.DEFAULT_TP_TIER, "Tier100")
-        self.assertEqual(len(tg.V4_ARMS), 11)
+        self.assertEqual(len(tg.V4_ARMS), 6)
         self.assertEqual(
             [a for a, *_ in tg.V4_ARMS],
-            [
-                "M1Ref", "M1CycleV1", "M1CycleV2", "M1FortressV3",
-                "M3Ref", "M3CycleV1", "M3CycleV2",
-                "M4Ref", "M4CycleV1", "M4CycleV2", "M4FortressV3",
-            ],
+            ["M3Ref", "M3CycleV2", "M5HeavyRef", "M5HeavyCycleV2", "M4Ref", "M4FortressV3"],
         )
 
         args_def = tg.parse_args([])
         self.assertEqual(args_def.tiers, "Tier100")
         self.assertEqual(args_def.heartbeat_secs, 0.0)
-        self.assertEqual(args_def.include_tp_arm, "ALL")
+        self.assertEqual(args_def.include_tp_arm, "M3CycleV2,M5HeavyCycleV2,M4FortressV3")
         self.assertEqual(args_def.tp_tier, "Tier100")
         self.assertFalse(args_def.eof_summary)
 
-        with tempfile.TemporaryDirectory(prefix="v42_tg_def_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_def_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
 
-            # Tier100 alerts across all categories
+            # Tier100 alerts across all categories and the 6 V4.3 vaults
             _append_jsonl(
-                vdir / "M3_CycleV1" / "events.jsonl",
+                vdir / "M3_CycleV2" / "events.jsonl",
                 {
                     "event_type": "cycle_flush",
                     "ts_ns": BASE_NS + 100,
-                    "arm": "M3CycleV1",
+                    "arm": "M3CycleV2",
                     "tier": "Tier100",
-                    "variant": "V1",
+                    "variant": "V2",
                     "cycle_num": 1,
                     "cycle_elapsed_secs": 93_600.0,
                     "cycle_op_gain_e8": 2_000_000_000,
@@ -145,17 +142,17 @@ class TestV4Telegram(unittest.TestCase):
                     "reds_closed": 2,
                     "babies_spared": 3,
                     "taker_fills": 2,
-                    "theta_pct": 15.0,
+                    "theta_pct": 11.0,
                     "ratio_pct": 7.5,
                     "drift_e8": 0,
                 },
             )
             _append_jsonl(
-                vdir / "M1_CycleV2" / "events.jsonl",
+                vdir / "M5_Heavy_CycleV2" / "events.jsonl",
                 {
                     "event_type": "cycle_flush",
                     "ts_ns": BASE_NS + 150,
-                    "arm": "M1CycleV2",
+                    "arm": "M5HeavyCycleV2",
                     "tier": "Tier100",
                     "variant": "V2",
                     "cycle_num": 2,
@@ -178,11 +175,11 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M4_CycleV1" / "events.jsonl",
+                vdir / "M4_FortressV3" / "events.jsonl",
                 {
                     "event_type": "liquidation",
                     "ts_ns": BASE_NS + 200,
-                    "arm": "M4CycleV1",
+                    "arm": "M4FortressV3",
                     "tier": "Tier100",
                     "symbol": "AVAXUSDT",
                     "side": "Long",
@@ -194,10 +191,10 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M4_CycleV1" / "trades.jsonl",
+                vdir / "M4_FortressV3" / "trades.jsonl",
                 {
                     "trade_id": 77,
-                    "arm": "M4CycleV1",
+                    "arm": "M4FortressV3",
                     "tier": "Tier100",
                     "symbol": "AVAXUSDT",
                     "side": "Long",
@@ -210,13 +207,13 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M1_Ref" / "events.jsonl",
+                vdir / "M5_Heavy_Ref" / "events.jsonl",
                 {
                     "event_type": "prune_action",
                     "ts_ns": BASE_NS + 300,
-                    "arm": "M1Ref",
+                    "arm": "M5HeavyRef",
                     "tier": "Tier100",
-                    "symbol": "ZETAUSDT",
+                    "symbol": "INJUSDT",
                     "side": "Long",
                     "rule": "Emergency",
                     "action": "emergency_taker_close",
@@ -241,10 +238,10 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M3_Ref" / "trades.jsonl",
+                vdir / "M4_FortressV3" / "trades.jsonl",
                 {
                     "trade_id": 10,
-                    "arm": "M3Ref",
+                    "arm": "M4FortressV3",
                     "tier": "Tier100",
                     "symbol": "SOLUSDT",
                     "side": "Long",
@@ -261,10 +258,10 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M4_Ref" / "trades.jsonl",
+                vdir / "M5_Heavy_CycleV2" / "trades.jsonl",
                 {
                     "trade_id": 11,
-                    "arm": "M4Ref",
+                    "arm": "M5HeavyCycleV2",
                     "tier": "Tier100",
                     "symbol": "DOGEUSDT",
                     "side": "Short",
@@ -279,10 +276,31 @@ class TestV4Telegram(unittest.TestCase):
                     "wallet_after_e8": 9_999_600_000,
                 },
             )
+            # Ref TakeProfitSv & PruneAntiStub MUST be silenced by default DEFAULT_INCLUDE_TP_ARMS
             _append_jsonl(
                 vdir / "M3_Ref" / "trades.jsonl",
                 {
                     "trade_id": 12,
+                    "arm": "M3Ref",
+                    "tier": "Tier100",
+                    "symbol": "LTCUSDT",
+                    "side": "Long",
+                    "entry_px_e8": 80 * SCALE_E8,
+                    "exit_px_e8": 81 * SCALE_E8,
+                    "close_ts_ns": BASE_NS + 575,
+                    "hold_ns": 7_000_000_000,
+                    "fee_in_e8": 0,
+                    "fee_out_e8": 300_000,
+                    "net_e8": 15_000_000,
+                    "net_bps": 15.0,
+                    "exit_reason": "TakeProfitSv",
+                    "wallet_after_e8": 10_015_000_000,
+                },
+            )
+            _append_jsonl(
+                vdir / "M3_Ref" / "trades.jsonl",
+                {
+                    "trade_id": 13,
                     "arm": "M3Ref",
                     "tier": "Tier100",
                     "symbol": "ADAUSDT",
@@ -290,20 +308,20 @@ class TestV4Telegram(unittest.TestCase):
                     "close_ts_ns": BASE_NS + 600,
                     "net_e8": -100_000,
                     "exit_reason": "PruneAntiStub",
-                    "wallet_after_e8": 10_011_900_000,
+                    "wallet_after_e8": 10_014_900_000,
                 },
             )
 
             # Out-of-scope Tier200 / Tier1000 / Tier2000 events & trades MUST produce ZERO alerts by default
             for idx_bad, (bad_tier, bad_sym) in enumerate(
-                (("Tier200", "FILUSDT"), ("Tier1000", "NMRUSDT"), ("Tier2000", "PENDLEUSDT"))
+                (("Tier200", "SUIUSDT"), ("Tier1000", "LINKUSDT"), ("Tier2000", "PENDLEUSDT"))
             ):
                 _append_jsonl(
-                    vdir / "M4_CycleV2" / "events.jsonl",
+                    vdir / "M4_FortressV3" / "events.jsonl",
                     {
                         "event_type": "cycle_flush",
                         "ts_ns": BASE_NS + 1000 + idx_bad,
-                        "arm": "M4CycleV2",
+                        "arm": "M4FortressV3",
                         "tier": bad_tier,
                         "variant": "V2",
                         "cycle_num": 5,
@@ -340,11 +358,11 @@ class TestV4Telegram(unittest.TestCase):
                     },
                 )
                 _append_jsonl(
-                    vdir / "M1_Ref" / "events.jsonl",
+                    vdir / "M5_Heavy_Ref" / "events.jsonl",
                     {
                         "event_type": "prune_action",
                         "ts_ns": BASE_NS + 1200 + idx_bad,
-                        "arm": "M1Ref",
+                        "arm": "M5HeavyRef",
                         "tier": bad_tier,
                         "symbol": bad_sym,
                         "side": "Short",
@@ -357,10 +375,10 @@ class TestV4Telegram(unittest.TestCase):
                     },
                 )
                 _append_jsonl(
-                    vdir / "M1_Ref" / "trades.jsonl",
+                    vdir / "M5_Heavy_Ref" / "trades.jsonl",
                     {
                         "trade_id": 900 + idx_bad,
-                        "arm": "M1Ref",
+                        "arm": "M5HeavyRef",
                         "tier": bad_tier,
                         "symbol": bad_sym,
                         "side": "Long",
@@ -392,22 +410,22 @@ class TestV4Telegram(unittest.TestCase):
 
             snaps = _make_snapshots(
                 {
-                    ("M1CycleV1", "Tier100"): {
+                    ("M3CycleV2", "Tier100"): {
                         "wallet_e8": 120 * SCALE_E8,
                         "unrealized_pnl_e8": 10 * SCALE_E8,
                         "vault_locked_e8": 20 * SCALE_E8,
                         "equity_mtm_e8": 999 * SCALE_E8,
-                        "cycle_flush": {"variant": "V1", "vault_locked_e8": 20 * SCALE_E8},
+                        "cycle_flush": {"variant": "V2", "vault_locked_e8": 20 * SCALE_E8},
                     },
-                    ("M4CycleV1", "Tier100"): {
-                        "cycle_flush": {"variant": "V1", "liq_debt_e8": 1_500_000_000},
+                    ("M4FortressV3", "Tier100"): {
+                        "cycle_flush": {"variant": "V2+A2.4", "liq_debt_e8": 1_500_000_000},
                     },
                 }
             )
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_def",
+                        "run_id": "v43_def",
                         "pulse_seq": 10,
                         "ts_ns": BASE_NS + 700,
                         "events_processed": 1234,
@@ -420,12 +438,12 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "summary_all.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_def",
+                        "run_id": "v43_def",
                         "global_max_abs_drift_e8": 0,
                         "arm_vaults": [],
                         "summary": {
                             "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                            "m_cum_ref": 329,
+                            "m_cum_ref": 334,
                             "events_total": 1300,
                             "global_max_abs_drift_e8": 0,
                             "portfolios": snaps,
@@ -443,20 +461,21 @@ class TestV4Telegram(unittest.TestCase):
             joined = "\n".join(sent)
             for req in (
                 tg.DEFAULT_TAG,
-                "CycleFlushV1",
                 "CycleFlushV2",
+                "M3V2 | M3CycleV2 ($100 Tier100)",
+                "M5V2 | M5HeavyCycleV2 ($100 Tier100)",
                 "G_c: $20.0000",
                 "debt_paid: $3.5000",
                 "liq_debt: $0.5000",
                 "to_vault",
                 "babies_spared=3",
-                "ISOLATED LIQUIDATION (-19.45% 5x)",
+                "ISOLATED LIQUIDATION (-19.45% 5x) | M4F3 | M4FortressV3 ($100 Tier100) | AVAXUSDT Long",
                 "LiqDebt acum: $15.0000",
-                "PRUNE EMERGENCY (Nivel 2A)",
-                "VAULT SWEEP (Opcion A+)",
-                "🟢 WIN | M3R | M3Ref ($100) | SOLUSDT Long",
-                "🔴 LOSS | M4R | M4Ref ($100) | DOGEUSDT Short",
-                "META $100 -> $150 ALCANZADA | M1V1 | M1CycleV1 ($100 Tier100)",
+                "PRUNE EMERGENCY (Nivel 2A) | M5R | M5HeavyRef ($100 Tier100) | INJUSDT Long",
+                "VAULT SWEEP (Opcion A+) | M3R | M3Ref ($100 Tier100)",
+                "🟢 WIN | M4F3 | M4FortressV3 ($100) | SOLUSDT Long",
+                "🔴 LOSS | M5V2 | M5HeavyCycleV2 ($100) | DOGEUSDT Short",
+                "META $100 -> $150 ALCANZADA | M3V2 | M3CycleV2 ($100 Tier100)",
             ):
                 self.assertIn(req, joined)
             for forbidden in (
@@ -466,9 +485,10 @@ class TestV4Telegram(unittest.TestCase):
                 "$200",
                 "$1,000",
                 "$2,000",
-                "FILUSDT",
-                "NMRUSDT",
+                "SUIUSDT",
+                "LINKUSDT",
                 "PENDLEUSDT",
+                "LTCUSDT",
                 "ADAUSDT",
                 "PruneAntiStub",
                 "HEARTBEAT",
@@ -476,15 +496,15 @@ class TestV4Telegram(unittest.TestCase):
             ):
                 self.assertNotIn(forbidden, joined)
 
-    def test_cycle_flush_v1_v2_alerts_all_tiers_with_explicit_all(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v42_tg_cf_") as tmp:
+    def test_cycle_flush_v2_alerts_all_tiers_with_explicit_all(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_cf_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
             cases = [
-                ("M3CycleV1", "M3_CycleV1", "V1", "Tier100", 1, 90_000.0, 2_000_000_000, 150_000_000, 100_000_000, 3),
-                ("M1CycleV2", "M1_CycleV2", "V2", "Tier200", 2, 108_000.0, 3_000_000_000, 200_000_000, 50_000_000, 2),
-                ("M4CycleV1", "M4_CycleV1", "V1", "Tier1000", 3, 72_000.0, 12_000_000_000, 800_000_000, 0, 1),
-                ("M4CycleV2", "M4_CycleV2", "V2", "Tier2000", 4, 86_400.0, 25_000_000_000, 1_500_000_000, 250_000_000, 4),
+                ("M3CycleV2", "M3_CycleV2", "V2", "Tier100", 1, 90_000.0, 2_000_000_000, 150_000_000, 100_000_000, 3),
+                ("M5HeavyCycleV2", "M5_Heavy_CycleV2", "V2", "Tier200", 2, 108_000.0, 3_000_000_000, 200_000_000, 50_000_000, 2),
+                ("M4FortressV3", "M4_FortressV3", "V2", "Tier1000", 3, 72_000.0, 12_000_000_000, 800_000_000, 0, 1),
+                ("M3CycleV2", "M3_CycleV2", "V2", "Tier2000", 4, 86_400.0, 25_000_000_000, 1_500_000_000, 250_000_000, 4),
             ]
             for idx, (arm, sub, cv, tier, cnum, el_s, g_e8, red_e8, dp_e8, sp) in enumerate(cases):
                 net_post_e8 = g_e8 - red_e8
@@ -520,6 +540,14 @@ class TestV4Telegram(unittest.TestCase):
                     },
                 )
 
+            sent_def: list[str] = []
+            st_def = tg.NotifierState()
+            n_def = tg.poll_once(vdir, st_def, tg.TelegramSender(dry_run=True, sink=sent_def.append))
+            self.assertEqual(n_def, 1)
+            self.assertIn("M3V2 | M3CycleV2", sent_def[0])
+            self.assertIn("$100 Tier100", sent_def[0])
+            self.assertIn("CycleFlushV2", sent_def[0])
+
             sent: list[str] = []
             st = tg.NotifierState()
             n = tg.poll_once(
@@ -530,8 +558,8 @@ class TestV4Telegram(unittest.TestCase):
                 tier_filter=tg.parse_tier_filter("ALL"),
             )
             self.assertEqual(n, 4)
-            msg_100 = next(m for m in sent if "M3V1 | M3CycleV1" in m)
-            self.assertIn("$100 Tier100", msg_100)
+            msg_100 = next(m for m in sent if "M3V2 | M3CycleV2" in m and "$100 Tier100" in m)
+            self.assertIn("CycleFlushV2", msg_100)
             self.assertIn("25.00h", msg_100)
             self.assertIn("G_c: $20.0000", msg_100)
             self.assertIn("debt_paid: $1.0000", msg_100)
@@ -539,30 +567,32 @@ class TestV4Telegram(unittest.TestCase):
             self.assertIn("babies_spared=3 | taker=2 | drift_e8=0", msg_100)
             self.assertIn(tg.DEFAULT_TAG, msg_100)
 
-            msg_200 = next(m for m in sent if "M1V2 | M1CycleV2" in m)
+            msg_200 = next(m for m in sent if "M5V2 | M5HeavyCycleV2" in m)
             self.assertIn("$200 Tier200", msg_200)
+            self.assertIn("CycleFlushV2", msg_200)
             self.assertIn("30.00h", msg_200)
 
-            msg_1k = next(m for m in sent if "M4V1 | M4CycleV1" in m)
+            msg_1k = next(m for m in sent if "M4F3 | M4FortressV3" in m)
             self.assertIn("$1,000 Tier1000", msg_1k)
+            self.assertIn("CycleFlushV2", msg_1k)
             self.assertIn("20.00h", msg_1k)
 
-            msg_2k = next(m for m in sent if "M4V2 | M4CycleV2" in m)
-            self.assertIn("$2,000 Tier2000", msg_2k)
+            msg_2k = next(m for m in sent if "M3V2 | M3CycleV2" in m and "$2,000 Tier2000" in m)
+            self.assertIn("CycleFlushV2", msg_2k)
             self.assertIn("24.00h", msg_2k)
 
     def test_isolated_liquidation_any_arm_and_cross_file_dedup(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v42_tg_liq_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_liq_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
 
             # Cycle arm with BOTH events.jsonl liquidation and trades.jsonl IsolatedLiquidation (same trade_id -> 1 alert)
             _append_jsonl(
-                vdir / "M4_CycleV1" / "events.jsonl",
+                vdir / "M5_Heavy_CycleV2" / "events.jsonl",
                 {
                     "event_type": "liquidation",
                     "ts_ns": BASE_NS + 100,
-                    "arm": "M4CycleV1",
+                    "arm": "M5HeavyCycleV2",
                     "tier": "Tier100",
                     "symbol": "DOGEUSDT",
                     "side": "Short",
@@ -575,10 +605,10 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M4_CycleV1" / "trades.jsonl",
+                vdir / "M5_Heavy_CycleV2" / "trades.jsonl",
                 {
                     "trade_id": 501,
-                    "arm": "M4CycleV1",
+                    "arm": "M5HeavyCycleV2",
                     "tier": "Tier100",
                     "symbol": "DOGEUSDT",
                     "side": "Short",
@@ -619,26 +649,26 @@ class TestV4Telegram(unittest.TestCase):
             )
             self.assertEqual(n, 2)
             m3_msg = next(m for m in sent if "M3R | M3Ref" in m)
-            m4_msg = next(m for m in sent if "M4V1 | M4CycleV1" in m)
+            m5_msg = next(m for m in sent if "M5V2 | M5HeavyCycleV2" in m)
             self.assertIn("ISOLATED LIQUIDATION (-19.45% 5x)", m3_msg)
             self.assertIn("$2,000 Tier2000", m3_msg)
             self.assertIn("LiqDebt acum:", m3_msg)
-            self.assertIn("ISOLATED LIQUIDATION (-19.45% 5x)", m4_msg)
-            self.assertIn("$100 Tier100", m4_msg)
-            self.assertIn("LiqDebt acum: $4.0000", m4_msg)
+            self.assertIn("ISOLATED LIQUIDATION (-19.45% 5x)", m5_msg)
+            self.assertIn("$100 Tier100", m5_msg)
+            self.assertIn("LiqDebt acum: $4.0000", m5_msg)
 
     def test_prune_emergency_level_2a_2b_ref_arms_and_dedup(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v42_tg_prune_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_prune_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
 
-            # Level 2A on M1Ref (events + trades within 15s -> 1 alert)
+            # Level 2A on M5HeavyRef (events + trades within 15s -> 1 alert)
             _append_jsonl(
-                vdir / "M1_Ref" / "events.jsonl",
+                vdir / "M5_Heavy_Ref" / "events.jsonl",
                 {
                     "event_type": "prune_action",
                     "ts_ns": BASE_NS + 1_000_000_000,
-                    "arm": "M1Ref",
+                    "arm": "M5HeavyRef",
                     "tier": "Tier100",
                     "symbol": "STRKUSDT",
                     "side": "Long",
@@ -651,10 +681,10 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M1_Ref" / "trades.jsonl",
+                vdir / "M5_Heavy_Ref" / "trades.jsonl",
                 {
                     "trade_id": 20,
-                    "arm": "M1Ref",
+                    "arm": "M5HeavyRef",
                     "tier": "Tier100",
                     "symbol": "STRKUSDT",
                     "side": "Long",
@@ -697,11 +727,11 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M3_CycleV1" / "events.jsonl",
+                vdir / "M3_CycleV2" / "events.jsonl",
                 {
                     "event_type": "prune_action",
                     "ts_ns": BASE_NS + 2_700_000_000,
-                    "arm": "M3CycleV1",
+                    "arm": "M3CycleV2",
                     "tier": "Tier100",
                     "symbol": "ADAUSDT",
                     "side": "Long",
@@ -738,30 +768,57 @@ class TestV4Telegram(unittest.TestCase):
                 tier_filter=tg.parse_tier_filter("ALL"),
             )
             self.assertEqual(n, 3)
-            m1_msg = next(m for m in sent if "M1R | M1Ref" in m)
+            m5_msg = next(m for m in sent if "M5R | M5HeavyRef" in m)
             m4_msg = next(m for m in sent if "M4R | M4Ref" in m)
             m3_msg = next(m for m in sent if "M3R | M3Ref" in m)
-            self.assertIn("PRUNE EMERGENCY (Nivel 2A)", m1_msg)
+            self.assertIn("PRUNE EMERGENCY (Nivel 2A)", m5_msg)
             self.assertIn("PRUNE EMERGENCY (Nivel 2B)", m4_msg)
             self.assertIn("PRUNE EMERGENCY (Nivel 2A/2B)", m3_msg)
+            joined = "\n".join(sent)
+            self.assertNotIn("M3CycleV2", joined)
+            self.assertNotIn("ADAUSDT", joined)
+            self.assertNotIn("LINKUSDT", joined)
 
     def test_vault_sweep_and_goal_100_to_150_anti_double_count(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v42_tg_150_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_150_") as tmp:
             vdir = Path(tmp) / "vault"
             state_path = Path(tmp) / "state.json"
             _init_vault_dirs(vdir)
 
+            for idx_sw, (arm, sub, phase) in enumerate(
+                (
+                    ("M3Ref", "M3_Ref", "Payback"),
+                    ("M5HeavyRef", "M5_Heavy_Ref", "Payback"),
+                    ("M4Ref", "M4_Ref", "Payback"),
+                    ("M4FortressV3", "M4_FortressV3", "HouseMoney"),
+                )
+            ):
+                _append_jsonl(
+                    vdir / sub / "events.jsonl",
+                    {
+                        "event_type": "vault_sweep",
+                        "ts_ns": BASE_NS + 100 + idx_sw,
+                        "arm": arm,
+                        "tier": "Tier100",
+                        "amount_e8": 100_000_000,
+                        "op_wallet_after_e8": 100 * SCALE_E8,
+                        "vault_pending_after_e8": 0,
+                        "vault_locked_after_e8": 100_000_000,
+                        "phase_after": phase,
+                    },
+                )
+            # Non-sweep CycleV2 vault_sweep event MUST be ignored
             _append_jsonl(
-                vdir / "M4_Ref" / "events.jsonl",
+                vdir / "M3_CycleV2" / "events.jsonl",
                 {
                     "event_type": "vault_sweep",
-                    "ts_ns": BASE_NS + 100,
-                    "arm": "M4Ref",
+                    "ts_ns": BASE_NS + 150,
+                    "arm": "M3CycleV2",
                     "tier": "Tier100",
-                    "amount_e8": 100_000_000,
+                    "amount_e8": 50_000_000,
                     "op_wallet_after_e8": 100 * SCALE_E8,
                     "vault_pending_after_e8": 0,
-                    "vault_locked_after_e8": 100_000_000,
+                    "vault_locked_after_e8": 50_000_000,
                     "phase_after": "Payback",
                 },
             )
@@ -769,19 +826,19 @@ class TestV4Telegram(unittest.TestCase):
             # Pulse 1: Op=$119 + uPnL=$10 + VL=$20 = $149.00, poisoned equity_mtm_e8=$999 -> MUST NOT trigger $150!
             snaps_149 = _make_snapshots(
                 {
-                    ("M1CycleV1", "Tier100"): {
+                    ("M3CycleV2", "Tier100"): {
                         "wallet_e8": 119 * SCALE_E8,
                         "unrealized_pnl_e8": 10 * SCALE_E8,
                         "vault_locked_e8": 20 * SCALE_E8,
                         "equity_mtm_e8": 999 * SCALE_E8,
-                        "cycle_flush": {"variant": "V1", "vault_locked_e8": 20 * SCALE_E8},
+                        "cycle_flush": {"variant": "V2", "vault_locked_e8": 20 * SCALE_E8},
                     }
                 }
             )
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_150",
+                        "run_id": "v43_150",
                         "pulse_seq": 1,
                         "ts_ns": BASE_NS + 200,
                         "events_processed": 10,
@@ -795,26 +852,31 @@ class TestV4Telegram(unittest.TestCase):
             sent: list[str] = []
             st = tg.NotifierState()
             n1 = tg.poll_once(vdir, st, tg.TelegramSender(dry_run=True, sink=sent.append))
-            self.assertEqual(n1, 1)
-            self.assertIn("VAULT SWEEP", sent[0])
-            self.assertNotIn("META $100 -> $150", sent[0])
+            self.assertEqual(n1, 4)
+            for msg in sent:
+                self.assertIn("VAULT SWEEP", msg)
+                self.assertNotIn("META $100 -> $150", msg)
+                self.assertNotIn("M3CycleV2", msg)
+            joined_sw = "\n".join(sent)
+            for arm_lbl in ("M3R | M3Ref", "M5R | M5HeavyRef", "M4R | M4Ref", "M4F3 | M4FortressV3"):
+                self.assertIn(arm_lbl, joined_sw)
 
             # Pulse 2: Op=$120 + uPnL=$10 + VL=$20 = $150.00 exact (even with poisoned equity_mtm_e8=$999) -> triggers ONCE
             snaps_150 = _make_snapshots(
                 {
-                    ("M1CycleV1", "Tier100"): {
+                    ("M3CycleV2", "Tier100"): {
                         "wallet_e8": 120 * SCALE_E8,
                         "unrealized_pnl_e8": 10 * SCALE_E8,
                         "vault_locked_e8": 20 * SCALE_E8,
                         "equity_mtm_e8": 999 * SCALE_E8,
-                        "cycle_flush": {"variant": "V1", "vault_locked_e8": 20 * SCALE_E8},
+                        "cycle_flush": {"variant": "V2", "vault_locked_e8": 20 * SCALE_E8},
                     }
                 }
             )
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_150",
+                        "run_id": "v43_150",
                         "pulse_seq": 2,
                         "ts_ns": BASE_NS + 300,
                         "events_processed": 20,
@@ -826,27 +888,28 @@ class TestV4Telegram(unittest.TestCase):
             )
             n2 = tg.poll_once(vdir, st, tg.TelegramSender(dry_run=True, sink=sent.append))
             self.assertEqual(n2, 1)
-            self.assertIn("META $100 -> $150 ALCANZADA", sent[1])
-            self.assertIn("$150.0000", sent[1])
-            self.assertIn("M1CycleV1", st.hit_150_arms)
+            self.assertIn("META $100 -> $150 ALCANZADA", sent[4])
+            self.assertIn("M3V2 | M3CycleV2", sent[4])
+            self.assertIn("$150.0000", sent[4])
+            self.assertIn("M3CycleV2", st.hit_150_arms)
             st.save_atomic(state_path)
 
-            # Pulse 3 after state reload ($156) -> does NOT re-trigger for M1CycleV1
+            # Pulse 3 after state reload ($156) -> does NOT re-trigger for M3CycleV2
             snaps_156 = _make_snapshots(
                 {
-                    ("M1CycleV1", "Tier100"): {
+                    ("M3CycleV2", "Tier100"): {
                         "wallet_e8": 124 * SCALE_E8,
                         "unrealized_pnl_e8": 12 * SCALE_E8,
                         "vault_locked_e8": 20 * SCALE_E8,
                         "equity_mtm_e8": 156 * SCALE_E8,
-                        "cycle_flush": {"variant": "V1", "vault_locked_e8": 20 * SCALE_E8},
+                        "cycle_flush": {"variant": "V2", "vault_locked_e8": 20 * SCALE_E8},
                     }
                 }
             )
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_150",
+                        "run_id": "v43_150",
                         "pulse_seq": 3,
                         "ts_ns": BASE_NS + 400,
                         "events_processed": 30,
@@ -861,8 +924,8 @@ class TestV4Telegram(unittest.TestCase):
             self.assertEqual(n3, 0)
 
     def test_include_tp_arm_all_and_none_plus_tp_tier_decoupled_from_criticals(self) -> None:
-        all_11 = {arm for arm, *_ in tg.V4_ARMS}
-        self.assertEqual(tg.parse_arm_set("ALL"), all_11)
+        all_6 = {arm for arm, *_ in tg.V4_ARMS}
+        self.assertEqual(tg.parse_arm_set("ALL"), all_6)
         self.assertEqual(tg.parse_arm_set("NONE"), set())
         args_a = tg.parse_args(["--include-tp-arm", "ALL", "--tp-tier", "Tier100"])
         args_b = tg.parse_args(["--include-tp-arms", "NONE", "--tp-tier", "Tier100"])
@@ -870,25 +933,20 @@ class TestV4Telegram(unittest.TestCase):
         self.assertEqual(args_b.include_tp_arm, "NONE")
 
         expected_short = {
-            "M1Ref": "M1R",
-            "M1CycleV1": "M1V1",
-            "M1CycleV2": "M1V2",
-            "M1FortressV3": "M1F3",
             "M3Ref": "M3R",
-            "M3CycleV1": "M3V1",
             "M3CycleV2": "M3V2",
+            "M5HeavyRef": "M5R",
+            "M5HeavyCycleV2": "M5V2",
             "M4Ref": "M4R",
-            "M4CycleV1": "M4V1",
-            "M4CycleV2": "M4V2",
             "M4FortressV3": "M4F3",
         }
 
-        with tempfile.TemporaryDirectory(prefix="v42_tg_all100_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_all100_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
             snaps = _make_snapshots(
                 {
-                    ("M3CycleV1", "Tier100"): {
+                    ("M3CycleV2", "Tier100"): {
                         "wallet_e8": 10_023_800_000,
                         "unrealized_pnl_e8": -14_200_000,
                         "vault_locked_e8": 0,
@@ -900,7 +958,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_live100",
+                        "run_id": "v43_live100",
                         "pulse_seq": 5,
                         "ts_ns": BASE_NS,
                         "events_processed": 500,
@@ -978,11 +1036,11 @@ class TestV4Telegram(unittest.TestCase):
 
             # Critical alerts on Tier200 / Tier1000 / Tier2000 still fire when tier_filter=ALL
             _append_jsonl(
-                vdir / "M4_CycleV2" / "events.jsonl",
+                vdir / "M5_Heavy_CycleV2" / "events.jsonl",
                 {
                     "event_type": "cycle_flush",
                     "ts_ns": BASE_NS + 90_000,
-                    "arm": "M4CycleV2",
+                    "arm": "M5HeavyCycleV2",
                     "tier": "Tier1000",
                     "variant": "V2",
                     "cycle_num": 2,
@@ -1005,10 +1063,10 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M1_Ref" / "trades.jsonl",
+                vdir / "M5_Heavy_Ref" / "trades.jsonl",
                 {
                     "trade_id": 9991,
-                    "arm": "M1Ref",
+                    "arm": "M5HeavyRef",
                     "tier": "Tier2000",
                     "symbol": "AVAXUSDT",
                     "side": "Long",
@@ -1049,11 +1107,11 @@ class TestV4Telegram(unittest.TestCase):
                 include_tp_arms=tg.parse_arm_set("ALL"),
                 tp_tier="Tier100",
             )
-            # 11 WIN (Tier100) + 11 LOSS (Tier100) + 3 criticals = 25
-            self.assertEqual(n, 25)
+            # 6 WIN (Tier100) + 6 LOSS (Tier100) + 3 criticals = 15
+            self.assertEqual(n, 15)
 
             trade_msgs = [m for m in sent if ("🟢 WIN |" in m or "🔴 LOSS |" in m)]
-            self.assertEqual(len(trade_msgs), 22)
+            self.assertEqual(len(trade_msgs), 12)
             for arm, short in expected_short.items():
                 self.assertTrue(
                     any(f"🟢 WIN | {short} | {arm} ($100) | EDENUSDT Short" in m for m in trade_msgs),
@@ -1074,12 +1132,12 @@ class TestV4Telegram(unittest.TestCase):
                 self.assertIn("uPnL: ", m)
                 self.assertIn(" | MTM: ", m)
 
-            m3v1_win = next(m for m in trade_msgs if "🟢 WIN | M3V1 | M3CycleV1 ($100) | EDENUSDT Short" in m)
+            m3v2_win = next(m for m in trade_msgs if "🟢 WIN | M3V2 | M3CycleV2 ($100) | EDENUSDT Short" in m)
             self.assertEqual(
-                m3v1_win.splitlines(),
+                m3v2_win.splitlines(),
                 [
                     tg.DEFAULT_TAG,
-                    "🟢 WIN | M3V1 | M3CycleV1 ($100) | EDENUSDT Short",
+                    "🟢 WIN | M3V2 | M3CycleV2 ($100) | EDENUSDT Short",
                     "Entry: 0.10000 -> Exit: 0.09988 (+12.00 bps)",
                     "Neto: +$0.0238 | Fees: $0.0042 | Hold: 12.3s",
                     "Wallet: $100.2380 | Vault: $0.0000 | Neto: +$0.0238",
@@ -1120,7 +1178,7 @@ class TestV4Telegram(unittest.TestCase):
             )
 
     def test_trade_alert_anti_double_count_compound_and_offset_resume(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v42_tg_dc_off_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_dc_off_") as tmp:
             vdir = Path(tmp) / "vault"
             state_path = Path(tmp) / "v4_tg_state.json"
             _init_vault_dirs(vdir)
@@ -1130,7 +1188,7 @@ class TestV4Telegram(unittest.TestCase):
             # uPnL % cap = -5 / 125 = -4.00% | E_total_MTM = 115 - 5 + 10 = $120.0000 (+20.00%) | Neto = 115 + 10 - 100 = +$25.0000
             snaps = _make_snapshots(
                 {
-                    ("M4CycleV2", "Tier100"): {
+                    ("M5HeavyCycleV2", "Tier100"): {
                         "wallet_e8": 115 * SCALE_E8,
                         "unrealized_pnl_e8": -5 * SCALE_E8,
                         "equity_mtm_e8": 999 * SCALE_E8,
@@ -1141,7 +1199,7 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_dc",
+                        "run_id": "v43_dc",
                         "pulse_seq": 12,
                         "ts_ns": BASE_NS,
                         "events_processed": 1200,
@@ -1152,11 +1210,11 @@ class TestV4Telegram(unittest.TestCase):
                 encoding="utf-8",
             )
             _append_jsonl(
-                vdir / "M4_CycleV2" / "regime_1m.jsonl",
+                vdir / "M5_Heavy_CycleV2" / "regime_1m.jsonl",
                 {
                     "pulse_seq": 12,
                     "ts_ns": BASE_NS,
-                    "arm": "M4CycleV2",
+                    "arm": "M5HeavyCycleV2",
                     "tiers": [
                         {
                             "tier": "Tier100",
@@ -1169,10 +1227,10 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M4_CycleV2" / "trades.jsonl",
+                vdir / "M5_Heavy_CycleV2" / "trades.jsonl",
                 {
                     "trade_id": 1,
-                    "arm": "M4CycleV2",
+                    "arm": "M5HeavyCycleV2",
                     "tier": "Tier100",
                     "symbol": "AAVEUSDT",
                     "side": "Long",
@@ -1219,10 +1277,10 @@ class TestV4Telegram(unittest.TestCase):
 
             # Pass 3: append trade #2 -> fires once with exact non-double-counted 5 metrics
             _append_jsonl(
-                vdir / "M4_CycleV2" / "trades.jsonl",
+                vdir / "M5_Heavy_CycleV2" / "trades.jsonl",
                 {
                     "trade_id": 2,
-                    "arm": "M4CycleV2",
+                    "arm": "M5HeavyCycleV2",
                     "tier": "Tier100",
                     "symbol": "AAVEUSDT",
                     "side": "Long",
@@ -1246,18 +1304,18 @@ class TestV4Telegram(unittest.TestCase):
                 tp_tier="Tier100",
             )
             self.assertEqual(n3, 1)
-            self.assertIn("🟢 WIN | M4V2 | M4CycleV2 ($100) | AAVEUSDT Long", sent2[0])
+            self.assertIn("🟢 WIN | M5V2 | M5HeavyCycleV2 ($100) | AAVEUSDT Long", sent2[0])
             self.assertIn("Wallet: $115.0000 | Vault: $10.0000 | Neto: +$25.0000", sent2[0])
             self.assertIn("uPnL: -$5.0000 (-4.00%) | MTM: $120.0000 (+20.00%)", sent2[0])
 
-            # Cold-start fallback without latest_state.json / regime_1m.jsonl / summary_all.json
+            # Cold-start fallback without latest_state.json / regime_1m.jsonl / summary_all.json (M4FortressV3 is in default DEFAULT_INCLUDE_TP_ARMS)
             cold_dir = Path(tmp) / "cold_vault"
             _init_vault_dirs(cold_dir)
             _append_jsonl(
-                cold_dir / "M1_Ref" / "trades.jsonl",
+                cold_dir / "M4_FortressV3" / "trades.jsonl",
                 {
                     "trade_id": 1,
-                    "arm": "M1Ref",
+                    "arm": "M4FortressV3",
                     "tier": "Tier100",
                     "symbol": "SOLUSDT",
                     "side": "Long",
@@ -1281,44 +1339,44 @@ class TestV4Telegram(unittest.TestCase):
                 ),
                 1,
             )
-            self.assertIn("🟢 WIN | M1R | M1Ref ($100) | SOLUSDT Long", cold_sent[0])
+            self.assertIn("🟢 WIN | M4F3 | M4FortressV3 ($100) | SOLUSDT Long", cold_sent[0])
             self.assertIn("Wallet: $100.0168 | Vault: $0.0000 | Neto: +$0.0168", cold_sent[0])
             self.assertIn("uPnL: +$0.0000 (+0.00%) | MTM: $100.0168 (+0.02%)", cold_sent[0])
 
     def test_fortress_v3_alerts_tier100_isolation_and_slot_veto_ignored(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v42_tg_f3_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_f3_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
 
-            # Tier100 alerts for M1FortressV3 & M4FortressV3 + slot_veto_signal/flight_blackbox_60s/shield_veto_signal noise + Tier200 leak guard
+            # Tier100 alerts for M4FortressV3 + slot_veto_signal/flight_blackbox_60s/shield_veto_signal noise + Tier200 leak guard
             _append_jsonl(
-                vdir / "M1_FortressV3" / "events.jsonl",
-                {"event_type": "slot_veto_signal", "ts_ns": BASE_NS + 5, "arm": "M1FortressV3", "tier": "Tier100", "symbol": "ZETAUSDT"},
+                vdir / "M4_FortressV3" / "events.jsonl",
+                {"event_type": "slot_veto_signal", "ts_ns": BASE_NS + 5, "arm": "M4FortressV3", "tier": "Tier100", "symbol": "LINKUSDT"},
             )
             _append_jsonl(
-                vdir / "M1_FortressV3" / "events.jsonl",
-                {"event_type": "flight_blackbox_60s", "ts_ns": BASE_NS + 6, "arm": "M1FortressV3", "tier": "Tier100", "symbol": "ZETAUSDT", "samples": []},
+                vdir / "M4_FortressV3" / "events.jsonl",
+                {"event_type": "flight_blackbox_60s", "ts_ns": BASE_NS + 6, "arm": "M4FortressV3", "tier": "Tier100", "symbol": "LINKUSDT", "samples": []},
             )
             _append_jsonl(
-                vdir / "M1_FortressV3" / "events.jsonl",
-                {"event_type": "shield_veto_signal", "ts_ns": BASE_NS + 7, "arm": "M1FortressV3", "tier": "Tier100", "symbol": "ZETAUSDT", "layer": "storm_shield"},
+                vdir / "M4_FortressV3" / "events.jsonl",
+                {"event_type": "shield_veto_signal", "ts_ns": BASE_NS + 7, "arm": "M4FortressV3", "tier": "Tier100", "symbol": "LINKUSDT", "layer": "storm_shield"},
             )
             _append_jsonl(
-                vdir / "M1_FortressV3" / "events.jsonl",
+                vdir / "M4_FortressV3" / "events.jsonl",
                 {
-                    "event_type": "cycle_flush", "ts_ns": BASE_NS + 100, "arm": "M1FortressV3", "tier": "Tier100",
-                    "variant": "V1", "cycle_num": 1, "cycle_elapsed_secs": 90_000.0,
+                    "event_type": "cycle_flush", "ts_ns": BASE_NS + 100, "arm": "M4FortressV3", "tier": "Tier100",
+                    "variant": "V2", "cycle_num": 1, "cycle_elapsed_secs": 90_000.0,
                     "cycle_op_gain_e8": 1_500_000_000, "actual_red_cost_e8": 100_000_000, "net_post_e8": 1_400_000_000,
                     "debt_paid_e8": 0, "liq_debt_e8": 0, "vault_transfer_e8": 700_000_000,
                     "capital_retained_e8": 700_000_000, "op_wallet_after_e8": 10_700_000_000,
                     "vault_locked_after_e8": 700_000_000, "reds_closed": 1, "babies_spared": 2,
-                    "taker_fills": 1, "theta_pct": 15.0, "ratio_pct": 6.67, "drift_e8": 0,
+                    "taker_fills": 1, "theta_pct": 11.0, "ratio_pct": 6.67, "drift_e8": 0,
                 },
             )
             _append_jsonl(
-                vdir / "M1_FortressV3" / "events.jsonl",
+                vdir / "M4_FortressV3" / "events.jsonl",
                 {
-                    "event_type": "vault_sweep", "ts_ns": BASE_NS + 150, "arm": "M1FortressV3", "tier": "Tier100",
+                    "event_type": "vault_sweep", "ts_ns": BASE_NS + 150, "arm": "M4FortressV3", "tier": "Tier100",
                     "amount_e8": 100_000_000, "op_wallet_after_e8": 10_700_000_000,
                     "vault_pending_after_e8": 0, "vault_locked_after_e8": 800_000_000, "phase_after": "HouseMoney",
                 },
@@ -1340,11 +1398,11 @@ class TestV4Telegram(unittest.TestCase):
                     "net_e8": -1_000_000_000, "exit_reason": "IsolatedLiquidation", "wallet_after_e8": 9_020_000_000,
                 },
             )
-            # Ref TP should be silenced when --include-tp-arm excludes Ref
+            # Ref TP MUST be silenced under DEFAULT_INCLUDE_TP_ARMS
             _append_jsonl(
-                vdir / "M1_Ref" / "trades.jsonl",
+                vdir / "M3_Ref" / "trades.jsonl",
                 {
-                    "trade_id": 303, "arm": "M1Ref", "tier": "Tier100", "symbol": "ZETAUSDT", "side": "Long",
+                    "trade_id": 303, "arm": "M3Ref", "tier": "Tier100", "symbol": "LTCUSDT", "side": "Long",
                     "entry_px_e8": 5 * SCALE_E8, "exit_px_e8": 5_050_000_00, "close_ts_ns": BASE_NS + 350,
                     "net_e8": 10_000_000, "net_bps": 10.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 10_010_000_000,
                 },
@@ -1353,68 +1411,62 @@ class TestV4Telegram(unittest.TestCase):
             _append_jsonl(
                 vdir / "M4_FortressV3" / "trades.jsonl",
                 {
-                    "trade_id": 304, "arm": "M4FortressV3", "tier": "Tier200", "symbol": "NMRUSDT", "side": "Long",
+                    "trade_id": 304, "arm": "M4FortressV3", "tier": "Tier200", "symbol": "SUIUSDT", "side": "Long",
                     "entry_px_e8": 10 * SCALE_E8, "exit_px_e8": 11 * SCALE_E8, "close_ts_ns": BASE_NS + 400,
                     "net_e8": 50_000_000, "net_bps": 10.0, "exit_reason": "TakeProfitSv", "wallet_after_e8": 20_050_000_000,
                 },
             )
             snaps = _make_snapshots(
                 {
-                    ("M1FortressV3", "Tier100"): {
+                    ("M4FortressV3", "Tier100"): {
                         "wallet_e8": 130 * SCALE_E8, "unrealized_pnl_e8": 5 * SCALE_E8,
                         "vault_locked_e8": 15 * SCALE_E8, "equity_mtm_e8": 150 * SCALE_E8,
-                        "cycle_flush": {"variant": "V1", "vault_locked_e8": 15 * SCALE_E8},
+                        "cycle_flush": {"variant": "V2+A2.4", "vault_locked_e8": 15 * SCALE_E8},
                     }
                 }
             )
             (vdir / "latest_state.json").write_text(
-                json.dumps({"run_id": "v42_f3", "pulse_seq": 3, "ts_ns": BASE_NS + 500, "events_processed": 100, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
+                json.dumps({"run_id": "v43_f3", "pulse_seq": 3, "ts_ns": BASE_NS + 500, "events_processed": 100, "global_max_abs_drift_e8": 0, "snapshots": snaps}),
                 encoding="utf-8",
             )
 
             sent: list[str] = []
             st = tg.NotifierState()
-            tp_no_ref = tg.parse_arm_set("M1CycleV1,M1CycleV2,M1FortressV3,M3CycleV1,M3CycleV2,M4CycleV1,M4CycleV2,M4FortressV3")
             n = tg.poll_once(
                 vdir,
                 st,
                 tg.TelegramSender(dry_run=True, sink=sent.append),
                 tier_filter=tg.parse_tier_filter("Tier100"),
-                include_tp_arms=tp_no_ref,
+                include_tp_arms=tg.parse_arm_set(tg.DEFAULT_INCLUDE_TP_ARMS),
                 tp_tier="Tier100",
             )
             self.assertEqual(n, 5, msg=f"expected 5 Fortress V3 Tier100 alerts, got {n}: {sent}")
             joined = "\n".join(sent)
-            self.assertIn("CYCLE FLUSH (CycleFlushV1 #1) | M1F3 | M1FortressV3", joined)
-            self.assertIn("VAULT SWEEP (Opcion A+) | M1F3 | M1FortressV3", joined)
+            self.assertIn("CYCLE FLUSH (CycleFlushV2 #1) | M4F3 | M4FortressV3", joined)
+            self.assertIn("VAULT SWEEP (Opcion A+) | M4F3 | M4FortressV3", joined)
             self.assertIn("🟢 WIN | M4F3 | M4FortressV3 ($100) | AAVEUSDT Long", joined)
             self.assertIn("ISOLATED LIQUIDATION (-19.45% 5x) | M4F3 | M4FortressV3 ($100 Tier100) | STRKUSDT Short", joined)
-            self.assertIn("META $100 -> $150 ALCANZADA | M1F3 | M1FortressV3 ($100 Tier100)", joined)
-            for forbidden in ("M1Ref", "Tier200", "NMRUSDT", "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal"):
+            self.assertIn("META $100 -> $150 ALCANZADA | M4F3 | M4FortressV3 ($100 Tier100)", joined)
+            for forbidden in ("M3Ref", "Tier200", "SUIUSDT", "LTCUSDT", "LINKUSDT", "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal"):
                 self.assertNotIn(forbidden, joined)
 
-    def test_heartbeat_and_eof_summary_opt_in_11_arms_dm1_dm3_dm4(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="v42_tg_hb_") as tmp:
+    def test_heartbeat_and_eof_summary_opt_in_6_arms_dm3_dm5_dm4(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_hb_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)
             overrides = {
-                ("M1Ref", "Tier100"): {"wallet_e8": 102 * SCALE_E8, "vault_locked_e8": 1 * SCALE_E8},
-                ("M1CycleV1", "Tier100"): {"wallet_e8": 105 * SCALE_E8, "unrealized_pnl_e8": 1 * SCALE_E8, "vault_locked_e8": 2 * SCALE_E8, "cycle_flush": {"variant": "V1", "vault_locked_e8": 2 * SCALE_E8, "cycle_state": "WATCHING", "cycle_elapsed_h": 28.0, "ratio_pct": 11.2, "theta_pct": 15.0, "cycles_completed": 1}},
-                ("M1CycleV2", "Tier100"): {"wallet_e8": 104 * SCALE_E8, "vault_locked_e8": 1 * SCALE_E8, "cycle_flush": {"variant": "V2", "vault_locked_e8": 1 * SCALE_E8}},
-                ("M1FortressV3", "Tier100"): {"wallet_e8": 107 * SCALE_E8, "vault_locked_e8": 2 * SCALE_E8, "cycle_flush": {"variant": "V1", "vault_locked_e8": 2 * SCALE_E8}},
                 ("M3Ref", "Tier100"): {"wallet_e8": 101 * SCALE_E8, "vault_locked_e8": 0},
-                ("M3CycleV1", "Tier100"): {"wallet_e8": 103 * SCALE_E8, "vault_locked_e8": 2 * SCALE_E8, "cycle_flush": {"variant": "V1", "vault_locked_e8": 2 * SCALE_E8}},
-                ("M3CycleV2", "Tier100"): {"wallet_e8": 102 * SCALE_E8, "vault_locked_e8": 1 * SCALE_E8, "cycle_flush": {"variant": "V2", "vault_locked_e8": 1 * SCALE_E8}},
-                ("M4Ref", "Tier100"): {"wallet_e8": 100 * SCALE_E8, "vault_locked_e8": 1 * SCALE_E8},
-                ("M4CycleV1", "Tier100"): {"wallet_e8": 103 * SCALE_E8, "vault_locked_e8": 1 * SCALE_E8, "cycle_flush": {"variant": "V1", "vault_locked_e8": 1 * SCALE_E8}},
-                ("M4CycleV2", "Tier100"): {"wallet_e8": 104 * SCALE_E8, "vault_locked_e8": 2 * SCALE_E8, "cycle_flush": {"variant": "V2", "vault_locked_e8": 2 * SCALE_E8}},
-                ("M4FortressV3", "Tier100"): {"wallet_e8": 106 * SCALE_E8, "vault_locked_e8": 2 * SCALE_E8, "cycle_flush": {"variant": "V1", "vault_locked_e8": 2 * SCALE_E8}},
+                ("M3CycleV2", "Tier100"): {"wallet_e8": 103 * SCALE_E8, "vault_locked_e8": 1 * SCALE_E8, "cycle_flush": {"variant": "V2", "vault_locked_e8": 1 * SCALE_E8, "cycle_state": "WATCHING", "cycle_elapsed_h": 28.0, "ratio_pct": 11.2, "theta_pct": 15.0, "cycles_completed": 1}},
+                ("M5HeavyRef", "Tier100"): {"wallet_e8": 101 * SCALE_E8, "vault_locked_e8": 1 * SCALE_E8},
+                ("M5HeavyCycleV2", "Tier100"): {"wallet_e8": 104 * SCALE_E8, "vault_locked_e8": 2 * SCALE_E8, "cycle_flush": {"variant": "V2", "vault_locked_e8": 2 * SCALE_E8}},
+                ("M4Ref", "Tier100"): {"wallet_e8": 100 * SCALE_E8, "vault_locked_e8": 0},
+                ("M4FortressV3", "Tier100"): {"wallet_e8": 104 * SCALE_E8, "unrealized_pnl_e8": 1 * SCALE_E8, "vault_locked_e8": 2 * SCALE_E8, "cycle_flush": {"variant": "V2+A2.4", "vault_locked_e8": 2 * SCALE_E8}},
             }
             snaps = _make_snapshots(overrides)
             (vdir / "latest_state.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_hb",
+                        "run_id": "v43_hb",
                         "pulse_seq": 40,
                         "ts_ns": BASE_NS,
                         "events_processed": 9999,
@@ -1456,24 +1508,20 @@ class TestV4Telegram(unittest.TestCase):
                 self.assertIn(short, hb)
             for tier_hdr in ("[$100 Tier100]", "[$200 Tier200]", "[$1,000 Tier1000]", "[$2,000 Tier2000]"):
                 self.assertIn(tier_hdr, hb)
-            for grp in ("dM1:", "dM3:", "dM4:", "dRef:"):
+            for grp in ("dM3:", "dM5:", "dM4:", "dRef:"):
                 self.assertIn(grp, hb)
-            self.assertLess(hb.index("dM1:"), hb.index("dM3:"))
-            self.assertLess(hb.index("dM3:"), hb.index("dM4:"))
+            self.assertNotIn("dM1:", hb)
+            self.assertLess(hb.index("dM3:"), hb.index("dM5:"))
+            self.assertLess(hb.index("dM5:"), hb.index("dM4:"))
             self.assertLess(hb.index("dM4:"), hb.index("dRef:"))
             for lbl in (
-                "M1CycleV1-M1Ref=+$5.00",
-                "M1CycleV2-M1Ref=+$2.00",
-                "M1FortressV3-M1Ref=+$6.00",
-                "M1FortressV3-M1CycleV1=+$1.00",
-                "M3CycleV1-M3Ref=+$4.00",
-                "M3CycleV2-M3Ref=+$2.00",
-                "M4CycleV1-M4Ref=+$3.00",
-                "M4CycleV2-M4Ref=+$5.00",
+                "M3CycleV2-M3Ref=+$3.00",
+                "M5HeavyCycleV2-M5HeavyRef=+$4.00",
+                "M5HeavyCycleV2-M3CycleV2=+$2.00",
+                "M5HeavyRef-M3Ref=+$1.00",
                 "M4FortressV3-M4Ref=+$7.00",
-                "M4FortressV3-M4CycleV1=+$4.00",
-                "M1Ref-M3Ref=+$2.00",
-                "M4Ref-M3Ref=$0.00",
+                "M4FortressV3-M3CycleV2=+$3.00",
+                "M4Ref-M3Ref=-$1.00",
             ):
                 self.assertIn(lbl, hb)
 
@@ -1491,12 +1539,12 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "summary_all.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_hb",
+                        "run_id": "v43_hb",
                         "global_max_abs_drift_e8": 0,
                         "arm_vaults": [],
                         "summary": {
                             "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                            "m_cum_ref": 329,
+                            "m_cum_ref": 334,
                             "events_total": 9999,
                             "global_max_abs_drift_e8": 0,
                             "portfolios": snaps,
@@ -1518,7 +1566,7 @@ class TestV4Telegram(unittest.TestCase):
                 0,
             )
 
-            # Explicit emit_eof_summary=True fires ONCE with M_cum=329 and suppresses subsequent heartbeats
+            # Explicit emit_eof_summary=True fires ONCE with M_cum=334 and suppresses subsequent heartbeats
             n_eof = tg.poll_once(
                 vdir,
                 st,
@@ -1532,7 +1580,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertLessEqual(n_eof, 2)
             eof_msg = "\n".join(sent[-n_eof:])
             self.assertIn("RESUMEN FINAL EOF", eof_msg)
-            self.assertIn("M_cum=329", eof_msg)
+            self.assertIn("M_cum=334", eof_msg)
             self.assertEqual(
                 tg.poll_once(
                     vdir,
@@ -1602,18 +1650,18 @@ class TestV4Telegram(unittest.TestCase):
         self.assertEqual(res_st.returncode, 0, msg=res_st.stderr)
         self.assertIn("SELF-TEST PASS", res_st.stdout)
 
-        with tempfile.TemporaryDirectory(prefix="v42_tg_cli_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="v43_tg_cli_") as tmp:
             vdir = Path(tmp) / "vault"
             st_file = Path(tmp) / "state.json"
             _init_vault_dirs(vdir)
             _append_jsonl(
-                vdir / "M1_CycleV1" / "events.jsonl",
+                vdir / "M3_CycleV2" / "events.jsonl",
                 {
                     "event_type": "cycle_flush",
                     "ts_ns": BASE_NS + 1,
-                    "arm": "M1CycleV1",
+                    "arm": "M3CycleV2",
                     "tier": "Tier100",
-                    "variant": "V1",
+                    "variant": "V2",
                     "cycle_num": 1,
                     "cycle_elapsed_secs": 86_400.0,
                     "cycle_op_gain_e8": 500_000_000,
@@ -1634,13 +1682,13 @@ class TestV4Telegram(unittest.TestCase):
                 },
             )
             _append_jsonl(
-                vdir / "M1_CycleV1" / "events.jsonl",
+                vdir / "M3_CycleV2" / "events.jsonl",
                 {
                     "event_type": "cycle_flush",
                     "ts_ns": BASE_NS + 2,
-                    "arm": "M1CycleV1",
+                    "arm": "M3CycleV2",
                     "tier": "Tier2000",
-                    "variant": "V1",
+                    "variant": "V2",
                     "cycle_num": 1,
                     "cycle_elapsed_secs": 86_400.0,
                     "cycle_op_gain_e8": 5_000_000_000,
@@ -1664,10 +1712,10 @@ class TestV4Telegram(unittest.TestCase):
             (vdir / "summary_all.json").write_text(
                 json.dumps(
                     {
-                        "run_id": "v42_cli",
+                        "run_id": "v43_cli",
                         "global_max_abs_drift_e8": 0,
                         "arm_vaults": [],
-                        "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 329, "events_total": 50, "global_max_abs_drift_e8": 0, "portfolios": snaps},
+                        "summary": {"classification": "DIAGNOSTIC_ABLATION_ONLY", "m_cum_ref": 334, "events_total": 50, "global_max_abs_drift_e8": 0, "portfolios": snaps},
                     }
                 ),
                 encoding="utf-8",
@@ -1697,7 +1745,8 @@ class TestV4Telegram(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(res_dry1.returncode, 0, msg=res_dry1.stderr)
-            self.assertIn("CYCLE FLUSH (CycleFlushV1 #1)", res_dry1.stdout)
+            self.assertIn("CYCLE FLUSH (CycleFlushV2 #1)", res_dry1.stdout)
+            self.assertIn("M3V2 | M3CycleV2", res_dry1.stdout)
             self.assertIn("$100 Tier100", res_dry1.stdout)
             self.assertNotIn("Tier2000", res_dry1.stdout)
             self.assertNotIn("RESUMEN FINAL EOF", res_dry1.stdout)
@@ -1716,7 +1765,7 @@ class TestV4Telegram(unittest.TestCase):
             self.assertEqual(res_dry2.returncode, 0, msg=res_dry2.stderr)
             self.assertEqual(res_dry2.stdout.strip(), "")
 
-            # Explicit --eof-summary --tiers ALL emits EOF summary with M_cum=329 and dM1/dM3/dM4 once
+            # Explicit --eof-summary --tiers ALL emits EOF summary with M_cum=334 and dM3/dM5/dM4/dRef once
             res_eof = subprocess.run(
                 [sys.executable, "-B", str(SCRIPTS_DIR / "vortex_alfa4_telegram.py"), "--vault-dir", str(vdir), "--state-file", str(st_file), "--tiers", "ALL", "--eof-summary", "--dry-run", "--once"],
                 cwd=str(REPO_ROOT),
@@ -1728,13 +1777,14 @@ class TestV4Telegram(unittest.TestCase):
             )
             self.assertEqual(res_eof.returncode, 0, msg=res_eof.stderr)
             self.assertIn("RESUMEN FINAL EOF", res_eof.stdout)
-            self.assertIn("M_cum=329", res_eof.stdout)
-            self.assertIn("dM1:", res_eof.stdout)
+            self.assertIn("M_cum=334", res_eof.stdout)
             self.assertIn("dM3:", res_eof.stdout)
+            self.assertIn("dM5:", res_eof.stdout)
             self.assertIn("dM4:", res_eof.stdout)
             self.assertIn("dRef:", res_eof.stdout)
+            self.assertNotIn("dM1:", res_eof.stdout)
 
-    def test_systemd_tg_unit_execstart_silences_ref_and_includes_8_cycle_fortress_arms(self) -> None:
+    def test_systemd_tg_unit_execstart_silences_ref_and_includes_3_cycle_fortress_arms(self) -> None:
         import shlex
 
         unit_txt = (REPO_ROOT / "deploy" / "v4" / "vortex-alfa4-tg.service").read_text(encoding="utf-8")
@@ -1748,12 +1798,10 @@ class TestV4Telegram(unittest.TestCase):
         self.assertEqual(args.state_file, "data_local/v4_tg_state.json")
         self.assertFalse(args.eof_summary)
         tp_arms = tg.parse_arm_set(args.include_tp_arm)
-        expected_8 = {
-            "M1CycleV1", "M1CycleV2", "M1FortressV3",
-            "M3CycleV1", "M3CycleV2",
-            "M4CycleV1", "M4CycleV2", "M4FortressV3",
-        }
-        self.assertEqual(tp_arms, expected_8)
+        expected_3 = {"M3CycleV2", "M5HeavyCycleV2", "M4FortressV3"}
+        self.assertEqual(tp_arms, expected_3)
+        self.assertEqual(len(tg.REF_ARMS), 3)
+        self.assertEqual(tg.REF_ARMS, frozenset({"M3Ref", "M5HeavyRef", "M4Ref"}))
         self.assertTrue(tp_arms.isdisjoint(tg.REF_ARMS))
 
 

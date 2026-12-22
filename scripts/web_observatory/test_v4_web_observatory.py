@@ -292,8 +292,10 @@ class TestWebObservatoryV43(unittest.TestCase):
 
     def test_v41_v421_historical_vault_backward_compatibility(self) -> None:
         m1_arm, m1_dir = "M1" + "Ref", "M1_" + "Ref"
+        m1_v2_arm, m1_v2_dir = "M1Cycle" + "V2", "M1_" + "CycleV2"
         v1_arm, v1_dir = "M3Cycle" + "V1", "M3_" + "CycleV1"
         leg_sym = "ZETA" + "USDT"
+        leg_sym2 = "FIL" + "USDT"
         leg_diff1 = "m1_" + "v1_minus_m1_ref"
         leg_diff2 = "m3_" + "v1_minus_m3_ref"
 
@@ -301,6 +303,7 @@ class TestWebObservatoryV43(unittest.TestCase):
             vdir = Path(tmp)
             snaps = [_tier_snap(a, t, 100 if t == "Tier100" else 2000, 1)
                      for a in (m1_arm, v1_arm) for t in ("Tier100", "Tier2000")]
+            (vdir / m1_v2_dir).mkdir(parents=True, exist_ok=True)
             for arm, subdir in ((m1_arm, m1_dir), (v1_arm, v1_dir)):
                 vp = vdir / subdir
                 vp.mkdir(parents=True, exist_ok=True)
@@ -316,10 +319,16 @@ class TestWebObservatoryV43(unittest.TestCase):
                     "arm": arm, "tier": "Tier100", "trade_id": 1, "symbol": leg_sym, "side": "Long",
                     "first_hit_10_20": "Timeout", "first_hit_ms": 60_000, "mo_60s_bps": 1.0,
                 }])
-                _write_jsonl(vp / "regime_1m.jsonl", [{
+                reg_row = {
                     "ts_ns": BASE_TS_NS + 60_000_000_000, "pulse_seq": 1,
                     "tiers": [s for s in snaps if s["arm"] == arm],
-                }])
+                }
+                if arm == v1_arm:
+                    reg_row["symbols"] = [
+                        {"symbol": leg_sym, "mid_e8": 5 * E8},
+                        {"symbol": leg_sym2, "mid_e8": 2 * E8},
+                    ]
+                _write_jsonl(vp / "regime_1m.jsonl", [reg_row])
                 _write_jsonl(vp / "open_snap_15m.jsonl", [])
                 (vp / "summary.json").write_text(json.dumps({
                     "arm": arm, "max_abs_drift_e8": 0, "tiers": [s for s in snaps if s["arm"] == arm],
@@ -336,13 +345,23 @@ class TestWebObservatoryV43(unittest.TestCase):
             base, _ = self._serve(vdir)
             for route in ("/api/status", "/api/audit", "/api/audit?format=text",
                           f"/api/vault/{m1_arm}/trades?tier=Tier100",
+                          f"/api/vault/{m1_v2_arm}/trades?tier=Tier100",
                           f"/api/vault/{v1_arm}/trades?tier=Tier100",
                           f"/api/klines?symbol={leg_sym}&interval=5m&arm={m1_arm}&tier=Tier100"):
                 code, _, _ = _http_get(base, route)
                 self.assertEqual(code, 200, msg=f"historical compat failed on {route}: {code}")
 
+            kl2_code, _, kl2_bytes = _http_get(
+                base, f"/api/klines?symbol={leg_sym2}&interval=1m&arm={v1_arm}&tier=Tier100"
+            )
+            self.assertEqual(kl2_code, 200, msg=f"historical regime-only klines failed: {kl2_code}")
+            kl2 = json.loads(kl2_bytes)
+            self.assertEqual(len(kl2["candles"]), 1)
+            self.assertAlmostEqual(kl2["candles"][0]["c"], 2.0, places=4)
+
             st = json.loads(_http_get(base, "/api/status")[2])
             self.assertIn(m1_arm, st["active_arms"])
+            self.assertIn(m1_v2_arm, st["active_arms"])
             self.assertIn(v1_arm, st["active_arms"])
             self.assertEqual(st["bg01_1t"]["total"], 2)
             self.assertEqual(st["bg01_1t"]["bg06"]["stop10_hit_count"], 0)
