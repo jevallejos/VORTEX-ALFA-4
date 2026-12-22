@@ -1109,12 +1109,12 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
 
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 338
+        summary.m_cum_ref == 339
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 40
+            && summary.portfolios.len() == 44
             && summary.global_max_abs_drift_e8 == 0,
         &format!(
-            "24-sym 10x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
+            "24-sym 11x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
             summary.m_cum_ref,
             summary.specs_loaded,
             summary.portfolios.len(),
@@ -1122,7 +1122,7 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
         ),
     )?;
 
-    // All 17 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
+    // All 19 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
     let diffs = [
         (
             "m3_v2_minus_m3_ref",
@@ -1215,6 +1215,18 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
             &summary.m4_v4_minus_m4_v3,
         ),
         (
+            "m4_manual_minus_m4_ref",
+            ArmId::M4Manual,
+            ArmId::M4Ref,
+            &summary.m4_manual_minus_m4_ref,
+        ),
+        (
+            "m4_manual_minus_m4_fortress_v3",
+            ArmId::M4Manual,
+            ArmId::M4FortressV3,
+            &summary.m4_manual_minus_m4_fortress_v3,
+        ),
+        (
             "m4_ref_minus_m3_ref",
             ArmId::M4Ref,
             ArmId::M3Ref,
@@ -1265,11 +1277,11 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_raw)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     check(
-        sum_all.arm_vaults.len() == 10
+        sum_all.arm_vaults.len() == 11
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 40
+            && latest.snapshots.len() == 44
             && latest.global_max_abs_drift_e8 == 0,
-        "10-vault summary_all / latest_state checks failed",
+        "11-vault summary_all / latest_state checks failed",
     )?;
 
     for arm in ArmId::ALL {
@@ -1347,6 +1359,11 @@ fn full_6_arms_6_vaults_24_portfolios_24_symbols_e2e() -> TestResult {
             check(
                 !cf_tiers.is_empty(),
                 &format!("{vdir} expected TargetMtmAll CycleFlush event"),
+            )?;
+        } else if pol.is_manual_arm() {
+            check(
+                cf_tiers.is_empty(),
+                "M4Manual must never auto-emit CycleFlush without manual command",
             )?;
         } else {
             check(

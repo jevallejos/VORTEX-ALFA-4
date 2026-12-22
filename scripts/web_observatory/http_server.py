@@ -13,10 +13,11 @@ from . import (
     ARM_META, E8, M_CUM_V4, TARGET_BPS_BY_ARM, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
 )
 from .klines_cache import KlinesCache
+from .manual_cmd import MAX_MANUAL_BODY_BYTES, ManualCmdError, enqueue_manual_command
 from .ui_matrix import render_matrix_html
 from .ui_templates import render_dashboard_html, render_legacy_html
 from .vault_history import (
-    arm_badge_any, is_fortress_any, is_target_any, sort_arms_canonical,
+    arm_badge_any, is_fortress_any, is_manual_any, is_target_any, sort_arms_canonical,
     synth_arm_meta, target_bps_any, universe_any, uses_dir_drift_any,
     uses_storm_shield_any,
 )
@@ -75,6 +76,7 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
             row.setdefault("vault_dir", meta_for(arm)[0])
             row.setdefault("is_fortress", is_fortress_any(arm))
             row.setdefault("is_target", is_target_any(arm))
+            row.setdefault("is_manual", is_manual_any(arm))
             row.setdefault("uses_storm_shield", uses_storm_shield_any(arm))
             row.setdefault("uses_dir_drift", uses_dir_drift_any(arm))
             row.setdefault("arm_badge", arm_badge_any(arm))
@@ -116,6 +118,7 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
         vdir, short, label, tr_on, univ_name, cyc_var = meta_for(arm)
         is_fort = is_fortress_any(arm)
         is_tgt = is_target_any(arm)
+        is_man = is_manual_any(arm)
         uses_ss = uses_storm_shield_any(arm)
         uses_dd = uses_dir_drift_any(arm)
         badge = arm_badge_any(arm)
@@ -158,20 +161,21 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
                 "closed_positions": int(p.get("closed_positions", 0)),
                 "is_fortress": is_fort,
                 "is_target": is_tgt,
+                "is_manual": is_man,
                 "uses_storm_shield": uses_ss,
                 "uses_dir_drift": uses_dd,
                 "arm_badge": badge,
             })
         heatmap.append({
             "arm": arm, "short": short, "label": label, "vault_dir": vdir,
-            "cycle_variant": cyc_var, "is_fortress": is_fort, "is_target": is_tgt,
+            "cycle_variant": cyc_var, "is_fortress": is_fort, "is_target": is_tgt, "is_manual": is_man,
             "uses_storm_shield": uses_ss, "uses_dir_drift": uses_dd,
             "arm_badge": badge, "cells": cells,
         })
         arms_meta.append({
             "arm": arm, "vault_dir": vdir, "short": short, "label": label,
             "treasury_enabled": tr_on, "universe_name": univ_name, "cycle_variant": cyc_var,
-            "is_fortress": is_fort, "is_target": is_tgt,
+            "is_fortress": is_fort, "is_target": is_tgt, "is_manual": is_man,
             "uses_storm_shield": uses_ss, "uses_dir_drift": uses_dd,
             "target_bps_by_tier": TARGET_BPS_BY_ARM.get(arm, {}),
             "arm_badge": badge,
@@ -239,7 +243,10 @@ def _build_audit_json(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def make_observatory_handler(
-    store: VaultObservatoryStore, klines_cache: KlinesCache, status_cache_ttl_s: float = 2.0,
+    store: VaultObservatoryStore,
+    klines_cache: KlinesCache,
+    status_cache_ttl_s: float = 2.0,
+    manual_cmd_dir: Any = None,
 ) -> type[BaseHTTPRequestHandler]:
     """Create strict BaseHTTPRequestHandler bound to VaultObservatoryStore and KlinesCache with cached /api/status."""
     status_lock = threading.Lock()
@@ -257,7 +264,9 @@ def make_observatory_handler(
                 and status_cache["sig"] == sig
             ):
                 return status_cache["body"]
-            body = _json_bytes(_enrich_status(store.get_audit_payload(), store=store))
+            payload = _enrich_status(store.get_audit_payload(), store=store)
+            payload["manual_enabled"] = manual_cmd_dir is not None
+            body = _json_bytes(payload)
             status_cache["ts"] = time.monotonic()
             status_cache["sig"] = _status_disk_sig(store)
             status_cache["body"] = body
@@ -369,6 +378,27 @@ def make_observatory_handler(
                 self._send_json(400, {"error": str(exc)})
                 return
             self._send_json(404, {"error": "Not Found"})
+
+        def do_POST(self) -> None:
+            path = urlparse(self.path).path
+            if path not in ("/api/manual/close-position", "/api/manual/close-cycle"):
+                self._send_json(404, {"error": "Not Found"})
+                return
+            try:
+                clen = int(self.headers.get("Content-Length", "0"))
+            except (TypeError, ValueError):
+                self._send_json(400, {"ok": False, "error": "invalid_content_length", "detail": "invalid Content-Length"})
+                return
+            if clen < 0 or clen > MAX_MANUAL_BODY_BYTES:
+                self._send_json(400, {"ok": False, "error": "body_too_large", "detail": f"body exceeds {MAX_MANUAL_BODY_BYTES} bytes"})
+                return
+            raw_body = self.rfile.read(clen) if clen > 0 else b""
+            vault_dir = getattr(store, "vault_dir", None)
+            try:
+                code, payload = enqueue_manual_command(path, raw_body, manual_cmd_dir, vault_dir)
+                self._send_json(code, payload)
+            except ManualCmdError as exc:
+                self._send_json(exc.status, {"ok": False, "error": exc.code, "detail": exc.detail})
 
         def log_message(self, format: str, *args: Any) -> None:
             return

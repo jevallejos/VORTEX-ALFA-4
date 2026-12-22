@@ -13,6 +13,7 @@ pub mod m3_cycle_variants;
 pub mod m3_sprt_bounded;
 pub mod m4_m2_steroids_18;
 pub mod m5_heavy_variants;
+pub mod manual_variant;
 pub mod target_cycle_variants;
 pub mod universes;
 
@@ -216,12 +217,17 @@ pub trait ArmPolicy: Send + Sync {
         false
     }
 
+    fn is_manual_arm(&self) -> bool {
+        false
+    }
+
     fn uses_emergency_pruning_2a_2b(&self) -> bool {
         self.uses_surgical_pruning_v13()
             && self.cycle_flush_variant().is_none()
             && self
                 .target_cycle_bps_for_tier(CapitalTier::tier100())
                 .is_none()
+            && !self.is_manual_arm()
     }
 
     fn vault_dir_name(&self) -> &'static str {
@@ -236,11 +242,12 @@ pub trait ArmPolicy: Send + Sync {
             ArmId::M4FortressV3 => "M4_FortressV3",
             ArmId::M4TargetV3 => "M4_TargetV3",
             ArmId::M4TargetV4 => "M4_TargetV4",
+            ArmId::M4Manual => "M4_Manual",
         }
     }
 }
 
-/// Registered active arms evaluated by `AblationRunner` (10 isolated arms in M3 -> M5 -> M4 order).
+/// Registered active arms evaluated by `AblationRunner` (11 isolated arms in M3 -> M5 -> M4 order).
 pub const ACTIVE_ARMS: [&'static dyn ArmPolicy; ArmId::COUNT] = [
     &m3_sprt_bounded::M3_POLICY,
     &m3_cycle_variants::M3_V2_POLICY,
@@ -252,6 +259,7 @@ pub const ACTIVE_ARMS: [&'static dyn ArmPolicy; ArmId::COUNT] = [
     &fortress_v3_variants::M4_FORTRESS_V3_POLICY,
     &target_cycle_variants::M4_TARGET_V3_POLICY,
     &target_cycle_variants::M4_TARGET_V4_POLICY,
+    &manual_variant::M4_MANUAL_POLICY,
 ];
 
 #[must_use]
@@ -272,5 +280,6 @@ pub fn policy_for(arm: ArmId) -> &'static dyn ArmPolicy {
         ArmId::M4FortressV3 => &fortress_v3_variants::M4_FORTRESS_V3_POLICY,
         ArmId::M4TargetV3 => &target_cycle_variants::M4_TARGET_V3_POLICY,
         ArmId::M4TargetV4 => &target_cycle_variants::M4_TARGET_V4_POLICY,
+        ArmId::M4Manual => &manual_variant::M4_MANUAL_POLICY,
     }
 }

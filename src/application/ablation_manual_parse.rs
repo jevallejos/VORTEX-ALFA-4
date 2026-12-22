@@ -1,0 +1,232 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::application::ablation_manual_state::{ManualCmdDedupRing, MANUAL_POLL_INTERVAL_NS};
+use crate::domain::error::DomainError;
+use crate::domain::signals::ablation_types::CapitalTier;
+use crate::domain::types::Side;
+
+pub struct ManualCommandProcessor {
+    pub(crate) cmd_dir: PathBuf,
+    pub(crate) dedup: ManualCmdDedupRing,
+    next_poll_ns: i64,
+    pub acks_count: u64,
+    pub rejected_count: u64,
+}
+
+impl ManualCommandProcessor {
+    pub fn open(dir: &Path) -> Result<Self, DomainError> {
+        fs::create_dir_all(dir)
+            .map_err(|e| DomainError::Io(format!("mkdir {}: {e}", dir.display())))?;
+        Ok(Self {
+            cmd_dir: dir.to_path_buf(),
+            dedup: ManualCmdDedupRing::new(),
+            next_poll_ns: 0,
+            acks_count: 0,
+            rejected_count: 0,
+        })
+    }
+
+    pub fn due(&mut self, ts_ns: i64) -> bool {
+        if ts_ns <= 0 || ts_ns < self.next_poll_ns {
+            return false;
+        }
+        self.next_poll_ns = ts_ns.saturating_add(MANUAL_POLL_INTERVAL_NS);
+        true
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum ManualAction {
+    PositionClose {
+        symbol: String,
+        side: Side,
+        trade_id: Option<u64>,
+    },
+    CycleFlush,
+}
+
+#[derive(Debug)]
+pub(crate) struct ParsedManualCmd {
+    pub cmd_id: String,
+    pub dedup_key: u64,
+    pub arm: String,
+    pub tier: CapitalTier,
+    pub action_label: String,
+    pub action: ManualAction,
+}
+
+#[derive(Debug)]
+pub(crate) struct RejectMeta {
+    pub cmd_id: String,
+    pub requested_arm: String,
+    pub tier: Option<String>,
+    pub action: String,
+    pub symbol: Option<String>,
+    pub side: Option<String>,
+    pub reason: &'static str,
+}
+
+impl RejectMeta {
+    pub fn malformed(reason: &'static str) -> Self {
+        Self::for_tier(
+            "unknown".into(),
+            "unknown".into(),
+            None,
+            "unknown".into(),
+            reason,
+        )
+    }
+
+    pub fn for_tier(
+        cmd_id: String,
+        requested_arm: String,
+        tier: Option<String>,
+        action: String,
+        reason: &'static str,
+    ) -> Self {
+        Self {
+            cmd_id,
+            requested_arm,
+            tier,
+            action,
+            symbol: None,
+            side: None,
+            reason,
+        }
+    }
+
+    pub fn for_pos(
+        cmd_id: String,
+        tier: CapitalTier,
+        symbol: String,
+        side: Side,
+        reason: &'static str,
+    ) -> Self {
+        Self {
+            cmd_id,
+            requested_arm: "M4Manual".into(),
+            tier: Some(tier.label()),
+            action: "ManualPositionClose".into(),
+            symbol: Some(symbol),
+            side: Some(format!("{side:?}")),
+            reason,
+        }
+    }
+}
+
+fn fnv1a_u64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h.max(1)
+}
+
+fn parse_cmd_id(val: &Value) -> Option<(String, u64)> {
+    let raw = val.as_object()?.get("cmd_id")?;
+    let s = match raw {
+        Value::String(st) if !st.trim().is_empty() => st.trim().to_owned(),
+        Value::Number(n) => n.as_u64().filter(|&u| u > 0)?.to_string(),
+        _ => return None,
+    };
+    let key = s
+        .parse::<u64>()
+        .ok()
+        .filter(|&u| u > 0)
+        .unwrap_or_else(|| fnv1a_u64(s.as_bytes()));
+    Some((s, key))
+}
+
+fn parse_tier_str(raw: &str) -> Option<CapitalTier> {
+    let cleaned = raw.trim().strip_prefix("Tier").unwrap_or(raw.trim());
+    let usd = cleaned.parse::<u64>().ok().filter(|&u| u >= 10)?;
+    Some(CapitalTier::from_usd(usd))
+}
+
+fn parse_side_str(raw: &str) -> Option<Side> {
+    if raw.eq_ignore_ascii_case("Long") {
+        Some(Side::Long)
+    } else if raw.eq_ignore_ascii_case("Short") {
+        Some(Side::Short)
+    } else {
+        None
+    }
+}
+
+fn str_field(obj: &serde_json::Map<String, Value>, k: &str) -> Option<String> {
+    obj.get(k)
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedManualCmd, Box<RejectMeta>> {
+    let Some(obj) = val.as_object() else {
+        return Err(Box::new(RejectMeta::malformed("json_not_object")));
+    };
+    let Some((cmd_id, dedup_key)) = parse_cmd_id(val) else {
+        return Err(Box::new(RejectMeta::malformed("invalid_or_missing_cmd_id")));
+    };
+    let arm = str_field(obj, "arm").unwrap_or_else(|| "missing".into());
+    let tier_s = str_field(obj, "tier");
+    let action_raw = str_field(obj, "action")
+        .or_else(|| str_field(obj, "kind"))
+        .unwrap_or_else(|| "unknown".into());
+    let (symbol, side_raw) = (str_field(obj, "symbol"), str_field(obj, "side"));
+    let mk = |reason| {
+        Box::new(RejectMeta {
+            cmd_id: cmd_id.clone(),
+            requested_arm: arm.clone(),
+            tier: tier_s.clone(),
+            action: action_raw.clone(),
+            symbol: symbol.clone(),
+            side: side_raw.clone(),
+            reason,
+        })
+    };
+    if arm != "M4Manual" {
+        return Err(mk("arm_not_manual"));
+    }
+    let Some(tier) = tier_s.as_deref().and_then(parse_tier_str) else {
+        return Err(mk("invalid_tier"));
+    };
+    if matches!(action_raw.as_str(), "ManualCycleFlush" | "close_cycle") {
+        return Ok(ParsedManualCmd {
+            cmd_id,
+            dedup_key,
+            arm,
+            tier,
+            action_label: "ManualCycleFlush".into(),
+            action: ManualAction::CycleFlush,
+        });
+    }
+    if matches!(
+        action_raw.as_str(),
+        "ManualPositionClose" | "close_position"
+    ) {
+        let Some(sym) = symbol.clone() else {
+            return Err(mk("missing_symbol"));
+        };
+        let Some(side) = side_raw.as_deref().and_then(parse_side_str) else {
+            return Err(mk("invalid_side"));
+        };
+        let trade_id = obj.get("trade_id").and_then(Value::as_u64);
+        return Ok(ParsedManualCmd {
+            cmd_id,
+            dedup_key,
+            arm,
+            tier,
+            action_label: "ManualPositionClose".into(),
+            action: ManualAction::PositionClose {
+                symbol: sym,
+                side,
+                trade_id,
+            },
+        });
+    }
+    Err(mk("invalid_action"))
+}

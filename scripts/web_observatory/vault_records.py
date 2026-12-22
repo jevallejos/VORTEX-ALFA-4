@@ -34,6 +34,7 @@ _EVENT_OPT_SLOTS = (
     "cost_e8", "sinking_fund_e8", "mae_bps", "amount_e8", "vault_pending_after_e8",
     "phase_after", "mark_price_e8", "funding_cost_e8", "margin_lost_e8", "net_e8",
     "trade_id", "status", "detail", "engine_rss_kib", "feeder_rss_kib",
+    "cmd_id", "requested_arm", "closed_count", "exit_px_e8", "realized_net_e8", "cooldown_until_ns", "cycles_completed",
 )
 
 
@@ -314,6 +315,13 @@ class _EventRec:
         self.detail = str(row["detail"]) if row.get("detail") is not None else None
         self.engine_rss_kib = _opt_i(row.get("engine_rss_kib"))
         self.feeder_rss_kib = _opt_i(row.get("feeder_rss_kib"))
+        self.cmd_id = _opt_intern(row.get("cmd_id"))
+        self.requested_arm = _opt_intern(row.get("requested_arm"))
+        self.closed_count = _opt_i(row.get("closed_count"))
+        self.exit_px_e8 = _opt_i(row.get("exit_px_e8"))
+        self.realized_net_e8 = _opt_i(row.get("realized_net_e8"))
+        self.cooldown_until_ns = _opt_i(row.get("cooldown_until_ns"))
+        self.cycles_completed = _opt_i(row.get("cycles_completed"))
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

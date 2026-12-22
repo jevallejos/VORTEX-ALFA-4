@@ -1,0 +1,149 @@
+use std::path::Path;
+
+use crate::application::ablation_forensics::ForensicTracker;
+use crate::application::ablation_hooks::ClosedTradeBundle;
+use crate::application::ablation_io::flush_writers;
+use crate::application::ablation_ledger::PortfolioLedger;
+use crate::application::ablation_manual_state::{
+    ManualCommandAckRecord, ManualCommandRejectedRecord, MANUAL_COOLDOWN_NS,
+};
+use crate::application::ablation_metrics::{AblationPulse, RingQuantileBuffer};
+use crate::application::ablation_pruning::PruningTracker;
+use crate::application::ablation_telemetry::LedgerClose;
+use crate::application::ablation_vault::AblationVaultHub;
+use crate::application::ablation_vault_events::VaultEventRecord;
+use crate::application::ablation_vault_summary::write_latest_state;
+use crate::domain::error::DomainError;
+use crate::domain::signals::ablation_types::{ArmId, CapitalTier};
+use crate::domain::types::Side;
+
+impl AblationVaultHub {
+    pub fn on_manual_command_ack(
+        &mut self,
+        ai: usize,
+        rec: ManualCommandAckRecord,
+    ) -> Result<(), DomainError> {
+        let ts = rec.ts_ns;
+        self.log_ev(
+            ai,
+            ts,
+            &VaultEventRecord::ManualCommandAck(rec),
+            "manual_ack",
+        )?;
+        flush_writers(&mut self.vmut(ai)?.writers)
+    }
+
+    pub fn on_manual_command_rejected(
+        &mut self,
+        ai: usize,
+        rec: ManualCommandRejectedRecord,
+    ) -> Result<(), DomainError> {
+        let ts = rec.ts_ns;
+        let ev = VaultEventRecord::ManualCommandRejected(rec);
+        self.log_ev(ai, ts, &ev, "manual_reject")?;
+        flush_writers(&mut self.vmut(ai)?.writers)
+    }
+
+    pub fn flush_latest_state_immediate(
+        &mut self,
+        pulse_seq: u64,
+        pulse: &AblationPulse,
+    ) -> Result<(), DomainError> {
+        self.observe_event_ts(pulse.ts_ns);
+        for v in &mut self.arm_vaults {
+            flush_writers(&mut v.writers)?;
+        }
+        let rid = self.run_id_str().to_owned();
+        write_pulse_state(&self.root_dir, rid, pulse_seq, pulse)
+    }
+}
+
+fn write_pulse_state(
+    root_dir: &Path,
+    rid: String,
+    pulse_seq: u64,
+    pulse: &AblationPulse,
+) -> Result<(), DomainError> {
+    let dr = pulse
+        .snapshots
+        .iter()
+        .fold(0, |a, s| a.max(s.max_abs_drift_e8));
+    write_latest_state(
+        root_dir,
+        rid,
+        (pulse_seq, pulse.ts_ns),
+        (pulse.events_processed, dr),
+        &pulse.snapshots,
+        &pulse.open_positions,
+    )
+}
+
+pub(crate) fn finalize_manual_bundle(
+    mae: &mut RingQuantileBuffer,
+    hold: &mut RingQuantileBuffer,
+    pruning: &mut PruningTracker,
+    forensics: &mut ForensicTracker,
+    ledger: &PortfolioLedger,
+    rec: &LedgerClose,
+) -> ClosedTradeBundle {
+    let rule = pruning.resolve_close_rule(&rec.record.symbol, rec.reason);
+    let mut b = forensics.finalize_close(rec, ledger.treasury_snapshot(), rule);
+    mae.push(rec.mae_bps);
+    hold.push(rec.hold_secs);
+    (b.vault_locked_e8, b.effective_clip_e8) =
+        (ledger.vault_locked_e8(), ledger.effective_clip_e8());
+    b.compound_e8 = ledger
+        .w_op_e8()
+        .saturating_sub(ledger.initial_wallet_e8)
+        .max(0);
+    b
+}
+
+pub(crate) fn ack_pos(
+    ts_ns: i64,
+    arm: ArmId,
+    tier: CapitalTier,
+    cmd_id: String,
+    (symbol, side, trade_id): (String, Side, Option<u64>),
+    (exit_px_e8, realized_net_e8): (i64, i128),
+) -> ManualCommandAckRecord {
+    ManualCommandAckRecord {
+        ts_ns,
+        arm,
+        tier,
+        cmd_id,
+        action: "ManualPositionClose".into(),
+        symbol: Some(symbol),
+        side: Some(side),
+        trade_id,
+        closed_count: 1,
+        exit_px_e8: Some(exit_px_e8),
+        realized_net_e8,
+        cooldown_until_ns: Some(ts_ns.saturating_add(MANUAL_COOLDOWN_NS)),
+        cycles_completed: None,
+    }
+}
+
+pub(crate) fn ack_cycle(
+    ts_ns: i64,
+    arm: ArmId,
+    tier: CapitalTier,
+    cmd_id: String,
+    (closed_count, realized_net_e8, cycle_num): (usize, i128, u64),
+) -> ManualCommandAckRecord {
+    ManualCommandAckRecord {
+        ts_ns,
+        arm,
+        tier,
+        cmd_id,
+        action: "ManualCycleFlush".into(),
+        symbol: None,
+        side: None,
+        trade_id: None,
+        closed_count,
+        exit_px_e8: None,
+        realized_net_e8,
+        cooldown_until_ns: None,
+        cycles_completed: Some(cycle_num),
+    }
+}

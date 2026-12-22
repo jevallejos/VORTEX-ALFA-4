@@ -1168,12 +1168,12 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "classification",
     )?;
     check(
-        summary.m_cum_ref == 338 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
+        summary.m_cum_ref == 339 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
         "counts",
     )?;
     check(
-        summary.portfolios.len() == 40 && summary.global_max_abs_drift_e8 == 0,
-        "40 portfolios & zero drift",
+        summary.portfolios.len() == 44 && summary.global_max_abs_drift_e8 == 0,
+        "44 portfolios & zero drift",
     )?;
     check(
         summary.m3_v2_minus_m3_ref.len() == 4
@@ -1246,8 +1246,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         .map(serde_json::from_str)
         .collect::<Result<Vec<_>, _>>()?;
     check(
-        !pulses.is_empty() && pulses[0].snapshots.len() == 40,
-        "pulses.jsonl non-empty with 40 snapshots",
+        !pulses.is_empty() && pulses[0].snapshots.len() == 44,
+        "pulses.jsonl non-empty with 44 snapshots",
     )?;
     Ok(())
 }

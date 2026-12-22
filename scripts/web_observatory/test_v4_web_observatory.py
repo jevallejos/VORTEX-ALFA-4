@@ -40,6 +40,16 @@ def _http_get(base_url: str, path: str) -> tuple[int, str, bytes]:
         return err.code, str(err.headers.get("Content-Type") or ""), err.read()
 
 
+def _http_post(base_url: str, path: str, payload: dict | str) -> tuple[int, bytes]:
+    raw = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(f"{base_url}{path}", data=raw, method="POST", headers={"Content-Type": "application/json"})
+    try:
+        with DIRECT_OPENER.open(req, timeout=5.0) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as err:
+        return err.code, err.read()
+
+
 def _write_jsonl(path: Path, rows: list[dict]) -> None:
     txt = "\n".join(json.dumps(r, separators=(",", ":"), ensure_ascii=True) for r in rows)
     path.write_text((txt + "\n") if txt else "", encoding="utf-8")
@@ -62,8 +72,8 @@ def _tier_snap(arm: str, tier: str, usd: int, n_tr: int = 2) -> dict:
         "markout_1s_bps": 0.4, "markout_5s_bps": 0.8, "markout_15s_bps": 1.2,
         "veto_breakdown": {
             "oracle": 1, "hawkes": 0, "friction": 0, "vol_cap": 2 if "Ref" not in arm else 0,
-            "storm_shield": 1 if ("Fortress" in arm or arm in ("M4TargetV3", "M4TargetV4")) else 0,
-            "dir_drift": 1 if arm in ("M4TargetV3", "M4TargetV4") else 0,
+            "storm_shield": 1 if ("Fortress" in arm or arm in ("M4TargetV3", "M4TargetV4", "M4Manual")) else 0,
+            "dir_drift": 1 if arm in ("M4TargetV3", "M4TargetV4", "M4Manual") else 0,
             "btc_guard": 0, "slot_cap": 0, "imbalance_penalty": 0,
         },
         "cycle_flush": None if "Ref" in arm else (
@@ -76,7 +86,8 @@ def _tier_snap(arm: str, tier: str, usd: int, n_tr: int = 2) -> dict:
                 "ratio_pct": 0.0, "theta_pct": 3.0 if arm == "M4TargetV4" and tier in ("Tier100", "Tier200") else 1.0,
                 "cycles_completed": 1, "limbo_hours": 0.0, "vault_locked_e8": vl, "w_op_e8": op,
             } if "Target" in arm else {
-                "variant": "V2", "cycle_state": "WATCHING", "cycle_elapsed_h": 25.5,
+                "variant": "Manual" if "Manual" in arm else "V2",
+                "cycle_state": "MANUAL" if "Manual" in arm else "WATCHING", "cycle_elapsed_h": 25.5,
                 "cycle_op_gain_e8": 20 * E8, "liq_debt_e8": 0, "debt_paid_e8": 0,
                 "g_min_e8": (usd // 100) * E8, "red_positions_count": 0, "babies_spared": 1,
                 "red_close_cost_e8": 0, "ratio_pct": 0.0, "theta_pct": 11.0,
@@ -166,9 +177,9 @@ def _build_v43_vault(vault_dir: Path, *, trades_per_arm: int = 3, mkt_pulses: in
         _write_jsonl(vp / "open_snap_15m.jsonl", [])
         asum = {
             "arm": arm, "max_abs_drift_e8": 0,
-            "storm_shield_vetoes": 1 if ("Fortress" in arm or arm in ("M4TargetV3", "M4TargetV4")) else 0,
+            "storm_shield_vetoes": 1 if ("Fortress" in arm or arm in ("M4TargetV3", "M4TargetV4", "M4Manual")) else 0,
             "vol_cap_vetoes": 2 if "Ref" not in arm else 0,
-            "dir_drift_vetoes": 1 if arm in ("M4TargetV3", "M4TargetV4") else 0,
+            "dir_drift_vetoes": 1 if arm in ("M4TargetV3", "M4TargetV4", "M4Manual") else 0,
             "tiers": [s for s in snaps if s["arm"] == arm],
         }
         (vp / "summary.json").write_text(json.dumps(asum), encoding="utf-8")
@@ -199,16 +210,19 @@ def _build_v43_vault(vault_dir: Path, *, trades_per_arm: int = 3, mkt_pulses: in
 
 
 class TestWebObservatoryV43(unittest.TestCase):
-    def _serve(self, vault_dir: Path) -> tuple[str, VaultObservatoryStore]:
+    def _serve(self, vault_dir: Path, manual_cmd_dir: Path | None = None) -> tuple[str, VaultObservatoryStore]:
         store = VaultObservatoryStore(vault_dir=vault_dir)
         kcache = KlinesCache(store=store, offline=True)
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_observatory_handler(store, kcache, status_cache_ttl_s=0.0))
+        srv = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            make_observatory_handler(store, kcache, status_cache_ttl_s=0.0, manual_cmd_dir=manual_cmd_dir),
+        )
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
         return f"http://127.0.0.1:{srv.server_address[1]}", store
 
-    def test_v43_endpoints_10x4_matrix_and_purged_http_400(self) -> None:
+    def test_v43_endpoints_11x4_matrix_and_purged_http_400(self) -> None:
         with tempfile.TemporaryDirectory(prefix="va43_web_") as tmp:
             vdir = Path(tmp)
             _build_v43_vault(vdir)
@@ -220,16 +234,17 @@ class TestWebObservatoryV43(unittest.TestCase):
 
             status = json.loads(_http_get(base, "/api/status")[2])
             self.assertEqual(status["m_cum_ref"], M_CUM_V4)
-            self.assertEqual(M_CUM_V4, 338)
+            self.assertEqual(M_CUM_V4, 339)
             self.assertAlmostEqual(float(status["t_crit_ref"]), T_CRIT_V4, places=6)
-            self.assertAlmostEqual(T_CRIT_V4, 4.1766, places=4)
+            self.assertAlmostEqual(T_CRIT_V4, 4.1773, places=4)
             self.assertEqual(status["active_arms"], [a for a, *_ in V4_ARMS])
-            self.assertEqual(len(status["active_arms"]), 10)
-            self.assertEqual(len(status["portfolios"]), 40)
-            self.assertEqual(len(CAUSAL_DIFF_SPECS), 17)
+            self.assertEqual(len(status["active_arms"]), 11)
+            self.assertEqual(len(status["portfolios"]), 44)
+            self.assertEqual(len(CAUSAL_DIFF_SPECS), 19)
             self.assertEqual(len(status["differentials"]), len(CAUSAL_DIFF_SPECS) * 4)
             self.assertEqual(sum(1 for p in status["portfolios"] if p.get("is_target")), 16)
-            self.assertEqual(sum(1 for p in status["portfolios"] if p.get("uses_dir_drift")), 8)
+            self.assertEqual(sum(1 for p in status["portfolios"] if p.get("is_manual")), 4)
+            self.assertEqual(sum(1 for p in status["portfolios"] if p.get("uses_dir_drift")), 12)
 
             for arm, *_ in V4_ARMS:
                 c_tr, _, tr_b = _http_get(base, f"/api/vault/{arm}/trades?tier=Tier100")
@@ -262,29 +277,29 @@ class TestWebObservatoryV43(unittest.TestCase):
 
             status = json.loads(_http_get(base, "/api/status")[2])
             bg = status["bg01_1t"]
-            self.assertEqual(bg["total"], 20)
-            self.assertEqual(bg["plus_b"], 10)
-            self.assertEqual(bg["minus_a"], 10)
+            self.assertEqual(bg["total"], 22)
+            self.assertEqual(bg["plus_b"], 11)
+            self.assertEqual(bg["minus_a"], 11)
             self.assertEqual(set(bg["by_arm"].keys()), {a for a, *_ in V4_ARMS})
             bg04 = bg["bg04"]
-            self.assertEqual(bg04["tp_p4_hit"]["count"], 20)
-            self.assertEqual(bg04["tp_p8_hit"]["count"], 10)
+            self.assertEqual(bg04["tp_p4_hit"]["count"], 22)
+            self.assertEqual(bg04["tp_p8_hit"]["count"], 11)
             self.assertEqual(bg04["tp_p12_hit"]["count"], 0)
-            self.assertEqual(bg04["run_5_15_hit"]["count"], 10)
+            self.assertEqual(bg04["run_5_15_hit"]["count"], 11)
             self.assertEqual(bg04["run_8_15_hit"]["count"], 0)
-            self.assertEqual(bg04["run_10_15_hit"]["count"], 10)
+            self.assertEqual(bg04["run_10_15_hit"]["count"], 11)
             bg06 = bg["bg06"]
-            self.assertEqual(bg06["stop10_hit_count"], 10)
+            self.assertEqual(bg06["stop10_hit_count"], 11)
             self.assertAlmostEqual(float(bg06["stop10_hit_spread_bps_avg"]), 6.25, places=3)
             self.assertAlmostEqual(float(bg06["stop10_hit_same_l5_e8_avg"]), float(888 * E8), places=1)
             self.assertAlmostEqual(float(bg06["exit_queue_wait_ms_avg"]), 450.0, places=2)
 
             audit_txt = _http_get(base, "/api/audit?format=text")[2].decode("utf-8")
-            self.assertIn("BG01_1T[ALL]: n=20", audit_txt)
+            self.assertIn("BG01_1T[ALL]: n=22", audit_txt)
             for arm, *_ in V4_ARMS:
                 self.assertIn(f"BG01_1T[{arm}]: n=2", audit_txt)
-            self.assertIn("BG04(p4=20/100.0% p8=10/50.0% p12=0/0.0% r5=10/50.0% r8=0/0.0% r10=10/50.0%)", audit_txt)
-            self.assertIn("BG06(stop10=10,spread=6.25bp,same_l5_e8=88800000000,exit_qwait=450.0ms)", audit_txt)
+            self.assertIn("BG04(p4=22/100.0% p8=11/50.0% p12=0/0.0% r5=11/50.0% r8=0/0.0% r10=11/50.0%)", audit_txt)
+            self.assertIn("BG06(stop10=11,spread=6.25bp,same_l5_e8=88800000000,exit_qwait=450.0ms)", audit_txt)
 
             tr_res = json.loads(_http_get(
                 base, "/api/vault/M3CycleV2/trades?tier=Tier100&side=Long&sort_by=queue_wait_ms&sort_dir=asc"
@@ -384,6 +399,26 @@ class TestWebObservatoryV43(unittest.TestCase):
             self.assertEqual(st["bg01_1t"]["total"], 2)
             self.assertEqual(st["bg01_1t"]["bg06"]["stop10_hit_count"], 0)
             self.assertIsNone(st["bg01_1t"]["bg06"]["exit_queue_wait_ms_avg"])
+
+    def test_manual_cmd_endpoints_202_400_503(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="va43_man_") as tmp:
+            vdir, cdir = Path(tmp) / "vault", Path(tmp) / "cmds"
+            _build_v43_vault(vdir)
+            base_off, _ = self._serve(vdir)
+            c503, _ = _http_post(base_off, "/api/manual/close-cycle", {"arm": "M4Manual", "tier": "Tier200"})
+            self.assertEqual(c503, 503)
+            base_on, _ = self._serve(vdir, manual_cmd_dir=cdir)
+            for bad in ({"arm": "M3CycleV2", "tier": "Tier200"}, {"arm": "M4Manual", "tier": "Tier99"}):
+                c400, _ = _http_post(base_on, "/api/manual/close-cycle", bad)
+                self.assertEqual(c400, 400)
+            c202, b202 = _http_post(base_on, "/api/manual/close-position", {"arm": "M4Manual", "tier": "Tier200", "symbol": "AAVEUSDT", "side": "Short", "trade_id": 7})
+            self.assertEqual(c202, 202)
+            c_cyc, b_cyc = _http_post(base_on, "/api/manual/close-cycle", {"arm": "M4Manual", "tier": "Tier200"})
+            self.assertEqual(c_cyc, 202)
+            for b in (b202, b_cyc):
+                cid = json.loads(b)["cmd_id"]
+                self.assertTrue((cdir / f"{cid}.json").is_file())
+            self.assertEqual(len(list(cdir.glob("*.tmp"))), 0)
 
     def test_tracemalloc_vault_load_under_25_mib(self) -> None:
         with tempfile.TemporaryDirectory(prefix="va43_mem_") as tmp:

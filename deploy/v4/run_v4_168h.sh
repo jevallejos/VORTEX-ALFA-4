@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4 & Fortress V3 Runner (24 Symbols, 10 Arms x 4 Tiers = 40 Portfolios, 10 Vaults + market_1m.jsonl, single-shot)
+# VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4, Fortress V3 & M4Manual Runner (24 Symbols, 11 Arms x 4 Tiers = 44 Portfolios, 11 Vaults + market_1m.jsonl, single-shot)
 
 MAX_SECS="${VORTEX_MAX_SECS:-604800}"
 HEALTH_SECS="${VORTEX_HEALTH_SECS:-60}"
@@ -8,6 +8,7 @@ PULSE_SECS="${VORTEX_PULSE_SECS:-60}"
 RTT_MS="${VORTEX_RTT_MS:-4.0}"
 TIERS="${VORTEX_TIERS:-100,200,1000,2000}"
 VAULT_DIR="${VORTEX_VAULT_DIR:-data_local/vault_v4_168h}"
+MANUAL_CMD_DIR="${VORTEX_MANUAL_CMD_DIR:-data_local/v4_manual_cmds}"
 SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
 UNIVERSE="${VORTEX_UNIVERSE:-v43}"
 POST_CLOSE_TELEMETRY="${VORTEX_POST_CLOSE_TELEMETRY:-0}"
@@ -28,7 +29,7 @@ if ! command -v "$PY" >/dev/null 2>&1 && [ ! -x "$PY" ]; then
     exit 1
 fi
 
-mkdir -p data_local "$VAULT_DIR" \
+mkdir -p data_local "$VAULT_DIR" "$MANUAL_CMD_DIR" \
     "$(dirname "$SUMMARY_JSON")"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vortex-alfa4-168h.XXXXXX")"
@@ -88,6 +89,7 @@ ENGINE_ARGS=(
     --pulse-secs "$PULSE_SECS"
     --tiers "$TIERS"
     --vault-dir "$VAULT_DIR"
+    --manual-cmd-dir "$MANUAL_CMD_DIR"
     --out-jsonl /dev/null
     --summary-json "$SUMMARY_JSON"
 )

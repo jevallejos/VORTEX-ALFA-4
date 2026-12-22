@@ -269,10 +269,10 @@ fn read_raw_jsonl(path: &std::path::Path) -> Result<Vec<serde_json::Value>, Box<
 }
 
 #[test]
-fn point1_matrix_10x4_24_symbols_mcum338_17_diffs_and_zero_drift() -> TestResult {
+fn point1_matrix_11x4_24_symbols_mcum339_19_diffs_and_zero_drift() -> TestResult {
     check(
-        ArmId::COUNT == 10 && ACTIVE_ARMS.len() == 10 && active_arm_registry().len() == 10,
-        "ArmId/ACTIVE_ARMS/registry count must be 10",
+        ArmId::COUNT == 11 && ACTIVE_ARMS.len() == 11 && active_arm_registry().len() == 11,
+        "ArmId/ACTIVE_ARMS/registry count must be 11",
     )?;
     let expected_arms = [
         ArmId::M3Ref,
@@ -285,14 +285,15 @@ fn point1_matrix_10x4_24_symbols_mcum338_17_diffs_and_zero_drift() -> TestResult
         ArmId::M4FortressV3,
         ArmId::M4TargetV3,
         ArmId::M4TargetV4,
+        ArmId::M4Manual,
     ];
     check(
         ArmId::ALL == expected_arms,
         "ArmId::ALL canonical M3->M5->M4 order mismatch",
     )?;
     check(
-        CapitalTier::ALL.len() == 4 && M_CUM_REF == 338 && MAX_TRACKED_SYMS == 24,
-        "tiers=4, M_CUM_REF=338, MAX_TRACKED_SYMS=24 invariant failed",
+        CapitalTier::ALL.len() == 4 && M_CUM_REF == 339 && MAX_TRACKED_SYMS == 24,
+        "tiers=4, M_CUM_REF=339, MAX_TRACKED_SYMS=24 invariant failed",
     )?;
 
     let union = all_v43_tradeable_union();
@@ -366,8 +367,8 @@ fn point1_matrix_10x4_24_symbols_mcum338_17_diffs_and_zero_drift() -> TestResult
     let sum: AblationSummary = run.finish(0)?;
     check(
         sum.specs_loaded == 24
-            && sum.m_cum_ref == 338
-            && sum.portfolios.len() == 40
+            && sum.m_cum_ref == 339
+            && sum.portfolios.len() == 44
             && sum.global_max_abs_drift_e8 == 0,
         &format!(
             "summary mismatch specs={} m_cum={} ports={} drift={}",
@@ -393,6 +394,8 @@ fn point1_matrix_10x4_24_symbols_mcum338_17_diffs_and_zero_drift() -> TestResult
         &sum.m4_v4_minus_m4_fortress_v3,
         &sum.m4_v4_minus_m4_v3,
         &sum.m4_v4_minus_m4_ref,
+        &sum.m4_manual_minus_m4_ref,
+        &sum.m4_manual_minus_m4_fortress_v3,
         &sum.m4_ref_minus_m3_ref,
         &sum.m4_fortress_v3_minus_m3_v2,
     ];
@@ -406,8 +409,8 @@ fn point1_matrix_10x4_24_symbols_mcum338_17_diffs_and_zero_drift() -> TestResult
     let sum_all: VaultSummaryAll =
         serde_json::from_str(&fs::read_to_string(dir.0.join("summary_all.json"))?)?;
     check(
-        sum_all.arm_vaults.len() == 10 && sum_all.global_max_abs_drift_e8 == 0,
-        "summary_all must contain 10 arm_vaults with 0 drift",
+        sum_all.arm_vaults.len() == 11 && sum_all.global_max_abs_drift_e8 == 0,
+        "summary_all must contain 11 arm_vaults with 0 drift",
     )?;
     Ok(())
 }
@@ -666,8 +669,8 @@ fn point4_bg04_matrices_a_b_executable_bbo_vs_mid_long_and_short_and_slot_size()
         ),
     )?;
     check(
-        size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 204_800,
-        "10-arm Bg01ArmTray array must fit <= 204_800 B",
+        size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 225_280,
+        "11-arm Bg01ArmTray array must fit <= 225_280 B",
     )?;
 
     // Long scenario: entry=99.83, exit=100.00. Wide spread where mid crosses +22.5 bps while bid does not!

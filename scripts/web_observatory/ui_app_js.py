@@ -25,6 +25,8 @@ const DIFF_SPECS = [
   ["m4_v4_minus_m4_ref", "M4V4 - M4Ref", "M4TargetV4", "M4Ref"],
   ["m4_ref_minus_m3_ref", "M4Ref - M3Ref", "M4Ref", "M3Ref"],
   ["m4_fortress_v3_minus_m3_v2", "M4FortressV3 - M3V2", "M4FortressV3", "M3CycleV2"],
+  ["m4_manual_minus_m4_ref", "M4Manual - M4Ref", "M4Manual", "M4Ref"],
+  ["m4_manual_minus_m4_fortress_v3", "M4Manual - M4FortressV3", "M4Manual", "M4FortressV3"],
 ];
 function computeDifferentials(d, tier) {
   const activeSet = new Set(getActiveArms(d));
@@ -64,7 +66,7 @@ function renderTab1(d) {
     return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${vb}</td><td>${fmtUsd(p.op_wallet_usd)}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${clsNum(p.upnl_usd)}">${fmtUsd(p.upnl_usd, true)} <span class="sub">(${fmtNum(p.upnl_pct_cap, 2, true)}% Cap)</span></td><td class="${clsNum(p.e_mtm_pct_w0)}">${fmtUsd(p.e_total_mtm_usd)} <span class="sub">(${fmtNum(p.e_mtm_pct_w0, 2, true)}%)</span></td><td class="${clsNum(p.realized_net_usd)}">${fmtUsd(p.realized_net_usd, true)}</td><td class="${uvn.cls}" title="${esc(uvn.title)}">${esc(uvn.txt)}</td><td>${p.trades_closed ?? 0}</td><td>${fmtNum(p.win_rate_pct, 1)}%</td><td class="${p.liquidations > 0 ? "neg" : "pos"}">${p.liquidations}</td><td>${p.active_slots} (${p.active_longs}L/${p.active_shorts}S)</td><td class="${vc > 0 ? "warn" : "mut"}">${vc}</td><td class="${ss > 0 ? "warn" : "mut"}">${ss}</td><td class="${dd > 0 ? "warn" : "mut"}">${dd}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
   }).join("") : '<tr><td colspan="16" class="l mut">Sin datos de portafolios aun.</td></tr>';
   byId("cycleBody").innerHTML = ports.length ? ports.map((p) => {
-    const c = Boolean(p.cycle_variant), t = Boolean(p.is_target);
+    const c = Boolean(p.cycle_variant), t = Boolean(p.is_target), mn = Boolean(p.is_manual || isManualArm(p.arm));
     const curGainUsd = t ? (p.realizable_equity_usd - p.cycle_start_w_op_usd) : p.cycle_op_gain_usd;
     const gs = c ? (t
       ? `<span class="${clsNum(curGainUsd)}">${fmtUsd(curGainUsd, true, 2)}</span> <span class="sub">/ +${fmtNum(p.target_pct || 1.0, 1)}% (${fmtUsd(p.target_usd, false, 2)})</span>`
@@ -72,8 +74,9 @@ function renderTab1(d) {
     const ds = c ? `<span class="${p.liq_debt_usd > 0 ? "neg" : ""}">${fmtUsd(p.liq_debt_usd, false, 2)}</span> <span class="sub">/ ${fmtUsd(p.debt_paid_usd, false, 2)}</span>` : "-";
     const rs = c ? (t ? `${p.closed_positions ?? 0} cerradas` : `${p.red_positions_count} (${fmtUsd(p.red_close_cost_usd, false, 2)}) / ${p.babies_spared}`) : "-";
     const curPct = (t && p.cycle_start_w_op_usd > 0) ? ((curGainUsd / p.cycle_start_w_op_usd) * 100.0) : p.ratio_pct;
-    const rt = c ? (t ? `${fmtNum(curPct, 2, true)}% / +${fmtNum(p.target_pct || 1.0, 1)}%` : `${fmtNum(p.ratio_pct, 2)}% vs ${fmtNum(p.theta_pct, 2)}%`) : "-";
-    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${cycStateBadge(p.cycle_state)}</td><td>${c ? fmtNum(p.cycle_elapsed_h, 2) + "h" : "-"}</td><td>${gs}</td><td>${ds}</td><td>${rs}</td><td>${rt}</td><td>${p.cycles_completed}</td><td>${c ? fmtNum(p.limbo_hours, 2) + "h" : "-"}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
+    const rt = c ? (mn ? "Manual 1-a-1" : (t ? `${fmtNum(curPct, 2, true)}% / +${fmtNum(p.target_pct || 1.0, 1)}%` : `${fmtNum(p.ratio_pct, 2)}% vs ${fmtNum(p.theta_pct, 2)}%`)) : "-";
+    const manBtn = mn ? ` <button type="button" class="btn-manual" onclick="event.stopPropagation();manualCloseCycle('${esc(p.arm)}','${esc(p.tier)}',event)">Cerrar Ciclo</button>` : "";
+    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${cycStateBadge(p.cycle_state)}${manBtn}</td><td>${c ? fmtNum(p.cycle_elapsed_h, 2) + "h" : "-"}</td><td>${gs}</td><td>${ds}</td><td>${rs}</td><td>${rt}</td><td>${p.cycles_completed}</td><td>${c ? fmtNum(p.limbo_hours, 2) + "h" : "-"}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
   }).join("") : '<tr><td colspan="11" class="l mut">Sin telemetria de ciclos aun.</td></tr>';
   const diffs = computeDifferentials(d, ST.tier);
   if (byId("t1DiffCnt")) byId("t1DiffCnt").textContent = String(diffs.length);
@@ -95,12 +98,25 @@ function renderTab2(d) {
     ? `${pos.symbol} ${pos.side} | Entry ${fmtPx(pos.entry_px)} | TP ${fmtPx(pos.tp_px)} | Liq5x ${fmtPx(pos.liq_px)} | uPnL ${fmtUsd(pos.upnl_usd, true)} (${fmtNum(pos.upnl_pct_cap, 2, true)}% Cap / ${fmtNum(pos.upnl_pct_price, 2, true)}% Precio / ${fmtNum(pos.upnl_roi_5x_pct, 2, true)}% ROI 5x)`
     : `${ST.kSym || "-"} (${ST.kIv}) | Sin posicion abierta en ${ST.arm} (${ST.tier})`;
   byId("openCnt").textContent = `${open.length}/${MAX_TOTAL_SLOTS}`;
+  if (byId("manualCycleBar")) {
+    byId("manualCycleBar").innerHTML = isManualArm(ST.arm)
+      ? `<button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(ST.arm)}','${esc(ST.tier)}',event)">Cerrar Ciclo</button>` : "";
+  }
   byId("openBody").innerHTML = renderOpenRows(open, ST.kSym, "pickSymbol", true);
 }
 function renderTab3(d) {
   const rawP = (d.portfolios || []).find((x) => x.arm === ST.arm && x.tier === ST.tier), box = byId("treasuryBox");
   if (!rawP) { box.innerHTML = '<div class="mut">Sin datos de ciclo o tesoreria.</div>'; return; }
   const p = normPort(rawP), vc = Number(p.vol_cap_vetoes ?? (p.vetoes && p.vetoes.vol_cap) ?? 0), ss = Number(p.storm_shield_vetoes ?? (p.vetoes && p.vetoes.storm_shield) ?? 0), dd = Number(p.dir_drift_vetoes ?? (p.vetoes && p.vetoes.dir_drift) ?? 0);
+  if (p.is_manual || isManualArm(p.arm) || String(p.cycle_variant || "").toLowerCase() === "manual") {
+    const gainUsd = p.realizable_equity_usd - p.cycle_start_w_op_usd;
+    const manAction = `<button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(p.arm)}','${esc(p.tier)}',event)">Cerrar Ciclo</button>`;
+    box.innerHTML = `<div class="grid-3">
+      <div class="card"><div class="lbl">Control Manual (${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val">${cycStateBadge(p.cycle_state || "MANUAL")} ${manAction}</div><div class="sub" style="margin-top:6px">Ciclo: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Flushes manuales: <b>${p.cycles_completed}</b></div><div class="sub">VolCap: <b>${vc}</b> | A2.4: <b>${ss}</b> | DirDrift: <b>${dd}</b></div></div>
+      <div class="card"><div class="lbl">Equity Realizable vs Base</div><div class="val ${clsNum(gainUsd)}">${fmtUsd(p.realizable_equity_usd, false, 2)} <span class="sub">(${fmtUsd(gainUsd, true, 2)})</span></div><div class="sub">W_start: ${fmtUsd(p.cycle_start_w_op_usd)} &rarr; EqRealiz: ${fmtUsd(p.realizable_equity_usd)}</div><div class="sub">Reglas: Sin CycleV2 / Sin TargetV3-V4 / Cooldown 30m 1-a-1</div></div>
+      <div class="card"><div class="lbl">LiqDebt, VaultLocked &amp; Drift</div><div class="val pos">${fmtUsd(p.vault_locked_usd)}</div><div class="sub">LiqDebt: <b class="${p.liq_debt_usd > 0 ? "neg" : "pos"}">${fmtUsd(p.liq_debt_usd)}</b> | DebtPaid: <b class="pos">${fmtUsd(p.debt_paid_usd)}</b></div><div class="sub">W_op: ${fmtUsd(p.w_op_usd)} | Drift E8: <span class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</span></div></div></div>`;
+    return;
+  }
   if (p.is_target) {
     const tgtPct = Number(p.target_pct || 1.0), gainUsd = p.realizable_equity_usd - p.cycle_start_w_op_usd;
     const gainPct = p.cycle_start_w_op_usd > 0 ? (gainUsd / p.cycle_start_w_op_usd) * 100.0 : 0.0;
@@ -133,8 +149,14 @@ function renderEventsTable(rows) {
     const t = String(ev.event_type || ev.type || "-");
     let det = String(ev.reason || ev.status || ev.detail || "-"), dlt = "-", post = ev.cancelled_orders != null ? `Cancel:${ev.cancelled_orders}` : (ev.completed != null ? "Markout" : "-");
     if (t === "cycle_flush") {
-      const isTgt = String(ev.variant || "").toLowerCase().replace(/_/g, "") === "targetmtmall" || ev.target_bps != null || ev.vault_swept_e8 != null;
-      if (isTgt) {
+      const varLow = String(ev.variant || "").toLowerCase().replace(/_/g, "");
+      const isMan = varLow === "manual";
+      const isTgt = !isMan && (varLow === "targetmtmall" || Number(ev.target_bps || 0) > 0 || ev.vault_swept_e8 != null);
+      if (isMan) {
+        det = `ManualCycleFlush #${ev.cycle_num ?? "-"} (Cerradas:${ev.reds_closed ?? 0})`;
+        dlt = fmtUsd(usd(ev.vault_transfer_usd, ev.vault_transfer_e8), true);
+        post = `Paid:${fmtUsd(usd(ev.debt_paid_usd, ev.debt_paid_e8), false, 2)} VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
+      } else if (isTgt) {
         const tbps = Number(ev.target_bps || 0), tPct = tbps > 0 ? `+${(tbps / 100).toFixed(1)}%` : "+1.0%";
         const closed = ev.closed_positions ?? ev.reds_closed ?? 0;
         const wStart = usd(ev.cycle_start_w_op_usd, ev.cycle_start_w_op_e8), eqReal = usd(ev.realizable_equity_usd, ev.realizable_equity_e8);
@@ -148,6 +170,13 @@ function renderEventsTable(rows) {
         dlt = fmtUsd(usd(ev.vault_transfer_usd, ev.vault_transfer_e8), true);
         post = `G_c:${fmtUsd(usd(ev.cycle_op_gain_usd, ev.cycle_op_gain_e8 ?? ev.g_cycle_e8), true, 2)} Paid:${fmtUsd(usd(ev.debt_paid_usd, ev.debt_paid_e8), false, 2)} Net:${fmtUsd(usd(ev.net_post_usd, ev.net_post_e8), true, 2)} VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
       }
+    } else if (t === "manual_command_ack") {
+      det = `${ev.action || "ManualAck"} cmd:${ev.cmd_id || "-"} ${ev.side || ""}`.trim();
+      dlt = fmtUsd(usd(ev.realized_net_usd, ev.realized_net_e8), true);
+      post = ev.cycles_completed != null ? `Ciclo #${ev.cycles_completed} (Cerradas:${ev.closed_count ?? 0})` : `Cooldown 30m (Cerradas:${ev.closed_count ?? 1})`;
+    } else if (t === "manual_command_rejected") {
+      det = `RECHAZADO (${ev.reason || "-"}) arm:${ev.requested_arm || "-"} cmd:${ev.cmd_id || "-"}`;
+      post = `Action:${ev.action || "-"}`;
     } else if (t === "vault_sweep") {
       det = `Fase: ${ev.phase_after || "-"}`; dlt = fmtUsd(usd(ev.amount_usd, ev.amount_e8), true);
       post = `VL:${fmtUsd(usd(ev.vault_locked_after_usd, ev.vault_locked_after_e8), false, 2)} Op:${fmtUsd(usd(ev.op_wallet_after_usd, ev.op_wallet_after_e8), false, 2)}`;
@@ -174,7 +203,7 @@ function renderTab5(d) {
   }).join("");
   drawGoalSeriesChart(byId("goalCanvas"), g);
   const au = ST.audit || {}, cls = au.classification || d.classification || "DIAGNOSTIC_ABLATION_ONLY";
-  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 338)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1766)}</span>`;
+  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 339)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1773)}</span>`;
   const fh = au.feeder_health || d.feeder_health || {}, pc = au.post_close_summary || d.post_close_summary || {}, mc = au.mid_e8_coverage || d.mid_e8_coverage || {};
   const rss = au.rss_kib || d.rss_kib || {}, bg = au.bg01_events || d.bg01_events || {}, b1t = au.bg01_1t || d.bg01_1t || {}, fbb = au.flight_bb || d.flight_bb || {};
   const r10 = b1t.run_10_20 || {}, bg4 = b1t.bg04 || {}, bg6 = b1t.bg06 || {};
@@ -225,7 +254,8 @@ async function loadTrades() {
     byId("tradesBody").innerHTML = res.items.length ? res.items.map((t) => {
       const qTip = `L1Ratio=${t.l1_ratio_at_fill ?? "-"} | VetoesOpen=${t.vetoes_caused_while_open ?? "-"} | TPClamp16=${t.tp_clamped_16 ?? "-"} | AgeMaxMAE=${t.age_at_max_mae_s ?? "-"}s | ExitQWait=${t.exit_queue_wait_ms ?? "-"}ms | ExitTFI10s=${t.exit_tfi_10s ?? "-"} | ExitSig15m=${t.exit_sigma_15m_bps ?? "-"}bp | ExitER5m=${t.exit_er_5m ?? "-"} | ExitOppL5=${t.exit_opp_l5_e8 ?? "-"}`;
       const qwTxt = `${t.queue_wait_ms != null ? esc(t.queue_wait_ms) + "ms" : "-"}${t.exit_queue_wait_ms != null ? " / " + esc(t.exit_queue_wait_ms) + "ms" : ""}`;
-      const rsnHtml = t.exit_reason === "CycleTargetFlush" ? '<span class="badge b-tv3">CycleTargetFlush</span>' : esc(t.exit_reason);
+      const isManRsn = t.exit_reason === "ManualPositionClose" || t.exit_reason === "ManualCycleFlush";
+      const rsnHtml = t.exit_reason === "CycleTargetFlush" ? '<span class="badge b-tv3">CycleTargetFlush</span>' : (isManRsn ? `<span class="badge b-manual">${esc(t.exit_reason)}</span>` : esc(t.exit_reason));
       return `<tr><td class="l">${esc(fmtChile(t.ts_ns))}</td><th scope="row">${esc(t.symbol)}</th><td class="l"><span class="${t.side === "Long" ? "b-long" : "b-short"}">${esc(t.side)}</span></td><td class="l">${fmtPx(t.entry_px)} &rarr; ${fmtPx(t.exit_px)}</td><td>${fmtHms(t.hold_secs)}</td><td>${fmtNum(t.fill_ratio * 100, 1)}%${t.is_stub ? '<span class="b-stub">STUB &lt;15%</span>' : ""}</td><td title="${esc(qTip)}">${qwTxt}</td><td class="${clsNum(t.gross_usd)}">${fmtUsd(t.gross_usd, true)}</td><td>${fmtUsd(t.fee_in_usd)} / ${fmtUsd(t.fee_out_usd)}</td><td class="${clsNum(t.funding_usd)}">${fmtUsd(t.funding_usd, true)}</td><td class="${clsNum(t.net_bps)}">${fmtNum(t.net_bps, 1, true)}bp</td><td class="${clsNum(t.net_usd)}">${fmtUsd(t.net_usd, true)}</td><td>${fmtNum(t.mfe_bps, 1)}</td><td>${fmtNum(t.mae_bps, 1)}</td><td>${[t.mo1s, t.mo5s, t.mo15s, t.mo60s].map((x) => (x != null ? fmtNum(x, 1, true) : "-")).join(" / ")}</td><td class="l">${rsnHtml}</td><td class="l">${esc(t.prune_rule)}</td><td class="${t.drift_e8 === 0 ? "pos" : "neg"}">${t.drift_e8}</td></tr>`;
     }).join("") : '<tr><td colspan="18" class="l mut">Sin trades cerrados para este filtro.</td></tr>';
   } catch (e) {}

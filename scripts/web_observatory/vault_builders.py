@@ -9,7 +9,7 @@ from . import (
 from .bg01_metrics import format_bg01_audit_lines
 from .vault_arm_cache import _ArmVaultCache
 from .vault_history import (
-    arm_badge_any, is_fortress_any, is_target_any, synth_arm_meta,
+    arm_badge_any, is_fortress_any, is_manual_any, is_target_any, synth_arm_meta,
     target_bps_any, uses_dir_drift_any, uses_storm_shield_any,
 )
 from .vault_records import _PRUNE_LVL, _VETO_KEYS, _f, _i
@@ -31,6 +31,7 @@ def _build_portfolio_row(
     raw_cf = r.get("cycle_flush") or (reg_tr or {}).get("cycle_flush") or (sum_tr or {}).get("cycle_flush")
     cf: dict[str, Any] = raw_cf if isinstance(raw_cf, dict) else {}
     is_target = is_target_any(arm)
+    is_manual = is_manual_any(arm)
     uses_ss = uses_storm_shield_any(arm)
     uses_dd = uses_dir_drift_any(arm)
     if tr_on:
@@ -48,7 +49,7 @@ def _build_portfolio_row(
         w_op = _i(cf["w_op_e8"]) if cf.get("w_op_e8") is not None else (w0_e8 + _i(pick("compound_e8")))
         comp = _i(pick("compound_e8")) if pick("compound_e8") is not None else max(0, w_op - w0_e8)
         eff_clip = ec if (ec := _i(pick("effective_clip_e8"))) > 0 else (w_op * 21) // 64
-        phase = str(cf.get("cycle_state") or ("TARGET_ARMED" if is_target else "LOCKED_24H"))
+        phase = str(cf.get("cycle_state") or ("MANUAL" if is_manual else ("TARGET_ARMED" if is_target else "LOCKED_24H")))
     else:
         vl = sf = vp = comp = deficit = sweeps = 0
         w_op, eff_clip, phase = w0_e8, (w0_e8 * 21) // 64, "None"
@@ -110,11 +111,11 @@ def _build_portfolio_row(
         "active_long": act_l, "active_short": act_s, "vetoes": vetoes_dict,
         "vol_cap_vetoes": vol_cap_vetoes, "storm_shield_vetoes": storm_shield_vetoes,
         "dir_drift_vetoes": dir_drift_vetoes,
-        "is_fortress": is_fortress, "is_target": is_target,
+        "is_fortress": is_fortress, "is_target": is_target, "is_manual": is_manual,
         "uses_storm_shield": uses_ss, "uses_dir_drift": uses_dd, "arm_badge": arm_badge,
         "cycle_variant": cyc_var or str(cf.get("variant") or ""),
         "cycle_engine_variant": str(cf.get("variant") or cyc_var),
-        "cycle_state": str(cf.get("cycle_state") or ("N/A (Ref)" if not cyc_var else ("TARGET_ARMED" if is_target else "LOCKED_24H"))),
+        "cycle_state": str(cf.get("cycle_state") or ("N/A (Ref)" if not cyc_var else ("MANUAL" if is_manual else ("TARGET_ARMED" if is_target else "LOCKED_24H")))),
         "cycle_elapsed_h": round(_f(cf.get("cycle_elapsed_h")), 2),
         "target_bps": target_bps, "target_pct": target_pct,
         "target_e8": target_e8, "target_usd": target_e8 / E8_F,

@@ -187,15 +187,16 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
         ArmId::M4FortressV3,
         ArmId::M4TargetV3,
         ArmId::M4TargetV4,
+        ArmId::M4Manual,
     ];
     check(
         registry.len() == expected_order.len(),
-        "active_arm_registry must contain exactly 10 V4.3 arms",
+        "active_arm_registry must contain exactly 11 V4.3 arms",
     )?;
     let observed_order: Vec<ArmId> = registry.iter().map(|p| p.spec().id).collect();
     check(
         observed_order == expected_order,
-        "active_arm_registry order must match V4.3 10-arm M3 -> M5 -> M4 order",
+        "active_arm_registry order must match V4.3 11-arm M3 -> M5 -> M4 order",
     )?;
     for (idx, &arm_id) in expected_order.iter().enumerate() {
         check(
@@ -521,7 +522,11 @@ fn future_m4_18_pairs_plugin_readiness() -> TestResult {
             "all registered arms must allow indices 0..11",
         )?;
         match policy.spec().id {
-            ArmId::M4Ref | ArmId::M4FortressV3 | ArmId::M4TargetV3 | ArmId::M4TargetV4 => check(
+            ArmId::M4Ref
+            | ArmId::M4FortressV3
+            | ArmId::M4TargetV3
+            | ArmId::M4TargetV4
+            | ArmId::M4Manual => check(
                 (0..18).all(|idx| arm_mask.contains(idx)) && !arm_mask.contains(18),
                 "M4 family must allow indices 0..18 and reject 18 in O(1)",
             )?,

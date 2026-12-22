@@ -1,9 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::{
-    ablation_cycle_flush::*, ablation_fifo::*, ablation_hooks::*, ablation_ledger::*,
-    ablation_metrics::*, ablation_pruning::*, ablation_target_cycle::TargetCycleController,
-    ablation_telemetry::*, ablation_trade_traj::*, ablation_v43_sensors::*,
+    ablation_cycle_flush::*,
+    ablation_fifo::*,
+    ablation_hooks::*,
+    ablation_ledger::*,
+    ablation_manual_state::{ManualCooldownTable, ManualCycleController},
+    ablation_metrics::*,
+    ablation_pruning::*,
+    ablation_target_cycle::TargetCycleController,
+    ablation_telemetry::*,
+    ablation_trade_traj::*,
+    ablation_v43_sensors::*,
 };
 use crate::domain::arms::{ArmPolicy, SymbolMask};
 use crate::domain::cycle_flush::CycleFlushEvent;
@@ -34,6 +42,8 @@ pub(crate) struct ArmRuntime {
     pub(crate) pruning: PruningTracker,
     pub(crate) cycle_flush: Option<CycleFlushController>,
     pub(crate) target_cycle: Option<TargetCycleController>,
+    pub(crate) manual_cycle: Option<ManualCycleController>,
+    pub(crate) manual_cooldown: ManualCooldownTable,
     pub(crate) last_ts_ns: i64,
 }
 
@@ -48,6 +58,9 @@ impl ArmRuntime {
             .target_cycle_bps_for_tier(tier)
             .filter(|_| cycle_flush.is_none())
             .map(|bps| TargetCycleController::new(tier.initial_wallet_e8(), bps, 0));
+        let manual_cycle = policy
+            .is_manual_arm()
+            .then(|| ManualCycleController::new(tier.initial_wallet_e8()));
         Self {
             policy,
             active_mask: SymbolMask::EMPTY,
@@ -62,6 +75,8 @@ impl ArmRuntime {
             pruning: PruningTracker::default(),
             cycle_flush,
             target_cycle,
+            manual_cycle,
+            manual_cooldown: ManualCooldownTable::new(),
             last_ts_ns: 0,
         }
     }
@@ -70,6 +85,9 @@ impl ArmRuntime {
         self.last_ts_ns = self.last_ts_ns.max(ts_ns);
         if let Some(tc) = self.target_cycle.as_mut() {
             tc.ensure_started(ts_ns);
+        }
+        if let Some(mc) = self.manual_cycle.as_mut() {
+            mc.ensure_started(ts_ns);
         }
     }
 
@@ -99,6 +117,9 @@ impl ArmRuntime {
     ) {
         if let Some(tc) = self.target_cycle.as_mut() {
             tc.on_trade_closed(r.net_pnl_e8, r.reason);
+        }
+        if let Some(mc) = self.manual_cycle.as_mut() {
+            mc.on_trade_closed(r.net_pnl_e8, r.reason);
         }
         out.push(self.build_bundle(&mut r));
         if !self.ledger.positions.contains_key(s) {
@@ -177,6 +198,9 @@ impl ArmRuntime {
             match f.intent {
                 Entry => {
                     let (sd, px, q, tk) = (f.side, f.price_e8, f.qty_e8, f.is_taker);
+                    if let Some(mc) = self.manual_cycle.as_mut() {
+                        mc.ensure_started(t);
+                    }
                     let first = !self.ledger.positions.contains_key(s);
                     if first {
                         *next_open_id = next_open_id.saturating_add(1);

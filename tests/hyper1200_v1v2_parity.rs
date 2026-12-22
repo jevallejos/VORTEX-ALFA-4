@@ -48,8 +48,8 @@ impl Drop for TempDirGuard {
 #[test]
 fn arm_policy_matrix_10_arms_hyper1200_parity() {
     assert_eq!(HYPER1200_CAP_WOP_SCALED, 120_000);
-    assert_eq!(ACTIVE_ARMS.len(), 10);
-    assert_eq!(active_arm_registry().len(), 10);
+    assert_eq!(ACTIVE_ARMS.len(), 11);
+    assert_eq!(active_arm_registry().len(), 11);
 
     let ref_arms = [ArmId::M3Ref, ArmId::M5HeavyRef, ArmId::M4Ref];
     for arm in ref_arms {
@@ -68,6 +68,7 @@ fn arm_policy_matrix_10_arms_hyper1200_parity() {
         ArmId::M4FortressV3,
         ArmId::M4TargetV3,
         ArmId::M4TargetV4,
+        ArmId::M4Manual,
     ];
     for arm in cycle_arms {
         assert_eq!(
@@ -95,7 +96,8 @@ fn arm_policy_matrix_10_arms_hyper1200_parity() {
             | ArmId::M5HeavyTargetV3
             | ArmId::M4FortressV3
             | ArmId::M4TargetV3
-            | ArmId::M4TargetV4 => {
+            | ArmId::M4TargetV4
+            | ArmId::M4Manual => {
                 assert_eq!(
                     pol.stub_hyper_cap_wop_scaled(),
                     Some(HYPER1200_CAP_WOP_SCALED)
@@ -105,7 +107,7 @@ fn arm_policy_matrix_10_arms_hyper1200_parity() {
         }
     }
     assert_eq!(seen_ref, 3);
-    assert_eq!(seen_cycle, 7);
+    assert_eq!(seen_cycle, 8);
 }
 
 #[test]
@@ -554,7 +556,10 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
     );
 
     let is_cycle = |name: &str| {
-        name.contains("CycleV") || name.contains("FortressV3") || name.contains("TargetV")
+        name.contains("CycleV")
+            || name.contains("FortressV3")
+            || name.contains("TargetV")
+            || name.contains("Manual")
     };
     for (vdir, trades) in &res_4a.arm_trades {
         assert!(
@@ -934,7 +939,11 @@ fn non_regression_baby_immunity_stub_age_and_prune_antistub_to_gc() {
 
     for (vdir, sum) in &res.arm_summaries {
         assert_eq!(sum["max_abs_drift_e8"].as_i64(), Some(0));
-        if vdir.contains("CycleV") || vdir.contains("FortressV3") || vdir.contains("TargetV") {
+        if vdir.contains("CycleV")
+            || vdir.contains("FortressV3")
+            || vdir.contains("TargetV")
+            || vdir.contains("Manual")
+        {
             let t0_cf = &sum["tiers"][0]["cycle_flush"];
             assert_eq!(
                 t0_cf["liq_debt_e8"].as_i64(),

@@ -14,6 +14,7 @@ const ARM_COLORS = {
   M4FortressV3: "#fb7185",
   M4TargetV3: "#f59e0b",
   M4TargetV4: "#e879f9",
+  M4Manual: "#f97316",
 };
 const GOAL_FALLBACK_COLORS = ["#38bdf8", "#22d3ee", "#10b981", "#f59e0b", "#a78bfa", "#fb7185", "#eab308", "#60a5fa", "#f472b6", "#2dd4bf", "#94a3b8"];
 function prepCanvas(canvas) {

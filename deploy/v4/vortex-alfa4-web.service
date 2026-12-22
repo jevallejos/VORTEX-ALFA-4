@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4.3 Loopback Forensic Web Observatory & /matrix 10x4 (127.0.0.1:8794)
+Description=VORTEX-ALFA-4.3 Loopback Forensic Web Observatory & /matrix 11x4 (127.0.0.1:8794)
 After=vortex-alfa4-168h.service
 Wants=vortex-alfa4-168h.service
 
@@ -11,6 +11,7 @@ WorkingDirectory=/home/ubuntu/vortex-alfa-4
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=VORTEX_VAULT_DIR=data_local/vault_v4_168h
+Environment=VORTEX_MANUAL_CMD_DIR=data_local/v4_manual_cmds
 Environment=VORTEX_WEB_PORT=8794
 Environment="MALLOC_ARENA_MAX=2"
 ExecStart=/bin/bash /home/ubuntu/vortex-alfa-4/deploy/v4/run_v4_web.sh
@@ -22,6 +23,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ReadOnlyPaths=/home/ubuntu/vortex-alfa-4/data_local
+ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local/v4_manual_cmds
 Restart=on-failure
 RestartSec=5s
 StandardOutput=journal

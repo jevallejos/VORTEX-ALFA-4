@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: install_v4_tokio.sh [OPTIONS]
 
-Idempotent VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4 & Fortress V3 deployment installer for sniper-tokio-4 (24 Symbols, 10 Arms, 4 Tiers, 40 Portfolios, 10 Vaults + market_1m.jsonl, CycleV2+TargetV3/V4 unified, single-shot disabled).
+Idempotent VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4, Fortress V3 & M4Manual deployment installer for sniper-tokio-4 (24 Symbols, 11 Arms, 4 Tiers, 44 Portfolios, 11 Vaults + market_1m.jsonl, CycleV2+TargetV3/V4+M4Manual unified, single-shot disabled).
 
 Options:
   --dry-run             Run read-only checks and print commands without mutating or calling sudo
@@ -111,11 +111,12 @@ fi
 
 echo "[1/6] Repository verified: $REPO_DIR"
 VAULT_DIR="$REPO_DIR/data_local/vault_v4_168h"
+MANUAL_CMD_DIR="$REPO_DIR/data_local/v4_manual_cmds"
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "[DRY-RUN] mkdir -p \"$VAULT_DIR\""
+    echo "[DRY-RUN] mkdir -p \"$VAULT_DIR\" \"$MANUAL_CMD_DIR\""
 else
-    mkdir -p "$VAULT_DIR"
-    echo "      Ensured directory: $VAULT_DIR"
+    mkdir -p "$VAULT_DIR" "$MANUAL_CMD_DIR"
+    echo "      Ensured directories: $VAULT_DIR , $MANUAL_CMD_DIR"
 fi
 
 echo "[2/6] Checking NTP synchronization..."
@@ -280,13 +281,13 @@ fi
 cat <<EOF
 
 ========================================================================
-VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4 & Fortress V3, 24 Symbols, 10 Arms x 4 Tiers = 40 Portfolios, 10 Vaults + market_1m.jsonl) — Operator Runbook
+VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Fortress V3 & M4Manual, 24 Symbols, 11 Arms x 4 Tiers = 44 Portfolios, 11 Vaults + market_1m.jsonl) — Operator Runbook
 ========================================================================
 
 1. MANUAL LAUNCH (SINGLE-SHOT 168h RULE — DO NOT RUN 'systemctl enable'!):
    Keeping vortex-alfa4-168h.service disabled prevents auto-restart
    after the 168h single-shot completes or across host reboots.
-   vortex-alfa4-tg.service runs Tier100 Telegram sin resumen (--tiers Tier100 --heartbeat-secs 0, alerting M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4).
+   vortex-alfa4-tg.service runs Tier200 Telegram sin resumen (--tiers Tier200 --tp-tier Tier200 --heartbeat-secs 0, alerting M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4,M4Manual).
 
    sudo systemctl start vortex-alfa4-168h.service
    sudo systemctl start vortex-alfa4-web.service vortex-alfa4-tg.service
@@ -306,7 +307,7 @@ VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4 & Fortress V3, 24 Symbols, 10 Arms x 
 4. CLEAN EARLY STOP (PRESERVES EOF close_all_eof_mtm() & FLUSH):
    KillMode=mixed + KillSignal=SIGINT delivers SIGINT ONLY to the wrapper,
    which forwards SIGINT ONLY to live_feeder_bybit.py so vortex-alfa
-   consumes EOF, closes open positions MTM, and flushes all 10 vaults +
+   consumes EOF, closes open positions MTM, and flushes all 11 vaults +
    market_1m.jsonl + summary_all.json + v4_168h_summary.json before exiting:
 
    sudo systemctl stop vortex-alfa4-tg.service vortex-alfa4-web.service vortex-alfa4-168h.service

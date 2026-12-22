@@ -128,7 +128,8 @@ def render_legacy_html() -> str:
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=338 | t_crit=4.1766</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=339 | t_crit=4.1773</span>
+      <span id="manualStatusMsg" class="badge b-lock"></span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
   </div>
@@ -160,7 +161,7 @@ def render_legacy_html() -> str:
           <th scope="col">Dist. Liq %</th><th scope="col">uPnL ($)</th>
           <th scope="col" title="uPnL ($) / W_op operativo">% Cap</th>
           <th scope="col">% Precio</th><th scope="col">% ROI 5x</th>
-          <th scope="col">Fill %</th><th scope="col">Edad</th><th scope="col" class="l">Poda</th>
+          <th scope="col">Fill %</th><th scope="col">Edad</th><th scope="col" class="l">Poda</th><th scope="col" class="l">Accion</th>
         </tr></thead>
         <tbody id="openBody"></tbody>
       </table>

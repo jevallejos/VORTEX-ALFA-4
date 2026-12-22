@@ -1173,8 +1173,8 @@ fn test_sigma_60s_120_gate_cycle_only_and_ref_frozen() -> TestResult {
 fn test_m3_cycle_v2_isolated_on_m3_11_and_zero_v3_symbols() -> TestResult {
     let reg = active_arm_registry();
     check(
-        ArmId::ALL.len() == 10 && reg.len() == 10,
-        "must have 10 arms",
+        ArmId::ALL.len() == 11 && reg.len() == 11,
+        "must have 11 arms",
     )?;
 
     let expected = [
@@ -1196,6 +1196,7 @@ fn test_m3_cycle_v2_isolated_on_m3_11_and_zero_v3_symbols() -> TestResult {
         (ArmId::M4FortressV3, "M4_FORTRESS_V3", "M4_FortressV3"),
         (ArmId::M4TargetV3, "M4_TARGET_V3", "M4_TargetV3"),
         (ArmId::M4TargetV4, "M4_TARGET_V4", "M4_TargetV4"),
+        (ArmId::M4Manual, "M4_MANUAL", "M4_Manual"),
     ];
     for (idx, (id, name, vdir)) in expected.iter().enumerate() {
         let pol = reg[idx];
@@ -1336,8 +1337,8 @@ fn test_uniform_tier_naming_24_portfolios_e2e_zero_drift() -> TestResult {
         "CapitalTier Display naming mismatch",
     )?;
     check(
-        (t_crit_holm(338)? - 4.1766).abs() < 0.0002,
-        "t_crit_holm(338) mismatch",
+        (t_crit_holm(339)? - 4.1773).abs() < 0.0002,
+        "t_crit_holm(339) mismatch",
     )?;
 
     let dir = TempDirGuard::new("v41b_cli_24_portfolios")?;
@@ -1435,16 +1436,16 @@ fn test_uniform_tier_naming_24_portfolios_e2e_zero_drift() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_txt)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_txt)?;
     check(
-        cli_sum.m_cum_ref == 338
+        cli_sum.m_cum_ref == 339
             && cli_sum.specs_loaded == 24
-            && cli_sum.portfolios.len() == 40
+            && cli_sum.portfolios.len() == 44
             && cli_sum.global_max_abs_drift_e8 == 0
-            && sum_all.arm_vaults.len() == 10
-            && sum_all.summary.portfolios.len() == 40
+            && sum_all.arm_vaults.len() == 11
+            && sum_all.summary.portfolios.len() == 44
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 40
+            && latest.snapshots.len() == 44
             && latest.global_max_abs_drift_e8 == 0,
-        "40-portfolio CLI / summary_all / latest_state check failed",
+        "44-portfolio CLI / summary_all / latest_state check failed",
     )?;
 
     for arm in ArmId::ALL {

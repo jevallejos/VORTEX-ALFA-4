@@ -15,6 +15,7 @@ pub const BABY_IMMUNITY_MIN_UPNL_BPS: f64 = -250.0;
 pub enum CycleFlushVariant {
     V2,
     TargetMtmAll,
+    Manual,
 }
 
 impl CycleFlushVariant {
@@ -24,6 +25,7 @@ impl CycleFlushVariant {
         match self {
             Self::V2 => "V2",
             Self::TargetMtmAll => "TargetMtmAll",
+            Self::Manual => "Manual",
         }
     }
 
@@ -33,6 +35,7 @@ impl CycleFlushVariant {
         match self {
             Self::V2 => ExitReason::CycleFlushV2,
             Self::TargetMtmAll => ExitReason::CycleTargetFlush,
+            Self::Manual => ExitReason::ManualCycleFlush,
         }
     }
 }
@@ -46,6 +49,8 @@ pub enum CyclePhase {
     Watching,
     #[serde(rename = "TARGET_ARMED")]
     TargetArmed,
+    #[serde(rename = "MANUAL")]
+    Manual,
 }
 
 impl CyclePhase {
@@ -56,6 +61,7 @@ impl CyclePhase {
             Self::Locked24h => "LOCKED_24H",
             Self::Watching => "WATCHING",
             Self::TargetArmed => "TARGET_ARMED",
+            Self::Manual => "MANUAL",
         }
     }
 }

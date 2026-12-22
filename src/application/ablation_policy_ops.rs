@@ -133,6 +133,8 @@ impl ArmRuntime {
             Some(c.telemetry(&self.ledger, books, lt)?)
         } else if let Some(tc) = self.target_cycle.as_ref() {
             Some(tc.telemetry(&self.ledger, books, lt)?)
+        } else if let Some(mc) = self.manual_cycle.as_ref() {
+            Some(mc.telemetry(&self.ledger, books, lt)?)
         } else {
             None
         };
@@ -151,6 +153,7 @@ impl ArmRuntime {
         let (pol, sym) = (self.policy, &s.symbol);
         let prune = pol.uses_surgical_pruning_v13();
         if !self.active_mask.contains(si)
+            || (pol.is_manual_arm() && self.manual_cooldown.is_blocked(si, s.side, ts.0))
             || self.ledger.positions.contains_key(sym)
             || self.fifo.has_entry_activity(sym)
             || (prune && self.fifo.has_exit_activity(sym))

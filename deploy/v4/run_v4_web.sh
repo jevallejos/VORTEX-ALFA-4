@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# VORTEX-ALFA-4.3 Loopback Web Observatory (24 Symbols, 10 Arms, 4 Tiers, 40 Portfolios, 10 Vaults + market_1m.jsonl, /, /matrix, /legacy)
+# VORTEX-ALFA-4.3 Loopback Web Observatory (24 Symbols, 11 Arms, 4 Tiers, 44 Portfolios, 11 Vaults + market_1m.jsonl, /, /matrix, /legacy)
 
 PY="${VORTEX_PYTHON:-python3}"
 SCRIPT="${VORTEX_WEB_SCRIPT:-scripts/vortex_paper_ablation_web.py}"
 HOST="${VORTEX_WEB_HOST:-127.0.0.1}"
 PORT="${VORTEX_WEB_PORT:-8794}"
 VAULT_DIR="${VORTEX_VAULT_DIR:-data_local/vault_v4_168h}"
+MANUAL_CMD_DIR="${VORTEX_MANUAL_CMD_DIR:-data_local/v4_manual_cmds}"
 SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
 EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-}"
 TRADES_JSONL="${VORTEX_TRADES_JSONL:-}"
@@ -39,6 +40,14 @@ case "$HELP_OUT" in
     *--vault-dir*)
         if [ -n "$VAULT_DIR" ]; then
             ARGS+=(--vault-dir "$VAULT_DIR")
+        fi
+        ;;
+esac
+case "$HELP_OUT" in
+    *--manual-cmd-dir*)
+        if [ -n "$MANUAL_CMD_DIR" ]; then
+            mkdir -p "$MANUAL_CMD_DIR"
+            ARGS+=(--manual-cmd-dir "$MANUAL_CMD_DIR")
         fi
         ;;
 esac

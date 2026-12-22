@@ -10,7 +10,7 @@ from typing import Any, Callable
 from . import (
     ARM_META, CAUSAL_DIFF_IDS, E8_F, UNIVERSES,
     arm_badge_label, compact_arm_key, format_tier_label, is_forbidden_all,
-    is_fortress_arm, is_target_arm, norm_arm_any, norm_tier_or_empty,
+    is_fortress_arm, is_manual_arm, is_target_arm, norm_arm_any, norm_tier_or_empty,
     target_bps_for, universe_for_arm, uses_dir_drift_arm, uses_storm_shield_arm,
 )
 from .vault_records import MIB, _f, _i
@@ -134,6 +134,9 @@ def synth_arm_meta(arm: str, vdir: str = "") -> tuple[str, str, str, bool, str, 
     elif sub.startswith("CycleV"):
         short = f"{fam}V{sub[6:]}"
         cyc_var = f"V{sub[6:]}"
+    elif sub == "Manual":
+        short = f"{fam}M"
+        cyc_var = "Manual"
     elif sub == "Ref":
         short = f"{fam}R"
         cyc_var = ""
@@ -149,6 +152,8 @@ def arm_badge_any(arm: str) -> str:
     if arm in ARM_META:
         return arm_badge_label(arm)
     _, _, _, _, _, cyc_var = synth_arm_meta(arm)
+    if "Manual" in arm or cyc_var == "Manual":
+        return "MANUAL"
     if "Fortress" in arm:
         return "V3 Fortress"
     if cyc_var == "V2":
@@ -170,14 +175,19 @@ def is_target_any(arm: str) -> bool:
     return is_target_arm(arm) if arm in ARM_META else ("TargetV" in arm)
 
 
+def is_manual_any(arm: str) -> bool:
+    """Return True if active or historical arm is the M4Manual variant."""
+    return is_manual_arm(arm) if arm in ARM_META else ("Manual" in arm)
+
+
 def uses_storm_shield_any(arm: str) -> bool:
     """Return True if active or historical arm enforces StormShield A2.4."""
-    return uses_storm_shield_arm(arm) if arm in ARM_META else ("Fortress" in arm)
+    return uses_storm_shield_arm(arm) if arm in ARM_META else ("Fortress" in arm or "Manual" in arm)
 
 
 def uses_dir_drift_any(arm: str) -> bool:
     """Return True if active or historical arm enforces EXP_05_DIR_DRIFT."""
-    return uses_dir_drift_arm(arm) if arm in ARM_META else False
+    return uses_dir_drift_arm(arm) if arm in ARM_META else ("Manual" in arm)
 
 
 def target_bps_any(arm: str, tier: str) -> int | None:

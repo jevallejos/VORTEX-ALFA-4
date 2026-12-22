@@ -9,6 +9,7 @@ use crate::application::{
     ablation_dir_drift::{DirDriftDecision, DirDriftTracker},
     ablation_forensics::SpecRegistry,
     ablation_hooks::*,
+    ablation_manual_cmd::ManualCommandProcessor,
     ablation_metrics::*,
     ablation_policy::*,
     ablation_storm_shield::StormShieldTracker,
@@ -21,7 +22,7 @@ use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals::SignalEngine;
 use crate::domain::signals::ablation_types::{CapitalTier, LiveEvent};
 
-pub const M_CUM_REF: usize = 338;
+pub const M_CUM_REF: usize = 339;
 
 pub struct AblationRunner {
     rtt_ms: f64,
@@ -29,7 +30,7 @@ pub struct AblationRunner {
     next_pulse_ns: Option<i64>,
     last_recv_ns: i64,
     last_bybit_clk: Option<Ts>,
-    events_total: u64,
+    pub(super) events_total: u64,
     counts: [u64; 5],
     pub(super) specs: SpecMap,
     pub(super) spec_reg: SpecRegistry,
@@ -45,8 +46,9 @@ pub struct AblationRunner {
     pub(super) target_closed_buf: Vec<ClosedTradeBundle>,
     pub(super) closed_buf: Vec<ClosedTradeBundle>,
     pub(super) qa_logged_buf: Vec<bool>,
-    pulse_seq: u64,
+    pub(super) pulse_seq: u64,
     pub(super) vaults: Option<AblationVaultHub>,
+    pub(super) manual_cmds: Option<ManualCommandProcessor>,
 }
 
 impl AblationRunner {
@@ -111,7 +113,13 @@ impl AblationRunner {
             arms,
             pulse_seq,
             vaults: None,
+            manual_cmds: None,
         }
+    }
+
+    pub fn enable_manual_cmd_dir(&mut self, dir: &Path) -> Result<(), DomainError> {
+        self.manual_cmds = Some(ManualCommandProcessor::open(dir)?);
+        Ok(())
     }
 
     pub fn enable_vaults(&mut self, vault_dir: &Path) -> Result<(), DomainError> {
@@ -236,6 +244,7 @@ impl AblationRunner {
             self.vaults.as_mut(),
             (self.tiers.len().max(1), storm_on, medians, dir_drift),
         )?;
+        self.step_manual_cmds(r, ex, on_trade)?;
         if self.pulse_ns > 0 && r > 0 {
             let tgt = *self
                 .next_pulse_ns

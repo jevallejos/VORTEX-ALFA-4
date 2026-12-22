@@ -218,6 +218,7 @@ impl AblationRunner {
                             .policy
                             .target_cycle_bps_for_tier(arm.ledger.tier)
                             .is_some()
+                        || arm.policy.is_manual_arm()
                     {
                         arm.pruning.arm_emergency_cooldown(si, ts.0);
                     }

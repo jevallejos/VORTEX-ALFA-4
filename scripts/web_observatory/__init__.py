@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 E8, E8_F = 100_000_000, 100_000_000.0
-CLASSIFICATION, M_CUM_V4, T_CRIT_V4 = "DIAGNOSTIC_ABLATION_ONLY", 338, 4.1766
+CLASSIFICATION, M_CUM_V4, T_CRIT_V4 = "DIAGNOSTIC_ABLATION_ONLY", 339, 4.1773
 GOAL_START_USD, GOAL_TARGET_USD = 100.0, 150.0
 TIER100_W0_E8, TARGET_150_E8 = 100 * E8, 150 * E8
 
@@ -19,11 +19,13 @@ V4_ARMS: tuple[tuple[str, str, str, str, bool, str, str], ...] = (
     ("M4FortressV3", "M4_FortressV3", "M4F3", "M4FortressV3 - UNIVERSE_18 Fortress V3 (V2+H1200+A2.4 72/40)", False, "UNIVERSE_18", "V2+A2.4"),
     ("M4TargetV3", "M4_TargetV3", "M4V3", "M4TargetV3 - UNIVERSE_18 Target V3 (+1.0% TargetMtmAll + A2.4 + DirDrift)", False, "UNIVERSE_18", "TargetMtmAll+A2.4"),
     ("M4TargetV4", "M4_TargetV4", "M4V4", "M4TargetV4 - UNIVERSE_18 Target V4 (+3.0%/+1.0% TargetMtmAll + A2.4 + DirDrift)", False, "UNIVERSE_18", "TargetMtmAll+A2.4"),
+    ("M4Manual", "M4_Manual", "M4M", "M4Manual - UNIVERSE_18 Manual Close/Cycle (+A2.4 + DirDrift)", False, "UNIVERSE_18", "Manual+A2.4"),
 )
 FORTRESS_ARMS: frozenset[str] = frozenset({"M4FortressV3"})
-STORM_SHIELD_ARMS: frozenset[str] = frozenset({"M4FortressV3", "M4TargetV3", "M4TargetV4"})
+STORM_SHIELD_ARMS: frozenset[str] = frozenset({"M4FortressV3", "M4TargetV3", "M4TargetV4", "M4Manual"})
 TARGET_ARMS: frozenset[str] = frozenset({"M3TargetV3", "M5HeavyTargetV3", "M4TargetV3", "M4TargetV4"})
-DIR_DRIFT_ARMS: frozenset[str] = frozenset({"M4TargetV3", "M4TargetV4"})
+DIR_DRIFT_ARMS: frozenset[str] = frozenset({"M4TargetV3", "M4TargetV4", "M4Manual"})
+MANUAL_ARMS: frozenset[str] = frozenset({"M4Manual"})
 V4_TIERS: tuple[tuple[str, str, int], ...] = (
     ("Tier100", "$100", 100),
     ("Tier200", "$200", 200),
@@ -73,6 +75,8 @@ CAUSAL_DIFF_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("m4_v4_minus_m4_ref", "M4V4 - M4Ref", "M4TargetV4", "M4Ref"),
     ("m4_ref_minus_m3_ref", "M4Ref - M3Ref", "M4Ref", "M3Ref"),
     ("m4_fortress_v3_minus_m3_v2", "M4FortressV3 - M3V2", "M4FortressV3", "M3CycleV2"),
+    ("m4_manual_minus_m4_ref", "M4Manual - M4Ref", "M4Manual", "M4Ref"),
+    ("m4_manual_minus_m4_fortress_v3", "M4Manual - M4FortressV3", "M4Manual", "M4FortressV3"),
 )
 CAUSAL_DIFF_PAIRS: tuple[tuple[str, str, str], ...] = tuple(
     (lbl, a, b) for _, lbl, a, b in CAUSAL_DIFF_SPECS
@@ -95,6 +99,7 @@ _RUST_NAMES = {
     "M4FortressV3": "M4_FORTRESS_V3",
     "M4TargetV3": "M4_TARGET_V3",
     "M4TargetV4": "M4_TARGET_V4",
+    "M4Manual": "M4_MANUAL",
 }
 ARM_ALIASES: dict[str, str] = {}
 for _a, _vd, _sh, *_ in V4_ARMS:
@@ -211,9 +216,16 @@ def target_bps_for(arm: str, tier: str) -> int | None:
     return tbl.get(canon_tier) if tbl is not None else None
 
 
+def is_manual_arm(arm: str) -> bool:
+    """Return True if arm is the manual operator-controlled M4Manual variant."""
+    return resolve_arm_strict(arm) in MANUAL_ARMS
+
+
 def arm_badge_label(arm: str) -> str:
-    """Return canonical UI badge label ('Ref', 'V2+', 'V3 Fortress', 'Target V3/V4') for an arm."""
+    """Return canonical UI badge label ('Ref', 'V2+', 'V3 Fortress', 'Target V3/V4', 'MANUAL') for an arm."""
     canon = resolve_arm_strict(arm)
+    if canon in MANUAL_ARMS:
+        return "MANUAL"
     if canon == "M4TargetV4":
         return "Target V4 (+3.0%/+1.0%)"
     if canon == "M4TargetV3":

@@ -388,7 +388,7 @@ class TestV4Integration(unittest.TestCase):
 
         self.assertEqual(
             tg.DEFAULT_INCLUDE_TP_ARMS,
-            "M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4",
+            "M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4,M4Manual",
         )
         self.assertEqual(tg.REF_ARMS, frozenset({"M3Ref", "M5HeavyRef", "M4Ref"}))
 
@@ -594,7 +594,7 @@ class TestV4Integration(unittest.TestCase):
 
         svc_168 = contents["vortex-alfa4-168h.service"]
         for req in (
-            "40 Portfolios, 10 Vaults",
+            "44 Portfolios, 11 Vaults",
             "market_1m.jsonl",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "MemoryHigh=640M",
@@ -609,20 +609,22 @@ class TestV4Integration(unittest.TestCase):
 
         svc_web = contents["vortex-alfa4-web.service"]
         for req in (
-            "/matrix 10x4",
+            "/matrix 11x4",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "VORTEX_WEB_PORT=8794",
             "VORTEX_VAULT_DIR=data_local/vault_v4_168h",
+            "VORTEX_MANUAL_CMD_DIR=data_local/v4_manual_cmds",
             'Environment="MALLOC_ARENA_MAX=2"',
             "MemoryHigh=160M",
             "MemoryMax=256M",
             "ReadOnlyPaths=/home/ubuntu/vortex-alfa-4/data_local",
+            "ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local/v4_manual_cmds",
         ):
             self.assertIn(req, svc_web)
 
         svc_tg = contents["vortex-alfa4-tg.service"]
         for req in (
-            "10 Vaults",
+            "11 Vaults",
             "WorkingDirectory=/home/ubuntu/vortex-alfa-4",
             "EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env",
             "MemoryHigh=96M",
@@ -634,9 +636,10 @@ class TestV4Integration(unittest.TestCase):
             "ReadWritePaths=/home/ubuntu/vortex-alfa-4/data_local",
             "scripts/vortex_alfa4_telegram.py",
             "--vault-dir data_local/vault_v4_168h",
-            "--tiers Tier100",
+            "--tiers Tier200",
+            "--tp-tier Tier200",
             "--heartbeat-secs 0",
-            "--include-tp-arm M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4",
+            "--include-tp-arm M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4,M4Manual",
             "--state-file data_local/v4_tg_state.json",
             "SyslogIdentifier=vortex-alfa4-tg",
         ):
@@ -651,22 +654,22 @@ class TestV4Integration(unittest.TestCase):
         tg_tp_arms = tg.parse_arm_set(tg_args.include_tp_arm)
         self.assertEqual(
             tg_tp_arms,
-            {"M3CycleV2", "M3TargetV3", "M5HeavyCycleV2", "M5HeavyTargetV3", "M4FortressV3", "M4TargetV3", "M4TargetV4"},
+            {"M3CycleV2", "M3TargetV3", "M5HeavyCycleV2", "M5HeavyTargetV3", "M4FortressV3", "M4TargetV3", "M4TargetV4", "M4Manual"},
         )
         self.assertTrue(tg_tp_arms.isdisjoint(tg.REF_ARMS))
 
         inst_sh = contents["install_v4_tokio.sh"]
         for req in (
             "sniper-tokio-4",
-            "40 Portfolios",
-            "10 Vaults",
+            "44 Portfolios",
+            "11 Vaults",
             "market_1m.jsonl",
             "/matrix",
             "vortex-alfa4-168h.service",
             "vortex-alfa4-web.service",
             "vortex-alfa4-tg.service",
             "vortex_alfa4_telegram.py",
-            "--tiers Tier100 --heartbeat-secs 0",
+            "--tiers Tier200 --tp-tier Tier200 --heartbeat-secs 0",
             "600",
             "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_CHAT_ID",
@@ -694,9 +697,10 @@ class TestV4Integration(unittest.TestCase):
 
         run_web = contents["run_v4_web.sh"]
         self.assertIn("8794", run_web)
-        self.assertIn("40 Portfolios", run_web)
+        self.assertIn("44 Portfolios", run_web)
         self.assertIn("data_local/vault_v4_168h", run_web)
         self.assertIn("--vault-dir", run_web)
+        self.assertIn("--manual-cmd-dir", run_web)
         self.assertIn('EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-}"', run_web)
         self.assertIn('TRADES_JSONL="${VORTEX_TRADES_JSONL:-}"', run_web)
         self.assertNotIn("\n    --events-jsonl", run_web)
@@ -725,7 +729,7 @@ class TestV4Integration(unittest.TestCase):
             self.assertIn("vault_v4_168h", res_dry.stdout)
             self.assertIn("8794", res_dry.stdout)
             self.assertIn("vortex-alfa4-tg.service", res_dry.stdout)
-            self.assertIn("Tier100", res_dry.stdout)
+            self.assertIn("Tier200", res_dry.stdout)
 
     def test_v4_telegram_security_and_zero_legacy_or_hardcoded_secrets(self) -> None:
         legacy_pats = (
@@ -799,10 +803,10 @@ class TestV4Integration(unittest.TestCase):
         self.assertEqual(v40_hits, [], msg=f"purged V4.0 legacy tokens found: {v40_hits}")
 
         hc_pats = (
-            re.compile(r"(?:9|11)\s*[x×]\s*4", re.I),
-            re.compile(r"(?:9|11)&times;4", re.I),
-            re.compile(r"\b(?:9|11)\s+(?:arms|brazos|vaults|baules|baúles)\b", re.I),
-            re.compile(r"\b(?:36|44)\s+(?:portfolios|portafolios)\b", re.I),
+            re.compile(r"(?:9|10)\s*[x×]\s*4", re.I),
+            re.compile(r"(?:9|10)&times;4", re.I),
+            re.compile(r"\b(?:9|10)\s+(?:arms|brazos|vaults|baules|baúles)\b", re.I),
+            re.compile(r"\b(?:36|40)\s+(?:portfolios|portafolios)\b", re.I),
         )
         hc_hits: list[str] = []
         for path in v40_targets:
@@ -811,7 +815,7 @@ class TestV4Integration(unittest.TestCase):
             for pat in hc_pats:
                 if pat.search(txt):
                     hc_hits.append(f"{rel}:{pat.pattern}")
-        self.assertEqual(hc_hits, [], msg=f"hardcoded 9x4/11x4/36/44 references found: {hc_hits}")
+        self.assertEqual(hc_hits, [], msg=f"hardcoded 9x4/10x4/36/40 references found: {hc_hits}")
 
         purged_v43_pats = tuple(
             re.compile(r"\b" + p + r"\b")
@@ -846,7 +850,7 @@ class TestV4Integration(unittest.TestCase):
         vault_hist_txt = (REPO_ROOT / "scripts" / "web_observatory" / "vault_history.py").read_text(encoding="utf-8")
         self.assertIn("vortex-alfa4-tg.service", vault_hist_txt)
 
-    def test_release_binary_24_sym_10_arm_10_vault_40_portfolio_e2e(self) -> None:
+    def test_release_binary_24_sym_11_arm_11_vault_44_portfolio_e2e(self) -> None:
         bin_path = _release_binary()
         tape_events = _make_24_symbol_tape()
 
@@ -893,16 +897,16 @@ class TestV4Integration(unittest.TestCase):
             self.assertEqual(summary["malformed_lines"], 0)
             self.assertEqual(summary["specs_loaded"], 24)
             self.assertEqual(summary["m_cum_ref"], M_CUM_V4)
-            self.assertEqual(M_CUM_V4, 338)
+            self.assertEqual(M_CUM_V4, 339)
             self.assertEqual(summary["global_max_abs_drift_e8"], 0)
 
             ports = summary["portfolios"]
-            self.assertEqual(len(ports), 40)
+            self.assertEqual(len(ports), 44)
             expected_arms = {arm for arm, *_ in V4_ARMS}
             expected_tiers = {"Tier100", "Tier200", "Tier1000", "Tier2000"}
             self.assertEqual({p["arm"] for p in ports}, expected_arms)
             self.assertEqual({p["tier"] for p in ports}, expected_tiers)
-            self.assertEqual(len(CAUSAL_DIFF_SPECS), 17)
+            self.assertEqual(len(CAUSAL_DIFF_SPECS), 19)
             for dk, *_ in CAUSAL_DIFF_SPECS:
                 self.assertIn(dk, summary)
                 self.assertEqual(len(summary[dk]), 4, msg=f"expected 4 tiers in {dk}")
@@ -915,7 +919,7 @@ class TestV4Integration(unittest.TestCase):
             self.assertTrue(market_p.is_file())
             sum_all = json.loads(sum_all_p.read_text(encoding="utf-8"))
             self.assertEqual(sum_all["global_max_abs_drift_e8"], 0)
-            self.assertEqual(len(sum_all["arm_vaults"]), 10)
+            self.assertEqual(len(sum_all["arm_vaults"]), 11)
 
             mkt_rows = [json.loads(ln) for ln in market_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
             self.assertGreater(len(mkt_rows), 0, msg="expected non-empty root market_1m.jsonl")

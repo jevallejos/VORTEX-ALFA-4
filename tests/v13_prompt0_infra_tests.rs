@@ -799,10 +799,10 @@ fn tiers_5_scales_zero_drift() -> TestResult {
     let _out = run_cli(args)?;
 
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
-    check(summary.m_cum_ref == 338, "summary.m_cum_ref must be 338")?;
+    check(summary.m_cum_ref == 339, "summary.m_cum_ref must be 339")?;
     check(
-        summary.portfolios.len() == 50,
-        "expected 10 arms x 5 tiers = 50 portfolios",
+        summary.portfolios.len() == 55,
+        "expected 11 arms x 5 tiers = 55 portfolios",
     )?;
     check(
         summary.global_max_abs_drift_e8 == 0,
@@ -947,6 +947,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         "M4_FortressV3".to_string(),
         "M4_TargetV3".to_string(),
         "M4_TargetV4".to_string(),
+        "M4_Manual".to_string(),
         "latest_state.json".to_string(),
         "market_1m.jsonl".to_string(),
         "summary_all.json".to_string(),
@@ -981,6 +982,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     expected_arm_files.insert(ArmId::M4FortressV3, ("M4_FortressV3", "M4FortressV3"));
     expected_arm_files.insert(ArmId::M4TargetV3, ("M4_TargetV3", "M4TargetV3"));
     expected_arm_files.insert(ArmId::M4TargetV4, ("M4_TargetV4", "M4TargetV4"));
+    expected_arm_files.insert(ArmId::M4Manual, ("M4_Manual", "M4Manual"));
 
     for (&arm_id, &(sub, arm_json)) in &expected_arm_files {
         let adir = vault_root.join(sub);
@@ -1069,7 +1071,9 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 | VaultEventRecord::SlotVetoSignal { .. }
                 | VaultEventRecord::FlightBlackbox60s(_)
                 | VaultEventRecord::ShieldVetoSignal(_)
-                | VaultEventRecord::PostTpFirstHit60s(_) => {}
+                | VaultEventRecord::PostTpFirstHit60s(_)
+                | VaultEventRecord::ManualCommandAck(_)
+                | VaultEventRecord::ManualCommandRejected(_) => {}
             }
         }
         check(
@@ -1155,7 +1159,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(vault_root.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 50 && latest.global_max_abs_drift_e8 == 0,
+        latest.snapshots.len() == 55 && latest.global_max_abs_drift_e8 == 0,
         "latest_state",
     )?;
     let sum_all: VaultSummaryAll =
@@ -1174,9 +1178,9 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     }
     check(mkt_cnt > 0, "market_1m.jsonl must be non-empty")?;
     check(
-        sum_all.arm_vaults.len() == 10
+        sum_all.arm_vaults.len() == 11
             && sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 50
+            && sum_all.summary.portfolios.len() == 55
             && sum_all.summary.global_max_abs_drift_e8 == 0,
         "summary_all",
     )?;

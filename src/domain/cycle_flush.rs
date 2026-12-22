@@ -22,6 +22,7 @@ impl CycleFlushState {
         let phase = match variant {
             CycleFlushVariant::V2 => CyclePhase::Locked24h,
             CycleFlushVariant::TargetMtmAll => CyclePhase::TargetArmed,
+            CycleFlushVariant::Manual => CyclePhase::Manual,
         };
         Self {
             variant,
@@ -51,7 +52,7 @@ impl CycleFlushState {
     pub const fn active_theta_bps(&self, elapsed_ns: i64) -> Option<i64> {
         match self.variant {
             CycleFlushVariant::V2 => theta_v2_bps(elapsed_ns),
-            CycleFlushVariant::TargetMtmAll => None,
+            CycleFlushVariant::TargetMtmAll | CycleFlushVariant::Manual => None,
         }
     }
 
@@ -85,8 +86,14 @@ impl CycleFlushState {
             self.accumulate_limbo(start_ts, prev_eval, ts_ns, l_mat_e8);
         }
         self.last_eval_ts_ns = Some(prev_eval.map_or(ts_ns, |pe| ts_ns.max(pe)));
-        if matches!(self.variant, CycleFlushVariant::TargetMtmAll) {
-            self.phase = CyclePhase::TargetArmed;
+        if matches!(
+            self.variant,
+            CycleFlushVariant::TargetMtmAll | CycleFlushVariant::Manual
+        ) {
+            self.phase = match self.variant {
+                CycleFlushVariant::Manual => CyclePhase::Manual,
+                _ => CyclePhase::TargetArmed,
+            };
             return CycleEvalAction::None;
         }
         if flush_in_progress {
@@ -140,6 +147,7 @@ impl CycleFlushState {
         self.phase = match self.variant {
             CycleFlushVariant::V2 => CyclePhase::Locked24h,
             CycleFlushVariant::TargetMtmAll => CyclePhase::TargetArmed,
+            CycleFlushVariant::Manual => CyclePhase::Manual,
         };
         self.cycle_op_gain_e8 = 0;
         self.cycles_completed = self.cycles_completed.saturating_add(1);
@@ -189,15 +197,17 @@ impl CycleFlushState {
     }
 
     fn accumulate_limbo(&mut self, start_ts: i64, prev: Option<i64>, ts_ns: i64, l_mat_e8: i128) {
-        if matches!(self.variant, CycleFlushVariant::TargetMtmAll)
-            || l_mat_e8 <= 0
+        if matches!(
+            self.variant,
+            CycleFlushVariant::TargetMtmAll | CycleFlushVariant::Manual
+        ) || l_mat_e8 <= 0
             || ratio_within_theta_bps(l_mat_e8, self.cycle_op_gain_e8, THETA_CAP_BPS)
         {
             return;
         }
         let cap_ts = match self.variant {
             CycleFlushVariant::V2 => start_ts.saturating_add(49 * NS_PER_HOUR),
-            CycleFlushVariant::TargetMtmAll => return,
+            CycleFlushVariant::TargetMtmAll | CycleFlushVariant::Manual => return,
         };
         if let Some(pe) = prev {
             if ts_ns >= cap_ts {

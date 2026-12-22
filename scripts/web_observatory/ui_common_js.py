@@ -6,7 +6,7 @@ COMMON_JS: str = r"""
 const ARMS_ORDER = [
   "M3Ref", "M3CycleV2", "M3TargetV3",
   "M5HeavyRef", "M5HeavyCycleV2", "M5HeavyTargetV3",
-  "M4Ref", "M4FortressV3", "M4TargetV3", "M4TargetV4",
+  "M4Ref", "M4FortressV3", "M4TargetV3", "M4TargetV4", "M4Manual",
 ];
 const ARM_META_UI = {
   M3Ref: { code: "M3R", fam: "M3", univ: "M3_11", variant: "Ref", isTarget: false, usesSS: false, usesDD: false },
@@ -19,6 +19,7 @@ const ARM_META_UI = {
   M4FortressV3: { code: "M4F3", fam: "M4", univ: "U18", variant: "V3 Fortress", isTarget: false, usesSS: true, usesDD: false },
   M4TargetV3: { code: "M4V3", fam: "M4", univ: "U18", variant: "Target V3 (+1.0% A2.4)", isTarget: true, usesSS: true, usesDD: true },
   M4TargetV4: { code: "M4V4", fam: "M4", univ: "U18", variant: "Target V4 (+3.0%/+1.0%)", isTarget: true, usesSS: true, usesDD: true },
+  M4Manual: { code: "M4M", fam: "M4", univ: "U18", variant: "MANUAL", isTarget: false, usesSS: true, usesDD: true },
 };
 const DEFAULT_TIERS = ["Tier100", "Tier200", "Tier1000", "Tier2000"];
 const MAX_TOTAL_SLOTS = 10;
@@ -30,7 +31,7 @@ const U18 = M3_11.concat(["PENDLEUSDT", "EDENUSDT", "ENAUSDT", "STRKUSDT", "1000
 const FALLBACK_UNIV = {
   M3Ref: M3_11, M3CycleV2: M3_11, M3TargetV3: M3_11,
   M5HeavyRef: M5_17, M5HeavyCycleV2: M5_17, M5HeavyTargetV3: M5_17,
-  M4Ref: U18, M4FortressV3: U18, M4TargetV3: U18, M4TargetV4: U18,
+  M4Ref: U18, M4FortressV3: U18, M4TargetV3: U18, M4TargetV4: U18, M4Manual: U18,
 };
 function getArmMetaUi(st, arm) {
   const m = st && Array.isArray(st.arms_meta) && st.arms_meta.find((x) => x.arm === arm);
@@ -57,6 +58,7 @@ function getArmMetaUi(st, arm) {
 }
 function badgeClassForVariant(v) {
   const s = String(v || "Ref");
+  if (s === "MANUAL") return "b-manual";
   if (s === "V3 Fortress") return "b-f3";
   if (s.includes("Target V4")) return "b-tv4";
   if (s.includes("Target V3")) return "b-tv3";
@@ -173,7 +175,7 @@ function syncSelectOpts(id, values, emptyLabel, preferred) {
 }
 function cycStateBadge(st) {
   const s = String(st || "LOCKED_24H");
-  const c = s === "TARGET_ARMED" ? "b-tv3" : (s === "WATCHING" ? "b-info" : (s === "N/A (Ref)" ? "b-cyc" : "b-lock"));
+  const c = s === "MANUAL" ? "b-manual" : (s === "TARGET_ARMED" ? "b-tv3" : (s === "WATCHING" ? "b-info" : (s === "N/A (Ref)" ? "b-cyc" : "b-lock")));
   return `<span class="badge ${c}">${esc(s)}</span>`;
 }
 function normPort(p) {
@@ -253,18 +255,20 @@ function normTrade(raw) {
   };
 }
 function renderOpenRows(open, selSym, clickFn, withMae) {
-  const cols = withMae ? 16 : 15;
+  const cols = withMae ? 17 : 16;
   if (!open.length) return `<tr><td colspan="${cols}" class="l mut">Sin posiciones abiertas para este filtro.</td></tr>`;
   return open.map((p) => {
     const sel = selSym && p.symbol === selSym ? "row-sel" : "";
     const rc = p.dist_liq_pct != null && p.dist_liq_pct < 5 ? "row-danger" : (p.age_secs > 300 ? "row-zombie" : "");
     const clk = clickFn ? `class="clickable ${sel} ${rc}" onclick="${clickFn}('${esc(p.symbol)}')"` : `class="${rc}"`;
+    const act = isManualArm(p.arm)
+      ? `<button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event)">Cerrar</button>` : "-";
     return `<tr ${clk}><th scope="row">${esc(p.symbol)}</th><td class="l"><span class="${p.side === "Long" ? "b-long" : "b-short"}">${esc(p.side)}</span></td>`
       + `<td>${fmtNum(p.qty, 4)}</td><td>${fmtPx(p.entry_px)}</td><td>${fmtPx(p.mark_px)}</td><td>${fmtPx(p.tp_px)}</td><td>${fmtPx(p.liq_px)}</td>`
       + `<td class="${p.dist_liq_pct != null && p.dist_liq_pct < 5 ? "neg" : "pos"}">${p.dist_liq_pct != null ? fmtNum(p.dist_liq_pct, 2, true) + "%" : "-"}</td>`
       + `<td class="${clsNum(p.upnl_usd)}">${fmtUsd(p.upnl_usd, true)}</td><td class="${clsNum(p.upnl_pct_cap)}">${fmtNum(p.upnl_pct_cap, 2, true)}%</td><td class="${clsNum(p.upnl_pct_price)}">${fmtNum(p.upnl_pct_price, 2, true)}%</td>`
       + `<td class="${clsNum(p.upnl_roi_5x_pct)}">${fmtNum(p.upnl_roi_5x_pct, 2, true)}%</td><td>${fmtNum((p.fill_ratio ?? 1) * 100, 1)}%</td>`
-      + `${withMae ? `<td>${fmtNum(p.mae_bps, 1)}</td>` : ""}<td>${fmtHms(p.age_secs)}</td><td class="l">${esc(p.prune_state || "Normal")}</td></tr>`;
+      + `${withMae ? `<td>${fmtNum(p.mae_bps, 1)}</td>` : ""}<td>${fmtHms(p.age_secs)}</td><td class="l">${esc(p.prune_state || "Normal")}</td><td class="l">${act}</td></tr>`;
   }).join("");
 }
 async function fetchVaultTrades(arm, tier, optsOrLimit, offsetArg, symArg) {
@@ -327,7 +331,7 @@ function renderTopbarCommon(d) {
   const dr = Number(d.global_max_abs_drift_e8 || 0), db = byId("driftBadge");
   if (db) { db.className = "badge " + (dr === 0 ? "b-ok" : "b-bad"); db.textContent = "DRIFT_E8: " + dr; }
   const vb = byId("verBanner");
-  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 338} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1766).toFixed(4)}`;
+  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 339} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1773).toFixed(4)}`;
   const ml = byId("metaLine");
   if (ml) ml.textContent = `pulse #${d.pulse_seq ?? d.pulses ?? 0} | ${d.utc_now || "-"} | Eventos: ${Number(d.events_processed || 0).toLocaleString("en-US")} | Run: ${d.run_id || "-"} | ${d.classification || "DIAGNOSTIC_ABLATION_ONLY"}`;
   const el = Math.max(0, Number(d.elapsed_h || 0)), tgt = Math.max(1, Number(d.target_h || 168));
@@ -394,5 +398,33 @@ function renderServerHealthHtml(sh, fh, d) {
   const v43Line = `<div class="sub">V4.3 Telemetria: L5_BV01=${esc(src.l5_bv01_present ?? 0)}/${esc(src.l5_bv01_total ?? 0)} | RSS eng=${esc(rss.engine_rss_kib ?? fh?.engine_rss_kib ?? 0)} KiB / feed=${esc(rss.feeder_rss_kib ?? fh?.feeder_rss_kib ?? 0)} KiB | BG01_1T=${esc(bg.total ?? 0)} (+B=${esc(bPlus)}/-A=${esc(bMin)}/to=${esc(bTo)}|stop10=${esc(bg.stop10_hit_count ?? 0)}) | flight_bb(fast500=${esc(fbb.fast_dd_500bp ?? 0)},near10=${esc(fbb.near_liq_10pct ?? 0)},liq=${esc(fbb.isolated_liquidation ?? 0)})</div>`;
   const wrn = (sh.warnings || []).slice(-3).map((x) => `<div class="warn">${esc(x)}</div>`).join("");
   return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${sv}</div><div class="sub">${esc([ram, dsk].filter(Boolean).join(" | "))}</div>${fhLine}${v43Line}${wrn}`;
+}
+function isManualArm(arm) {
+  const a = String(arm || "");
+  return a === "M4_Manual" || a === "M4Manual";
+}
+async function postManualCmd(url, body, msg) {
+  if (!window.confirm(msg)) return;
+  const bar = byId("manualStatusMsg");
+  if (bar) { bar.className = "badge b-info"; bar.textContent = "Enviando comando manual..."; }
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    if (bar) {
+      bar.className = "badge " + (r.ok ? "b-ok" : "b-bad");
+      bar.textContent = r.ok ? `ACK cmd_id=${data.cmd_id || "?"}` : `Error HTTP ${r.status}: ${data.detail || data.error || "?"}`;
+    }
+    setTimeout(() => { if (typeof refreshStatus === "function") refreshStatus(); else if (typeof refreshMatrix === "function") refreshMatrix(); }, 1500);
+  } catch (e) { if (bar) { bar.className = "badge b-bad"; bar.textContent = "Error red manual: " + String(e); } }
+}
+function manualClosePos(arm, tier, symbol, side, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!isManualArm(arm)) return;
+  return postManualCmd("/api/manual/close-position", { arm: "M4Manual", tier, symbol, side }, `Confirmar cierre 1-a-1 M4Manual (${tier})?\n${symbol} ${side} (Cooldown 30m)`);
+}
+function manualCloseCycle(arm, tier, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (!isManualArm(arm)) return;
+  return postManualCmd("/api/manual/close-cycle", { arm: "M4Manual", tier }, `Confirmar cierre total de ciclo M4Manual (${tier})?\nLiquida 100% abiertas + NET_50_50.`);
 }
 """

@@ -48,7 +48,7 @@ const _: () = assert!(size_of::<DirDriftSymbolState>() == 5_824);
 const _: () = assert!(size_of::<[DirDriftSymbolState; MAX_DIR_DRIFT_SYMS]>() == 139_776);
 const _: () = assert!(size_of::<DirDriftTracker>() <= 32);
 const _: () = assert!(size_of::<TargetCycleState>() == 128);
-const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 204_800);
+const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 225_280);
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -343,17 +343,17 @@ impl PyExp05Ref {
 }
 
 #[test]
-fn test_1_canonical_10x4_matrix_universes_mcum338_and_zero_purged_leakage() -> TestResult {
+fn test_1_canonical_11x4_matrix_universes_mcum339_and_zero_purged_leakage() -> TestResult {
     let reg = active_arm_registry();
     check(
-        ArmId::COUNT == 10 && ArmId::ALL.len() == 10 && ACTIVE_ARMS.len() == 10 && reg.len() == 10,
-        "canonical matrix must expose exactly 10 arms",
+        ArmId::COUNT == 11 && ArmId::ALL.len() == 11 && ACTIVE_ARMS.len() == 11 && reg.len() == 11,
+        "canonical matrix must expose exactly 11 arms",
     )?;
-    check(M_CUM_REF == 338, "M_CUM_REF must equal 338")?;
+    check(M_CUM_REF == 339, "M_CUM_REF must equal 339")?;
     let tc = t_crit_holm(M_CUM_REF)?;
     check(
-        (tc - 4.1766).abs() < 0.0002,
-        &format!("t_crit_holm(338) mismatch: {tc}"),
+        (tc - 4.1773).abs() < 0.0002,
+        &format!("t_crit_holm(339) mismatch: {tc}"),
     )?;
 
     let union = all_v43_tradeable_union();
@@ -422,6 +422,7 @@ fn test_1_canonical_10x4_matrix_universes_mcum338_and_zero_purged_leakage() -> T
             true,
             true,
         ),
+        (ArmId::M4Manual, "M4_Manual", None, None, true, true),
     ];
 
     for (idx, &(arm, exp_vdir, t_small, t_large, exp_storm, exp_drift)) in
@@ -476,11 +477,11 @@ fn test_1_canonical_10x4_matrix_universes_mcum338_and_zero_purged_leakage() -> T
     let _t = push_long_tp_win(&mut run, 10 * SEC, "SOLUSDT", 100 * E8, 100_000, 1_000 * E8)?;
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 338
+        summary.m_cum_ref == 339
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 40
+            && summary.portfolios.len() == 44
             && summary.global_max_abs_drift_e8 == 0,
-        "10x4 summary count / M_CUM_REF=338 / drift mismatch",
+        "11x4 summary count / M_CUM_REF=339 / drift mismatch",
     )?;
     let diff_lens = [
         summary.m3_v2_minus_m3_ref.len(),
@@ -498,12 +499,14 @@ fn test_1_canonical_10x4_matrix_universes_mcum338_and_zero_purged_leakage() -> T
         summary.m4_v3_minus_m4_fortress_v3.len(),
         summary.m4_v4_minus_m4_fortress_v3.len(),
         summary.m4_v4_minus_m4_v3.len(),
+        summary.m4_manual_minus_m4_ref.len(),
+        summary.m4_manual_minus_m4_fortress_v3.len(),
         summary.m4_ref_minus_m3_ref.len(),
         summary.m4_fortress_v3_minus_m3_v2.len(),
     ];
     check(
-        diff_lens.len() == 17 && diff_lens.iter().all(|&n| n == 4),
-        "all 17 causal diff pairs must hold 4 tiers",
+        diff_lens.len() == 19 && diff_lens.iter().all(|&n| n == 4),
+        "all 19 causal diff pairs must hold 4 tiers",
     )?;
     Ok(())
 }
@@ -952,11 +955,11 @@ fn test_2b_e2e_target_v3_1pct_and_v4_tier_3pct_vs_1pct_with_vaults() -> TestResu
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_raw)?;
     check(
-        latest.snapshots.len() == 40
+        latest.snapshots.len() == 44
             && latest.global_max_abs_drift_e8 == 0
-            && sum_all.arm_vaults.len() == 10
+            && sum_all.arm_vaults.len() == 11
             && sum_all.global_max_abs_drift_e8 == 0,
-        "40 snapshots & 10 arm vaults mismatch",
+        "44 snapshots & 11 arm vaults mismatch",
     )?;
     for vdir in [
         "M3_TargetV3",
@@ -1405,7 +1408,10 @@ fn test_4_dir_drift_exp05_analytic_parity_and_runner_drain_only() -> TestResult 
         ))?
         .ok_or("expected pulse")?;
     for snap in &pre_fin.snapshots {
-        if matches!(snap.arm, ArmId::M4TargetV3 | ArmId::M4TargetV4) {
+        if matches!(
+            snap.arm,
+            ArmId::M4TargetV3 | ArmId::M4TargetV4 | ArmId::M4Manual
+        ) {
             check(
                 snap.active_slots >= 1 && snap.veto_breakdown.dir_drift >= 2,
                 &format!(
@@ -1417,7 +1423,7 @@ fn test_4_dir_drift_exp05_analytic_parity_and_runner_drain_only() -> TestResult 
             check(
                 snap.veto_breakdown.dir_drift == 0,
                 &format!(
-                    "{:?}: EXP_05 must have ZERO effect on non-M4Target arms",
+                    "{:?}: EXP_05 must have ZERO effect on non-M4 EXP_05 arms",
                     snap.arm
                 ),
             )?;
@@ -1429,7 +1435,7 @@ fn test_4_dir_drift_exp05_analytic_parity_and_runner_drain_only() -> TestResult 
         sum.global_max_abs_drift_e8 == 0,
         "EXP_05 E2E drift must be 0",
     )?;
-    for arm in [ArmId::M4TargetV3, ArmId::M4TargetV4] {
+    for arm in [ArmId::M4TargetV3, ArmId::M4TargetV4, ArmId::M4Manual] {
         let vdir = policy_for(arm).vault_dir_name();
         let evs = read_jsonl_values(&dir.0.join(vdir).join("events.jsonl"))?;
         let dd_sigs: Vec<_> = evs
@@ -1462,8 +1468,8 @@ fn test_5_bg01_10_arms_tier100_and_strict_size_of_invariants() -> TestResult {
             && size_of::<[DirDriftSymbolState; MAX_DIR_DRIFT_SYMS]>() == 139_776
             && size_of::<DirDriftTracker>() <= 32
             && size_of::<TargetCycleState>() == 128
-            && size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 204_800,
-        "V4.3-D struct size invariants failed",
+            && size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 225_280,
+        "V4.3-E struct size invariants failed",
     )?;
 
     let dir = TempDirGuard::new("bg01_10arms")?;

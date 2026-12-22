@@ -30,7 +30,7 @@ pub(super) struct ArmVault {
 
 /// Isolated per-arm forensic vault hub writing append-only JSONL logs and atomic JSON summaries.
 pub struct AblationVaultHub {
-    root_dir: PathBuf,
+    pub(super) root_dir: PathBuf,
     run_id: Option<String>,
     last_pulse_written: bool,
     spec_syms: Vec<String>,
@@ -118,7 +118,7 @@ impl AblationVaultHub {
             self.run_id = Some(format!("v4_run_{ts_ns}"));
         }
     }
-    fn run_id_str(&self) -> &str {
+    pub(super) fn run_id_str(&self) -> &str {
         self.run_id.as_deref().unwrap_or("v4_run_0")
     }
     pub(super) fn vmut(&mut self, i: usize) -> Res<&mut ArmVault> {

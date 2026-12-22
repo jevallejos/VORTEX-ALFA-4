@@ -62,6 +62,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .b-f3 { background: #78350f; color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.55); }
 .b-tv3 { background: #1e3a5f; color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.5); }
 .b-tv4 { background: #4c1d95; color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.55); }
+.b-manual { background: #431407; color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.65); }
+.btn-manual { background: #9a3412; color: #fff7ed; border: 1px solid #fb923c; border-radius: 6px; padding: 2px 8px; font-size: 10.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.btn-manual:hover { background: #c2410c; border-color: #fdba74; }
 .b-dd { background: #422006; color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.45); }
 .b-univ { background: #111c33; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.26); }
 .b-lock { background: #1e293b; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }

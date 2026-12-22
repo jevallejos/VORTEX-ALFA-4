@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::ablation_bg01_tracker::PostTpFirstHit60sRecord;
 use crate::application::ablation_flight_recorder::FlightBlackboxRecord;
+use crate::application::ablation_manual_state::{
+    ManualCommandAckRecord, ManualCommandRejectedRecord,
+};
 use crate::application::ablation_market_1m::SlotVetoInfo;
 use crate::application::ablation_post_close::HitFirst;
 use crate::application::ablation_pruning::{PruneEvent, PruneRule};
@@ -170,6 +173,8 @@ pub enum VaultEventRecord {
     ShieldVetoSignal(ShieldVetoRecord),
     #[serde(rename = "post_tp_first_hit_60s")]
     PostTpFirstHit60s(PostTpFirstHit60sRecord),
+    ManualCommandAck(ManualCommandAckRecord),
+    ManualCommandRejected(ManualCommandRejectedRecord),
 }
 
 impl VaultEventRecord {

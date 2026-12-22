@@ -1260,6 +1260,8 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
         &s.m4_v3_minus_m4_fortress_v3,
         &s.m4_v4_minus_m4_fortress_v3,
         &s.m4_v4_minus_m4_v3,
+        &s.m4_manual_minus_m4_ref,
+        &s.m4_manual_minus_m4_fortress_v3,
         &s.m4_ref_minus_m3_ref,
         &s.m4_fortress_v3_minus_m3_v2,
     ]
@@ -1267,13 +1269,13 @@ fn verify_v4_observatory_store(vault_dir: &Path) -> TestResult {
     .map(|v| v.len())
     .sum();
     check(
-        s.m_cum_ref == 338
-            && sum_all.arm_vaults.len() == 10
-            && s.portfolios.len() == 50
-            && latest.snapshots.len() == 50
+        s.m_cum_ref == 339
+            && sum_all.arm_vaults.len() == 11
+            && s.portfolios.len() == 55
+            && latest.snapshots.len() == 55
             && sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && diff_count == 85,
+            && diff_count == 95,
         &format!(
             "RT5 vault summary check failed: m_cum_ref={} vaults={} portfolios={} latest={} diffs={}",
             s.m_cum_ref,
@@ -1416,7 +1418,7 @@ fn redteam_5_release_binary_deep_deficit_and_observatory_store() -> TestResult {
     check(
         sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 50
+            && sum_all.summary.portfolios.len() == 55
             && sum_all.summary.malformed_lines == 0
             && sum_all.summary.portfolios.iter().all(|p| p.wallet_e8 > 0),
         "RT5: summary_all / latest_state failed drift, count, or positive-wallet check",

@@ -12,10 +12,11 @@ pub enum ArmId {
     M4FortressV3,
     M4TargetV3,
     M4TargetV4,
+    M4Manual,
 }
 
 impl ArmId {
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 11;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::M3Ref,
@@ -28,6 +29,7 @@ impl ArmId {
         Self::M4FortressV3,
         Self::M4TargetV3,
         Self::M4TargetV4,
+        Self::M4Manual,
     ];
 
     #[must_use]
@@ -43,6 +45,7 @@ impl ArmId {
             "M4_FORTRESS_V3",
             "M4_TARGET_V3",
             "M4_TARGET_V4",
+            "M4_MANUAL",
         ][self as usize]
     }
 }
@@ -78,6 +81,8 @@ pub enum ExitReason {
     EndOfStreamMtm,
     CycleFlushV2,
     CycleTargetFlush,
+    ManualPositionClose,
+    ManualCycleFlush,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

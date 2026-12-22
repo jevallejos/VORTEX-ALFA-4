@@ -16,7 +16,7 @@ from .vault_arm_cache import _ArmVaultCache
 from .vault_builders import _build_open_position, _build_portfolio_row
 from .vault_history import (
     arm_badge_any, build_historical_diffs, canon_from_token,
-    is_fortress_any, is_target_any, sort_arms_canonical, synth_arm_meta,
+    is_fortress_any, is_manual_any, is_target_any, sort_arms_canonical, synth_arm_meta,
     universe_any, uses_dir_drift_any, uses_storm_shield_any,
 )
 from .vault_records import MIB, TARGET_HOURS, _MarketBar1m, _f, _i
@@ -203,7 +203,7 @@ def assemble_audit_payload(
         {
             "arm": arm, "vault_dir": vdir, "short": short, "label": label,
             "treasury_enabled": tr_on, "cycle_variant": cyc_var,
-            "is_fortress": is_fortress_any(arm), "is_target": is_target_any(arm),
+            "is_fortress": is_fortress_any(arm), "is_target": is_target_any(arm), "is_manual": is_manual_any(arm),
             "uses_storm_shield": uses_storm_shield_any(arm), "uses_dir_drift": uses_dir_drift_any(arm),
             "arm_badge": arm_badge_any(arm),
             "universe_name": univ, "universe_size": len(universe_any(arm)),
@@ -242,6 +242,7 @@ def assemble_audit_payload(
         "m_cum_ref": M_CUM_V4, "t_crit_ref": T_CRIT_V4,
         "banner": f"VORTEX-ALFA-4.3 {CLASSIFICATION} ($0.00 | {len(active_arms)}x{len(active_tiers)} | M_cum={M_CUM_V4} | t_crit={T_CRIT_V4})",
         "active_arms": active_arms, "active_tiers": active_tiers, "run_id": run_id or "-",
+        "manual_enabled": False,
         "utc_now": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "pulses": pulse_seq or max([c.regime_pulses for c in arms.values()] + [_i(market_state["pulses"]), leg_pulses]),
         "pulse_seq": pulse_seq, "elapsed_h": round(elapsed_h, 2), "target_h": TARGET_HOURS,

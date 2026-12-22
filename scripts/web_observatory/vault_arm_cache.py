@@ -231,7 +231,8 @@ class _ArmVaultCache:
             self.sweep_counts[tier] += 1
         elif et == "cycle_flush" and tier:
             self.cycle_flush_counts[tier] += 1
-            if str(ev.variant or "").strip().lower().replace("_", "") == "targetmtmall" or ev.target_bps is not None:
+            var_norm = str(ev.variant or "").strip().lower().replace("_", "")
+            if var_norm == "targetmtmall" or (var_norm != "manual" and _i(ev.target_bps) > 0):
                 self.target_flush_counts[tier] += 1
         elif et == "prune_action" and tier:
             if (idx := {"AntiStub": 0, "BreakevenDecay": 1, "Emergency": 2}.get(ev.rule or "")) is not None:
