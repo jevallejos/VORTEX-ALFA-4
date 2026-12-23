@@ -81,8 +81,8 @@ function renderManualCycleBtn(arm, tier) {
 function fmtF15Summary(mrUsd, mod5, withColon = false) {
   return `F1/5${withColon ? ":" : ""} ${fmtUsd(mrUsd, false, 4)} (${Number(mod5 || 0)}/5)`;
 }
-function upnlVsNetInfo(p) {
-  const upnl = Number((p && p.upnl_usd) || 0), net = Number((p && (p.realized_net_usd ?? p.net_usd)) || 0);
+function upnlVsNetInfo(p, netOverride) {
+  const upnl = Number((p && p.upnl_usd) || 0), net = netOverride != null ? Number(netOverride) : Number((p && (p.realized_net_usd ?? p.net_usd)) || 0);
   if (upnl >= 0) return { txt: "0.0%", cls: "pos", ratio: 0, title: "Sin perdida flotante (uPnL >= $0)", sub: "Sin drawdown flotante (uPnL >= $0)" };
   const absU = Math.abs(upnl);
   if (net <= 0) return { txt: "NET<=0", cls: "neg", ratio: Infinity, title: `|uPnL| ${fmtUsd(absU, false, 2)} con Neto Realizado <= $0 (${fmtUsd(net, true, 2)})`, sub: `|uPnL| ${fmtUsd(absU, false, 2)} / Net ${fmtUsd(net, true, 2)}` };
@@ -170,11 +170,16 @@ function normPort(p) {
   const dpUsd = Number(p.debt_paid_usd ?? (p.debt_paid_e8 != null ? p.debt_paid_e8 / 1e8 : 0));
   const isTgt01 = Boolean(p.is_target01 || (p.arm && String(p.arm).includes("Target01")));
   const mrUsd = Number(p.manual_reserve_usd ?? (p.manual_reserve_e8 != null ? p.manual_reserve_e8 / 1e8 : 0));
+  const totPct = Number(p.e_mtm_pct_w0 ?? p.mtm_pct ?? ((eMtm - w0) / Math.max(w0, 1)) * 100), totNet = Number(p.realized_net_usd ?? p.net_usd ?? 0);
+  const totTr = Number(p.trades_closed ?? 0), totWr = Number(p.win_rate_pct ?? 0), totLiq = Number(p.liquidations ?? p.liquidations_count ?? 0);
+  const totSs = Number(p.storm_shield_vetoes ?? (p.vetoes && p.vetoes.storm_shield) ?? 0), totDd = Number(p.dir_drift_vetoes ?? (p.vetoes && p.vetoes.dir_drift) ?? 0);
+  const csE8 = Number(p.cycle_start_w_op_e8) > 0 ? Number(p.cycle_start_w_op_e8) : (Number(p.cycle_start_w_op_usd) > 0 ? Math.round(Number(p.cycle_start_w_op_usd) * 1e8) : Math.round(Math.max(w0, wOp) * 1e8));
+  const csUsd = Number(p.cycle_start_w_op_usd) > 0 ? Number(p.cycle_start_w_op_usd) : csE8 / 1e8;
+  const cycNetUsd = Number(p.cycle_realized_net_usd ?? (p.cycle_realized_net_e8 != null ? Number(p.cycle_realized_net_e8) / 1e8 : totNet));
+  const cycNetE8 = p.cycle_realized_net_e8 != null ? Number(p.cycle_realized_net_e8) : Math.round(cycNetUsd * 1e8);
   return {
-    ...p, w0_usd: w0, w_op_usd: wOp, op_wallet_usd: opW, e_total_mtm_usd: eMtm,
-    e_mtm_pct_w0: Number(p.e_mtm_pct_w0 ?? p.mtm_pct ?? ((eMtm - w0) / Math.max(w0, 1)) * 100),
-    realized_net_usd: Number(p.realized_net_usd ?? p.net_usd ?? 0), liquidations: Number(p.liquidations ?? p.liquidations_count ?? 0),
-    active_longs: al, active_shorts: as, active_slots: Number(p.active_slots ?? (al + as)),
+    ...p, w0_usd: w0, w_op_usd: wOp, op_wallet_usd: opW, e_total_mtm_usd: eMtm, e_mtm_pct_w0: totPct, realized_net_usd: totNet,
+    trades_closed: totTr, win_rate_pct: totWr, liquidations: totLiq, active_longs: al, active_shorts: as, active_slots: Number(p.active_slots ?? (al + as)),
     upnl_pct_cap: p.upnl_pct_cap != null ? Number(p.upnl_pct_cap) : (wOp > 0 ? (Number(p.upnl_usd || 0) / wOp) * 100 : 0),
     b_mid_usd: Number(p.b_mid_usd ?? (p.b_mid_e8 != null ? p.b_mid_e8 / 1e8 : wOp * 0.0175)),
     b_max_usd: Number(p.b_max_usd ?? (p.b_max_e8 != null ? p.b_max_e8 / 1e8 : wOp * 0.035)),
@@ -185,10 +190,11 @@ function normPort(p) {
     red_positions_count: Number(p.red_positions_count || 0), red_close_cost_usd: Number(p.red_close_cost_usd || 0),
     ratio_pct: Number(p.ratio_pct || 0), theta_pct: Number(p.theta_pct || 0),
     cycles_completed: Number(p.cycles_completed || 0), limbo_hours: Number(p.limbo_hours || 0), vetoes: p.vetoes || {},
-    vol_cap_vetoes: Number(p.vol_cap_vetoes ?? (p.vetoes && p.vetoes.vol_cap) ?? 0),
-    storm_shield_vetoes: Number(p.storm_shield_vetoes ?? (p.vetoes && p.vetoes.storm_shield) ?? 0),
-    dir_drift_vetoes: Number(p.dir_drift_vetoes ?? (p.vetoes && p.vetoes.dir_drift) ?? 0),
-    target_bps: tbps, target_pct: tpct, cycle_start_w_op_usd: Number(p.cycle_start_w_op_usd ?? wOp),
+    vol_cap_vetoes: Number(p.vol_cap_vetoes ?? (p.vetoes && p.vetoes.vol_cap) ?? 0), storm_shield_vetoes: totSs, dir_drift_vetoes: totDd,
+    target_bps: tbps, target_pct: tpct, cycle_start_w_op_e8: csE8, cycle_start_w_op_usd: csUsd,
+    cycle_realized_net_e8: cycNetE8, cycle_realized_net_usd: cycNetUsd, cycle_mtm_pct: Number(p.cycle_mtm_pct ?? totPct),
+    cycle_trades_closed: Number(p.cycle_trades_closed ?? totTr), cycle_win_rate_pct: Number(p.cycle_win_rate_pct ?? totWr),
+    cycle_liquidations: Number(p.cycle_liquidations ?? totLiq), cycle_a24_vetoes: Number(p.cycle_a24_vetoes ?? totSs), cycle_dd_vetoes: Number(p.cycle_dd_vetoes ?? totDd),
     realizable_equity_usd: Number(p.realizable_equity_usd ?? (opW + Number(p.upnl_usd || 0))),
     vault_swept_usd: Number(p.vault_swept_usd ?? 0), closed_positions: Number(p.closed_positions ?? p.red_positions_count ?? 0),
     manual_reserve_usd: mrUsd, manual_win_mod5: Number(p.manual_win_mod5 || 0),

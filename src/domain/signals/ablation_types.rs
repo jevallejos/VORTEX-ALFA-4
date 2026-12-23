@@ -240,4 +240,24 @@ pub struct ArmMetricsSnapshot {
     pub target_bps: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle_flush: Option<CycleFlushTelemetry>,
+    #[serde(default)]
+    pub cycle_start_w_op_e8: i128,
+    #[serde(default)]
+    pub cycle_start_w_op_usd: f64,
+    #[serde(default)]
+    pub cycle_realized_net_e8: i128,
+    #[serde(default)]
+    pub cycle_realized_net_usd: f64,
+    #[serde(default)]
+    pub cycle_mtm_pct: f64,
+    #[serde(default)]
+    pub cycle_trades_closed: u64,
+    #[serde(default)]
+    pub cycle_win_rate_pct: f64,
+    #[serde(default)]
+    pub cycle_liquidations: u64,
+    #[serde(default)]
+    pub cycle_a24_vetoes: u64,
+    #[serde(default)]
+    pub cycle_dd_vetoes: u64,
 }

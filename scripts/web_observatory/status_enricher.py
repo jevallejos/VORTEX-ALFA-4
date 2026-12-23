@@ -59,6 +59,40 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
         act_s = _i(row.get("active_shorts") if row.get("active_shorts") is not None else row.get("active_short"))
         row["active_longs"], row["active_shorts"] = act_l, act_s
         row.setdefault("active_slots", act_l + act_s)
+        w0_fb = _TIER_META_MAP[tier_s][1] * E8 if tier_s in _TIER_META_MAP else 0
+        w0_e8 = _i(row["w0_e8"]) if row.get("w0_e8") is not None else w0_fb
+        w_op_e8 = _i(row["w_op_e8"]) if row.get("w_op_e8") is not None else w0_e8
+        cf = row.get("cycle_flush") if isinstance(row.get("cycle_flush"), dict) else {}
+        cs_e8 = _i(row["cycle_start_w_op_e8"]) if row.get("cycle_start_w_op_e8") is not None else 0
+        if cs_e8 <= 0 and cf.get("cycle_start_w_op_e8") is not None:
+            cs_e8 = _i(cf["cycle_start_w_op_e8"])
+        cs_u = _f(row["cycle_start_w_op_usd"]) if row.get("cycle_start_w_op_usd") is not None else 0.0
+        if cs_e8 <= 0 and cs_u > 0.0:
+            cs_e8 = _i(round(cs_u * E8))
+        if cs_e8 <= 0:
+            cs_e8 = max(w0_e8, w_op_e8)
+        if row.get("cycle_start_w_op_e8") is None or _i(row.get("cycle_start_w_op_e8")) <= 0:
+            row["cycle_start_w_op_e8"] = cs_e8
+        if row.get("cycle_start_w_op_usd") is None or _f(row.get("cycle_start_w_op_usd")) <= 0.0:
+            row["cycle_start_w_op_usd"] = cs_e8 / E8
+        net_fb_e8 = _i(row["realized_net_e8"]) if row.get("realized_net_e8") is not None else _i(round(_f(row.get("realized_net_usd")) * E8))
+        cyc_net_fb = _i(round(_f(row["cycle_realized_net_usd"]) * E8)) if row.get("cycle_realized_net_usd") is not None else net_fb_e8
+        if row.get("cycle_realized_net_e8") is None:
+            row["cycle_realized_net_e8"] = cyc_net_fb
+        if row.get("cycle_realized_net_usd") is None:
+            row["cycle_realized_net_usd"] = _i(row["cycle_realized_net_e8"]) / E8
+        if row.get("cycle_mtm_pct") is None:
+            row["cycle_mtm_pct"] = round(_f(row.get("e_mtm_pct_w0")), 4)
+        if row.get("cycle_trades_closed") is None:
+            row["cycle_trades_closed"] = _i(row.get("trades_closed"))
+        if row.get("cycle_win_rate_pct") is None:
+            row["cycle_win_rate_pct"] = round(_f(row.get("win_rate_pct")), 1)
+        if row.get("cycle_liquidations") is None:
+            row["cycle_liquidations"] = _i(row.get("liquidations"))
+        if row.get("cycle_a24_vetoes") is None:
+            row["cycle_a24_vetoes"] = _i(row.get("storm_shield_vetoes"))
+        if row.get("cycle_dd_vetoes") is None:
+            row["cycle_dd_vetoes"] = _i(row.get("dir_drift_vetoes"))
         ports.append(row)
 
     active_order = [a for a, *_ in V4_ARMS]
@@ -87,6 +121,17 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
             usd_f = float(usd)
             p = by_key.get((arm, tier)) or {}
             tbps = _i(p.get("target_bps")) or (target_bps_any(arm, tier) or 0)
+            usd_e8 = usd * E8
+            c_cs_e8 = _i(p["cycle_start_w_op_e8"]) if p.get("cycle_start_w_op_e8") is not None and _i(p["cycle_start_w_op_e8"]) > 0 else usd_e8
+            c_cs_usd = round(_f(p["cycle_start_w_op_usd"]), 4) if p.get("cycle_start_w_op_usd") is not None and _f(p["cycle_start_w_op_usd"]) > 0.0 else round(c_cs_e8 / E8, 4)
+            c_net_e8 = _i(p["cycle_realized_net_e8"]) if p.get("cycle_realized_net_e8") is not None else _i(p.get("realized_net_e8"))
+            c_net_usd = round(_f(p["cycle_realized_net_usd"]), 4) if p.get("cycle_realized_net_usd") is not None else round(c_net_e8 / E8, 4)
+            c_mtm = round(_f(p["cycle_mtm_pct"]), 4) if p.get("cycle_mtm_pct") is not None else round(_f(p.get("e_mtm_pct_w0")), 4)
+            c_tr = _i(p["cycle_trades_closed"]) if p.get("cycle_trades_closed") is not None else _i(p.get("trades_closed"))
+            c_wr = round(_f(p["cycle_win_rate_pct"]), 1) if p.get("cycle_win_rate_pct") is not None else round(_f(p.get("win_rate_pct")), 1)
+            c_liq = _i(p["cycle_liquidations"]) if p.get("cycle_liquidations") is not None else _i(p.get("liquidations"))
+            c_a24 = _i(p["cycle_a24_vetoes"]) if p.get("cycle_a24_vetoes") is not None else _i(p.get("storm_shield_vetoes"))
+            c_dd = _i(p["cycle_dd_vetoes"]) if p.get("cycle_dd_vetoes") is not None else _i(p.get("dir_drift_vetoes"))
             cells.append({
                 "tier": tier, "op_wallet_usd": round(_f(p.get("op_wallet_usd"), usd_f), 4),
                 "vault_locked_usd": round(_f(p.get("vault_locked_usd")), 4),
@@ -104,7 +149,10 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
                 "vol_cap_vetoes": _i(p.get("vol_cap_vetoes")), "storm_shield_vetoes": _i(p.get("storm_shield_vetoes")),
                 "dir_drift_vetoes": _i(p.get("dir_drift_vetoes")), "target_bps": tbps,
                 "target_pct": round(tbps / 100.0, 2) if tbps > 0 else 0.0,
-                "cycle_start_w_op_usd": round(_f(p.get("cycle_start_w_op_usd"), usd_f), 4),
+                "cycle_start_w_op_e8": c_cs_e8, "cycle_start_w_op_usd": c_cs_usd,
+                "cycle_realized_net_e8": c_net_e8, "cycle_realized_net_usd": c_net_usd,
+                "cycle_mtm_pct": c_mtm, "cycle_trades_closed": c_tr, "cycle_win_rate_pct": c_wr,
+                "cycle_liquidations": c_liq, "cycle_a24_vetoes": c_a24, "cycle_dd_vetoes": c_dd,
                 "realizable_equity_usd": round(_f(p.get("realizable_equity_usd"), usd_f), 4),
                 "vault_swept_usd": round(_f(p.get("vault_swept_usd")), 4), "closed_positions": _i(p.get("closed_positions")),
                 "manual_reserve_e8": _i(p.get("manual_reserve_e8")), "manual_reserve_usd": round(_f(p.get("manual_reserve_usd")), 4),

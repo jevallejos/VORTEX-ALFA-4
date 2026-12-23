@@ -13,6 +13,8 @@ pub struct CycleFlushState {
     pub cumulative_debt_paid_e8: i128,
     pub cycles_completed: u64,
     pub limbo_ns: i128,
+    #[serde(default)]
+    pub cycle_start_w_op_e8: i128,
 }
 
 impl CycleFlushState {
@@ -34,7 +36,14 @@ impl CycleFlushState {
             cumulative_debt_paid_e8: 0,
             cycles_completed: 0,
             limbo_ns: 0,
+            cycle_start_w_op_e8: 0,
         }
+    }
+
+    #[must_use]
+    pub const fn with_w0(mut self, w0_e8: i128) -> Self {
+        self.cycle_start_w_op_e8 = w0_e8;
+        self
     }
 
     /// Lazily anchors `cycle_start_ts_ns` and `last_eval_ts_ns` on first event timestamp.
@@ -137,6 +146,8 @@ impl CycleFlushState {
             .cumulative_debt_paid_e8
             .saturating_add(cset.debt_paid_e8);
         self.complete_cycle(ts_ns);
+        let w_op_post_sweep = op_after_flush_e8.saturating_sub(cset.vault_transfer_e8);
+        self.cycle_start_w_op_e8 = w0_e8.max(w_op_post_sweep);
         cset
     }
 
@@ -190,7 +201,8 @@ impl CycleFlushState {
             vault_locked_e8,
             w_op_e8,
             target_bps: 0,
-            cycle_start_w_op_e8: 0,
+            cycle_start_w_op_e8: [w_op_e8, self.cycle_start_w_op_e8]
+                [usize::from(self.cycle_start_w_op_e8 > 0)],
             target_e8: 0,
             realizable_equity_e8: 0,
         }

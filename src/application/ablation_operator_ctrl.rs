@@ -108,6 +108,7 @@ pub(crate) fn sync_manual_to_target(mc: &ManualCycleController, bps: u32) -> Tar
     tc.state.vault_locked_e8 = st.vault_locked_e8;
     tc.state.liq_debt_e8 = st.liq_debt_e8;
     tc.state.cycle_op_gain_e8 = st.cycle_realized_net_e8;
+    tc.state.last_realizable_e8 = st.w0_e8.max(st.cycle_start_w_op_e8);
     tc.state.cycles_completed = st.cycles_completed;
     tc.state.last_flush_ts_ns = st.last_flush_ts_ns;
     tc.cumulative_debt_paid_e8 = st.cumulative_debt_paid_e8;
@@ -116,11 +117,15 @@ pub(crate) fn sync_manual_to_target(mc: &ManualCycleController, bps: u32) -> Tar
 
 pub(crate) fn sync_target_to_manual(tc: &TargetCycleController, mc: &mut ManualCycleController) {
     let s = tc.state;
+    let flushed = s.cycles_completed != mc.state.cycles_completed
+        || s.last_flush_ts_ns > mc.state.last_flush_ts_ns;
     mc.state.cycle_start_w_op_e8 = s.cycle_start_w_op_e8;
     mc.state.liq_debt_e8 = s.liq_debt_e8;
     mc.state.cumulative_debt_paid_e8 = tc.cumulative_debt_paid_e8;
     mc.state.vault_locked_e8 = s.vault_locked_e8;
-    mc.state.cycle_realized_net_e8 = s.cycle_op_gain_e8;
+    if flushed {
+        mc.state.cycle_realized_net_e8 = s.cycle_op_gain_e8;
+    }
     mc.state.cycle_start_ts_ns = s.cycle_start_ts_ns;
     mc.state.last_flush_ts_ns = s.last_flush_ts_ns;
     mc.state.cycles_completed = s.cycles_completed;

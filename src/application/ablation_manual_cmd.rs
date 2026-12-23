@@ -274,10 +274,13 @@ impl AblationRunner {
             self.closed_buf.push(b);
             Ok(())
         });
-        arm.target_cycle = (arm.manual_auto_target_bps > 0)
-            .then(|| sync_manual_to_target(&mc, arm.manual_auto_target_bps));
         arm.manual_cycle = Some(mc);
         let (cf_ev, closed_syms) = res?;
+        if let Some(mc_ref) = arm.manual_cycle.as_ref() {
+            arm.target_cycle = (arm.manual_auto_target_bps > 0)
+                .then(|| sync_manual_to_target(mc_ref, arm.manual_auto_target_bps));
+        }
+        arm.on_cycle_closed_counters()?;
         for sym in collect_fifo_symbols(&arm.fifo, &closed_syms) {
             arm.fifo.cancel_all_for_symbol(&sym, false, ts.0, ts.1);
             arm.fifo.cancel_all_for_symbol(&sym, true, ts.0, ts.1);

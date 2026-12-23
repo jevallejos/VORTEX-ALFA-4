@@ -1,5 +1,6 @@
 pub mod ablation_bg01_eval;
 pub mod ablation_bg01_tracker;
+pub mod ablation_cycle_counters;
 pub mod ablation_cycle_flush;
 pub mod ablation_dir_drift;
 pub mod ablation_fifo;

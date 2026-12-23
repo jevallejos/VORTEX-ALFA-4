@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use crate::application::ablation_cycle_counters::CycleCurrentView;
 use crate::application::ablation_ledger::PortfolioLedger;
 use crate::application::ablation_manual_reserve::manual_reserve_usd_f64;
 pub use crate::application::ablation_metrics_diffs::{
@@ -144,6 +145,9 @@ pub fn build_arm_snapshot(
             [usize::from(l.trades_closed > 0)]);
     let mr = [0, l.manual_reserve_e8()][usize::from(l.arm.is_manual())];
     let wm = [0, l.manual_win_mod5()][usize::from(l.arm.is_manual())];
+    let hist_mtm = fin(((eq.saturating_sub(l.initial_wallet_e8)) as f64
+        / l.initial_wallet_e8.max(1) as f64)
+        * 100.0);
     Ok(ArmMetricsSnapshot {
         arm: l.arm,
         tier: l.tier,
@@ -183,6 +187,16 @@ pub fn build_arm_snapshot(
         cycles_completed: 0,
         target_bps: 0,
         cycle_flush: None,
+        cycle_start_w_op_e8: l.initial_wallet_e8,
+        cycle_start_w_op_usd: fin((l.initial_wallet_e8 as f64) / e8),
+        cycle_realized_net_e8: net,
+        cycle_realized_net_usd: fin((net as f64) / e8),
+        cycle_mtm_pct: hist_mtm,
+        cycle_trades_closed: l.trades_closed,
+        cycle_win_rate_pct: fin(wr * 100.0),
+        cycle_liquidations: l.liquidations_count,
+        cycle_a24_vetoes: l.veto_breakdown.storm_shield,
+        cycle_dd_vetoes: l.veto_breakdown.dir_drift,
     })
 }
 
@@ -192,6 +206,7 @@ pub(crate) fn build_arm_snap_cf(
     qs: (&RingQuantileBuffer, &RingQuantileBuffer, &MarkoutTracker),
     bz: (&BTreeMap<String, (i64, i64)>, Option<usize>),
     cf: Option<CycleFlushTelemetry>,
+    cv: CycleCurrentView,
 ) -> Result<ArmMetricsSnapshot, DomainError> {
     let mut s = build_arm_snapshot(l, re, qs.0, qs.1, qs.2, bz.0, bz.1)?;
     if let Some(c) = cf.as_ref() {
@@ -199,6 +214,16 @@ pub(crate) fn build_arm_snap_cf(
         s.target_bps = u32::try_from(c.target_bps.max(0)).unwrap_or(u32::MAX);
     }
     s.cycle_flush = cf;
+    s.cycle_start_w_op_e8 = cv.cycle_start_w_op_e8;
+    s.cycle_start_w_op_usd = cv.cycle_start_w_op_usd;
+    s.cycle_realized_net_e8 = cv.cycle_realized_net_e8;
+    s.cycle_realized_net_usd = cv.cycle_realized_net_usd;
+    s.cycle_mtm_pct = cv.cycle_mtm_pct;
+    s.cycle_trades_closed = cv.cycle_trades_closed;
+    s.cycle_win_rate_pct = cv.cycle_win_rate_pct;
+    s.cycle_liquidations = cv.cycle_liquidations;
+    s.cycle_a24_vetoes = cv.cycle_a24_vetoes;
+    s.cycle_dd_vetoes = cv.cycle_dd_vetoes;
     Ok(s)
 }
 

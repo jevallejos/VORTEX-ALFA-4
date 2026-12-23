@@ -65,8 +65,13 @@ pub(crate) fn submit_taker_close(
 impl CycleFlushController {
     #[must_use]
     pub fn new(variant: CycleFlushVariant) -> Self {
+        Self::new_with_w0(variant, 0)
+    }
+
+    #[must_use]
+    pub fn new_with_w0(variant: CycleFlushVariant, w0_e8: i128) -> Self {
         Self {
-            state: CycleFlushState::new(variant),
+            state: CycleFlushState::new(variant).with_w0(w0_e8),
             flush_in_progress: false,
             flush_targets: BTreeSet::new(),
             flush_exit_cashflow_e8: 0,
@@ -149,7 +154,7 @@ impl CycleFlushController {
         _specs: &SpecMap,
     ) -> Result<Option<CycleFlushEvent>, DomainError> {
         if self.flush_in_progress {
-            return self.step_executing(ledger, &mut rt, ts);
+            return self.step_executing(ledger, &mut rt, ts, books);
         }
         let (total_reds, _, mature_cnt, l_mat_e8) = Self::scan_reds(ledger, books, ts.0)?;
         let w_op = ledger.w_op_e8();
@@ -158,7 +163,7 @@ impl CycleFlushController {
             .evaluate(ts.0, w_op, total_reds, mature_cnt, l_mat_e8, false);
         if act == CycleEvalAction::StartTakerExec {
             let rb = Self::collect_reds(ledger, books, ts.0)?;
-            return self.begin_flush(ledger, &mut rt, ts, rb);
+            return self.begin_flush(ledger, &mut rt, ts, books, rb);
         }
         Ok(None)
     }
@@ -168,11 +173,12 @@ impl CycleFlushController {
         ledger: &mut PortfolioLedger,
         rt: &mut FlushRt<'_>,
         ts: Ts,
+        books: &BboMap,
     ) -> Result<Option<CycleFlushEvent>, DomainError> {
         self.flush_targets
             .retain(|s| ledger.positions.contains_key(s));
         if self.flush_targets.is_empty() {
-            return self.finish_cycle_settlement(ledger, ts.0).map(Some);
+            return self.finish_cycle_settlement(ledger, books, ts.0).map(Some);
         }
         let targets: Vec<String> = self.flush_targets.iter().cloned().collect();
         let rsn = self.state.variant.exit_reason();
@@ -192,6 +198,7 @@ impl CycleFlushController {
         ledger: &mut PortfolioLedger,
         rt: &mut FlushRt<'_>,
         ts: Ts,
+        books: &BboMap,
         rb: RedBookSummary,
     ) -> Result<Option<CycleFlushEvent>, DomainError> {
         let (w_op, v_lk) = (ledger.w_op_e8(), ledger.vault_locked_e8());
@@ -211,7 +218,7 @@ impl CycleFlushController {
         self.flush_taker_fills = 0;
         if rb.mature_reds.is_empty() {
             self.flush_targets.clear();
-            return self.finish_cycle_settlement(ledger, ts.0).map(Some);
+            return self.finish_cycle_settlement(ledger, books, ts.0).map(Some);
         }
         self.flush_in_progress = true;
         self.flush_targets = rb.mature_reds.iter().map(|(s, _, _)| s.clone()).collect();
@@ -226,6 +233,7 @@ impl CycleFlushController {
     pub fn finish_cycle_settlement(
         &mut self,
         ledger: &mut PortfolioLedger,
+        books: &BboMap,
         ts_ns: i64,
     ) -> Result<CycleFlushEvent, DomainError> {
         let (g_before, st0) = (
@@ -239,6 +247,10 @@ impl CycleFlushController {
             self.flush_exit_cashflow_e8,
         );
         ledger.apply_cycle_vault_transfer(cset.vault_transfer_e8)?;
+        self.state.cycle_start_w_op_e8 = ledger.initial_wallet_e8.max(ledger.wallet_e8);
+        let realizable_equity_e8 = ledger
+            .wallet_e8
+            .saturating_add(ledger.compute_unrealized_mtm_e8(books)?);
         let drift_e8 = ledger.drift_e8()?;
         let cycle_elapsed_secs = (ts_ns.saturating_sub(st0).max(0) as f64) / (NS_PER_SEC as f64);
         let st = self.state;
@@ -264,8 +276,8 @@ impl CycleFlushController {
             ratio_pct: self.flush_trigger_ratio_pct,
             drift_e8,
             target_bps: 0,
-            cycle_start_w_op_e8: 0,
-            realizable_equity_e8: 0,
+            cycle_start_w_op_e8: st.cycle_start_w_op_e8,
+            realizable_equity_e8,
         };
         *self = Self::new(st.variant);
         self.state = st;
@@ -281,9 +293,14 @@ impl CycleFlushController {
         let ts = [self.state.last_eval_ts_ns.unwrap_or(0), ts_ns][usize::from(ts_ns > 0)];
         let (_, babies_spared, mature_cnt, l_mat_e8) = Self::scan_reds(ledger, books, ts)?;
         let (w, v) = (ledger.w_op_e8(), ledger.vault_locked_e8());
-        Ok(self
+        let mut tm = self
             .state
-            .telemetry(ts, w, v, mature_cnt, babies_spared, l_mat_e8))
+            .telemetry(ts, w, v, mature_cnt, babies_spared, l_mat_e8);
+        tm.cycle_start_w_op_e8 = ledger.initial_wallet_e8.max(self.state.cycle_start_w_op_e8);
+        tm.realizable_equity_e8 = ledger
+            .wallet_e8
+            .saturating_add(ledger.compute_unrealized_mtm_e8(books)?);
+        Ok(tm)
     }
 }
 

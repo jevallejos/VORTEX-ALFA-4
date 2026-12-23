@@ -121,19 +121,52 @@ def _normalize_portfolio(
     tbps = _i(p.get("target_bps") or cf.get("target_bps") or (target_bps_any(arm, tier) or 0))
     raw_open = p["open_positions"] if isinstance(p.get("open_positions"), list) else ((fb_open_by_key or {}).get((arm, tier), ()))
     open_pos = _normalize_open_positions(raw_open, w_op_e8=w_op_e8, mr_e8=mr_e8, is_man=is_man)
+    mtm_pct_w0 = round(((eq_e8 - w0_e8) / float(w0_e8)) * 100.0, 4) if w0_e8 > 0 else 0.0
+    trades_closed = _i(p.get("trades_closed"))
+    wr_pct_r = round(wr_pct, 1)
+    liqs = _i(_pick(p, {}, "liquidations", "liquidations_count"))
+    cs_e8 = _i(p["cycle_start_w_op_e8"]) if p.get("cycle_start_w_op_e8") is not None else 0
+    if cs_e8 <= 0 and cf.get("cycle_start_w_op_e8") is not None:
+        cs_e8 = _i(cf["cycle_start_w_op_e8"])
+    cs_u_p = _f(p["cycle_start_w_op_usd"]) if p.get("cycle_start_w_op_usd") is not None else 0.0
+    cs_u_cf = _f(cf["cycle_start_w_op_usd"]) if cf.get("cycle_start_w_op_usd") is not None else 0.0
+    if cs_e8 <= 0 and cs_u_p > 0.0:
+        cs_e8 = _i(round(cs_u_p * E8))
+    elif cs_e8 <= 0 and cs_u_cf > 0.0:
+        cs_e8 = _i(round(cs_u_cf * E8))
+    if cs_e8 <= 0:
+        cs_e8 = max(w0_e8, w_op_e8)
+    cs_usd = cs_u_p if cs_u_p > 0.0 else (cs_e8 / E8_F)
+    if p.get("cycle_realized_net_e8") is not None:
+        cyc_net_e8 = _i(p["cycle_realized_net_e8"])
+    elif p.get("cycle_realized_net_usd") is not None:
+        cyc_net_e8 = _i(round(_f(p["cycle_realized_net_usd"]) * E8))
+    else:
+        cyc_net_e8 = net_e8
+    cyc_net_usd = _f(p["cycle_realized_net_usd"]) if p.get("cycle_realized_net_usd") is not None else (cyc_net_e8 / E8_F)
+    cyc_mtm_pct = round(_f(p["cycle_mtm_pct"]), 4) if p.get("cycle_mtm_pct") is not None else mtm_pct_w0
+    cyc_trades = _i(p["cycle_trades_closed"]) if p.get("cycle_trades_closed") is not None else trades_closed
+    cyc_wr_pct = round(_f(p["cycle_win_rate_pct"]), 1) if p.get("cycle_win_rate_pct") is not None else wr_pct_r
+    cyc_liqs = _i(p["cycle_liquidations"]) if p.get("cycle_liquidations") is not None else liqs
+    cyc_a24 = _i(p["cycle_a24_vetoes"]) if p.get("cycle_a24_vetoes") is not None else ss
+    cyc_dd = _i(p["cycle_dd_vetoes"]) if p.get("cycle_dd_vetoes") is not None else dd
     return {
         "arm": arm, "tier": tier, "short": short, "vault_dir": str(p.get("vault_dir") or vd_cfg), "w0_usd": float(w0_usd), "w0_e8": w0_e8,
         "w_op_e8": w_op_e8, "w_op_usd": w_op_usd, "op_wallet_e8": op_e8, "op_wallet_usd": op_usd, "upnl_e8": up_e8, "upnl_usd": up_usd,
         "vault_locked_e8": vl_e8, "vault_locked_usd": vl_usd, "e_total_mtm_e8": eq_e8, "e_total_mtm_usd": eq_usd, "equity_mtm_usd": eq_usd,
-        "e_mtm_pct_w0": round(((eq_e8 - w0_e8) / float(w0_e8)) * 100.0, 4) if w0_e8 > 0 else 0.0, "upnl_pct_cap": round(upnl_pct_cap, 4),
-        "realized_net_e8": net_e8, "realized_net_usd": net_usd, "trades_closed": _i(p.get("trades_closed")), "win_rate_pct": round(wr_pct, 1),
-        "active_slots": act_slots, "active_longs": act_l, "active_shorts": act_s, "liquidations": _i(_pick(p, {}, "liquidations", "liquidations_count")),
+        "e_mtm_pct_w0": mtm_pct_w0, "upnl_pct_cap": round(upnl_pct_cap, 4),
+        "realized_net_e8": net_e8, "realized_net_usd": net_usd, "trades_closed": trades_closed, "win_rate_pct": wr_pct_r,
+        "active_slots": act_slots, "active_longs": act_l, "active_shorts": act_s, "liquidations": liqs,
         "max_abs_drift_e8": _i(p.get("max_abs_drift_e8")), "cycle_variant": cvar, "cycle_state": cstate,
         "cycle_elapsed_h": round(_f(_pick(p, cf, "cycle_elapsed_h")), 4), "cycle_op_gain_usd": round(_usd(p, cf, "cycle_op_gain_usd", "cycle_op_gain_e8"), 4),
         "liq_debt_usd": round(_usd(p, cf, "liq_debt_usd", "liq_debt_e8"), 4), "debt_paid_usd": round(_usd(p, cf, "debt_paid_usd", "debt_paid_e8"), 4),
         "babies_spared": _i(_pick(p, cf, "babies_spared")), "ratio_pct": round(_f(_pick(p, cf, "ratio_pct")), 2), "theta_pct": round(_f(_pick(p, cf, "theta_pct")), 2),
         "cycles_completed": _i(_pick(p, cf, "cycles_completed")), "target_bps": tbps, "target_pct": round(tbps / 100.0, 2) if tbps > 0 else 0.0,
-        "cycle_start_w_op_usd": round(_usd(p, cf, "cycle_start_w_op_usd", "cycle_start_w_op_e8", w_op_usd), 4), "realizable_equity_usd": round(_usd(p, cf, "realizable_equity_usd", "realizable_equity_e8", op_usd + up_usd), 4),
+        "cycle_start_w_op_e8": cs_e8, "cycle_start_w_op_usd": cs_usd,
+        "cycle_realized_net_e8": cyc_net_e8, "cycle_realized_net_usd": cyc_net_usd,
+        "cycle_mtm_pct": cyc_mtm_pct, "cycle_trades_closed": cyc_trades, "cycle_win_rate_pct": cyc_wr_pct,
+        "cycle_liquidations": cyc_liqs, "cycle_a24_vetoes": cyc_a24, "cycle_dd_vetoes": cyc_dd,
+        "realizable_equity_usd": round(_usd(p, cf, "realizable_equity_usd", "realizable_equity_e8", op_usd + up_usd), 4),
         "closed_positions": _i(_pick(p, cf, "closed_positions")), "vol_cap_vetoes": vc, "storm_shield_vetoes": ss, "dir_drift_vetoes": dd,
         "vetoes": {**{str(k): _i(v) for k, v in vb.items()}, "vol_cap": vc, "storm_shield": ss, "dir_drift": dd}, "is_fortress": is_fort, "is_target": is_tgt,
         "is_target01": is_tgt01, "is_manual": is_man, "uses_storm_shield": uses_storm_shield_any(arm), "uses_dir_drift": uses_dir_drift_any(arm), "arm_badge": arm_badge_any(arm),

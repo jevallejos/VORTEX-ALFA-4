@@ -93,7 +93,18 @@ def _build_portfolio_row(
     target_bps = _i(cf["target_bps"]) if cf.get("target_bps") is not None else (target_bps_any(arm, tier) or 0)
     target_pct = round(target_bps / 100.0, 2) if target_bps > 0 else 0.0
     target_e8 = _i(cf["target_e8"]) if cf.get("target_e8") is not None else ((w_op * target_bps) // 10_000 if target_bps > 0 else 0)
-    cycle_start_w_op_e8 = _i(cf["cycle_start_w_op_e8"]) if cf.get("cycle_start_w_op_e8") is not None else w_op
+    cs_r = _i(r["cycle_start_w_op_e8"]) if r.get("cycle_start_w_op_e8") is not None else 0
+    cs_cf = _i(cf["cycle_start_w_op_e8"]) if cf.get("cycle_start_w_op_e8") is not None else 0
+    cs_u_r = _f(r["cycle_start_w_op_usd"]) if r.get("cycle_start_w_op_usd") is not None else 0.0
+    if cs_r > 0:
+        cycle_start_w_op_e8 = cs_r
+    elif cs_cf > 0:
+        cycle_start_w_op_e8 = cs_cf
+    elif cs_u_r > 0.0:
+        cycle_start_w_op_e8 = _i(round(cs_u_r * E8_F))
+    else:
+        cycle_start_w_op_e8 = max(w0_e8, w_op)
+    cycle_start_w_op_usd = cs_u_r if cs_u_r > 0.0 else (cycle_start_w_op_e8 / E8_F)
     realizable_equity_e8 = _i(cf["realizable_equity_e8"]) if cf.get("realizable_equity_e8") is not None else (op_w + upnl)
     vault_swept_e8 = _i(cf["vault_swept_e8"]) if cf.get("vault_swept_e8") is not None else _i(cf.get("vault_transfer_e8"))
     closed_positions = _i(cf["closed_positions"]) if cf.get("closed_positions") is not None else _i(cf.get("reds_closed"))
@@ -125,7 +136,7 @@ def _build_portfolio_row(
         "cycle_elapsed_h": round(_f(cf.get("cycle_elapsed_h")), 2),
         "target_bps": target_bps, "target_pct": target_pct,
         "target_e8": target_e8, "target_usd": target_e8 / E8_F,
-        "cycle_start_w_op_e8": cycle_start_w_op_e8, "cycle_start_w_op_usd": cycle_start_w_op_e8 / E8_F,
+        "cycle_start_w_op_e8": cycle_start_w_op_e8, "cycle_start_w_op_usd": cycle_start_w_op_usd,
         "realizable_equity_e8": realizable_equity_e8, "realizable_equity_usd": realizable_equity_e8 / E8_F,
         "liq_debt_paid_e8": debt_paid_e8, "liq_debt_paid_usd": debt_paid_e8 / E8_F,
         "vault_swept_e8": vault_swept_e8, "vault_swept_usd": vault_swept_e8 / E8_F,
@@ -160,6 +171,21 @@ def _build_portfolio_row(
         ("markout_5s_bps", "markout_5s_bps", 1.0), ("markout_15s_bps", "markout_15s_bps", 1.0),
     ):
         out[dst] = _f(r.get(src)) * mul
+    if r.get("cycle_realized_net_e8") is not None:
+        cyc_net_e8 = _i(r["cycle_realized_net_e8"])
+    elif r.get("cycle_realized_net_usd") is not None:
+        cyc_net_e8 = _i(round(_f(r["cycle_realized_net_usd"]) * E8_F))
+    else:
+        cyc_net_e8 = net_e8
+    out["cycle_realized_net_e8"] = cyc_net_e8
+    out["cycle_realized_net_usd"] = _f(r["cycle_realized_net_usd"]) if r.get("cycle_realized_net_usd") is not None else (cyc_net_e8 / E8_F)
+    out["cycle_mtm_pct"] = round(_f(r["cycle_mtm_pct"]), 4) if r.get("cycle_mtm_pct") is not None else round(out["mtm_pct"], 4)
+    out["cycle_trades_closed"] = _i(r["cycle_trades_closed"]) if r.get("cycle_trades_closed") is not None else out["trades_closed"]
+    out["cycle_win_rate_pct"] = round(_f(r["cycle_win_rate_pct"]), 1) if r.get("cycle_win_rate_pct") is not None else round(out["win_rate_pct"], 1)
+    liqs_glob = out["liquidations_count"] if r.get("liquidations_count") is not None else _i(r.get("liquidations"))
+    out["cycle_liquidations"] = _i(r["cycle_liquidations"]) if r.get("cycle_liquidations") is not None else liqs_glob
+    out["cycle_a24_vetoes"] = _i(r["cycle_a24_vetoes"]) if r.get("cycle_a24_vetoes") is not None else storm_shield_vetoes
+    out["cycle_dd_vetoes"] = _i(r["cycle_dd_vetoes"]) if r.get("cycle_dd_vetoes") is not None else dir_drift_vetoes
     return out
 
 

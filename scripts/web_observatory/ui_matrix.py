@@ -29,16 +29,28 @@ function openDetail(arm, tier) {
   window.location.href = target;
 }
 function buildMatrixCellParts(arm, tier, c, isCycle) {
-  const pct = Number(c.e_mtm_pct_w0 ?? c.mtm_pct ?? 0);
-  const retCls = pct > 0.001 ? "mx-ret-pos" : (pct < -0.001 ? "mx-ret-neg" : "mx-ret-flat");
-  const uvn = upnlVsNetInfo(c);
   const meta = getArmMetaUi(MX.status, arm);
-  const ss = Number(c.storm_shield_vetoes ?? (c.vetoes && c.vetoes.storm_shield) ?? 0);
-  const dd = Number(c.dir_drift_vetoes ?? (c.vetoes && c.vetoes.dir_drift) ?? 0);
+  const isMan = isManualArm(arm) || Boolean(c.is_manual);
+  const isCycArm = Boolean(isCycle || isMan);
+  const totPct = Number(c.e_mtm_pct_w0 ?? c.mtm_pct ?? 0);
+  const totNet = Number(c.realized_net_usd ?? c.net_usd ?? 0);
+  const totTrades = Number(c.trades_closed ?? 0);
+  const totWr = Number(c.win_rate_pct ?? 0);
+  const totLiq = Number(c.liquidations ?? c.liquidations_count ?? 0);
+  const totSs = Number(c.storm_shield_vetoes ?? (c.vetoes && c.vetoes.storm_shield) ?? 0);
+  const totDd = Number(c.dir_drift_vetoes ?? (c.vetoes && c.vetoes.dir_drift) ?? 0);
+  const pct = isCycArm ? Number(c.cycle_mtm_pct ?? totPct) : totPct;
+  const dispNet = isCycArm ? Number(c.cycle_realized_net_usd ?? (c.cycle_realized_net_e8 != null ? Number(c.cycle_realized_net_e8) / 1e8 : totNet)) : totNet;
+  const dispTrades = isCycArm ? Number(c.cycle_trades_closed ?? totTrades) : totTrades;
+  const dispWr = isCycArm ? Number(c.cycle_win_rate_pct ?? totWr) : totWr;
+  const dispLiq = isCycArm ? Number(c.cycle_liquidations ?? totLiq) : totLiq;
+  const dispSs = isCycArm ? Number(c.cycle_a24_vetoes ?? totSs) : totSs;
+  const dispDd = isCycArm ? Number(c.cycle_dd_vetoes ?? totDd) : totDd;
+  const retCls = pct > 0.001 ? "mx-ret-pos" : (pct < -0.001 ? "mx-ret-neg" : "mx-ret-flat");
+  const uvn = isCycArm ? upnlVsNetInfo(c, dispNet) : upnlVsNetInfo(c);
   const isFort = Boolean(c.is_fortress || c.uses_storm_shield || meta.usesSS || meta.variant === "V3 Fortress");
   const isTgt = Boolean(c.is_target || meta.isTarget || Number(c.target_bps || 0) > 0);
-  const isDd = Boolean(c.uses_dir_drift || meta.usesDD || dd > 0);
-  const isMan = isManualArm(arm) || Boolean(c.is_manual);
+  const isDd = Boolean(c.uses_dir_drift || meta.usesDD || totDd > 0 || dispDd > 0);
   const mrUsd = Number(c.manual_reserve_usd ?? 0);
   const vlTotalF15 = Number(c.vault_locked_usd || 0) + mrUsd;
   const vlHtml = isMan
@@ -48,7 +60,7 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
       : "");
   let cycTxt = "Ref";
   let cycCls = "mut";
-  if (isCycle || isMan) {
+  if (isCycArm) {
     if (c.liq_debt_usd > 0.0001) { cycTxt = `Debt:${fmtUsd(c.liq_debt_usd, false, 2)}`; cycCls = "neg"; }
     else if (isMan) {
       const tb = Number(c.target_bps || 0);
@@ -66,26 +78,32 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
   const f15Html = isMan
     ? `<span class="mx-f15" title="Fondo 1/5 asistido">${fmtF15Summary(mrUsd, c.manual_win_mod5)}</span>`
     : "";
-  const a24Html = (isFort || ss > 0)
-    ? `<span class="mx-pair mx-a24" title="A2.4 StormShield Vetoes"><span class="mx-k">A2.4</span><span class="mx-v ${ss > 0 ? "warn" : "mut"}">${ss}</span></span>`
+  const a24Title = isCycArm ? `A2.4 StormShield Vetoes (Ciclo: ${dispSs} | Total corrida: ${totSs})` : "A2.4 StormShield Vetoes";
+  const ddTitle = isCycArm ? `EXP_05 DirDrift Vetoes (Ciclo: ${dispDd} | Total corrida: ${totDd})` : "EXP_05 DirDrift Vetoes";
+  const a24Html = (isFort || totSs > 0 || dispSs > 0)
+    ? `<span class="mx-pair mx-a24" title="${esc(a24Title)}"><span class="mx-k">A2.4</span><span class="mx-v ${dispSs > 0 ? "warn" : "mut"}">${dispSs}</span></span>`
     : "";
   const ddHtml = isDd
-    ? `<span class="mx-pair mx-a24" title="EXP_05 DirDrift Vetoes"><span class="mx-k">DD</span><span class="mx-v ${dd > 0 ? "warn" : "mut"}">${dd}</span></span>`
+    ? `<span class="mx-pair mx-a24" title="${esc(ddTitle)}"><span class="mx-k">DD</span><span class="mx-v ${dispDd > 0 ? "warn" : "mut"}">${dispDd}</span></span>`
     : "";
+  const retTitle = isCycArm ? ` title="${esc(`Total corrida: ${fmtNum(totPct, 2, true)}% | Ciclo vs W_base: ${fmtNum(pct, 2, true)}%`)}"` : "";
+  const netTitle = isCycArm ? ` title="${esc(`Neto total corrida: ${fmtUsd(totNet, true, 2)}`)}"` : "";
+  const trTitle = isCycArm ? ` title="${esc(`Total corrida: ${totTrades} (${fmtNum(totWr, 0)}%)`)}"` : "";
+  const liqTitle = isCycArm ? ` title="${esc(`Total corrida: ${totLiq}`)}"` : "";
   const upnlCap = `${fmtUsd(c.upnl_usd, true, 2)} (${fmtNum(c.upnl_pct_cap, 2, true)}%)`;
-  const topHtml = `<div class="mx-cell-hd"><span class="mx-hd-l"><span class="mx-eq">${fmtUsd(c.e_total_mtm_usd, false, 2)}</span><span class="mx-ret ${retCls}">${fmtNum(pct, 2, true)}%</span></span><span class="mx-hd-r" title="Operating Wallet (OpW)"><span class="mx-k">OpW</span><span class="mx-wal-top">${fmtUsd(c.op_wallet_usd, false, 2)}</span></span></div>`
+  const topHtml = `<div class="mx-cell-hd"><span class="mx-hd-l"><span class="mx-eq">${fmtUsd(c.e_total_mtm_usd, false, 2)}</span><span class="mx-ret ${retCls}"${retTitle}>${fmtNum(pct, 2, true)}%</span></span><span class="mx-hd-r" title="Operating Wallet (OpW)"><span class="mx-k">OpW</span><span class="mx-wal-top">${fmtUsd(c.op_wallet_usd, false, 2)}</span></span></div>`
     + `<div class="mx-kv">`
     + `<div class="mx-pair"><span class="mx-k">Vault</span>${vlHtml || '<span class="mx-v mut">$0.00</span>'}</div>`
-    + `<div class="mx-pair"><span class="mx-k">Neto</span><span class="mx-v ${clsNum(c.realized_net_usd)}">${fmtUsd(c.realized_net_usd, true, 2)}</span></div>`
+    + `<div class="mx-pair"${netTitle}><span class="mx-k">Neto</span><span class="mx-v ${clsNum(dispNet)}">${fmtUsd(dispNet, true, 2)}</span></div>`
     + `<div class="mx-pair"><span class="mx-k">uPnL</span><span class="mx-v ${clsNum(c.upnl_usd)}">${esc(upnlCap)}</span></div>`
     + `<div class="mx-pair" title="${esc(uvn.title)}"><span class="mx-k">uPnL/Net</span><span class="mx-v ${uvn.cls}">${esc(uvn.txt)}</span></div>`
     + `</div>`;
-  const footHtml = `<span class="mx-pair"><span class="mx-k">T</span><span class="mx-v">${c.trades_closed ?? 0} (${fmtNum(c.win_rate_pct ?? 0, 0)}%)</span></span>`
+  const footHtml = `<span class="mx-pair"${trTitle}><span class="mx-k">T</span><span class="mx-v">${dispTrades} (${fmtNum(dispWr, 0)}%)</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Slots</span><span class="mx-v">${c.active_slots} (${c.active_longs}/${c.active_shorts})</span></span>`
-    + `<span class="mx-pair"><span class="mx-k">Liq</span><span class="mx-v ${c.liquidations > 0 ? "mx-liq-bad" : ""}">${c.liquidations}</span></span>`
+    + `<span class="mx-pair"${liqTitle}><span class="mx-k">Liq</span><span class="mx-v ${dispLiq > 0 ? "mx-liq-bad" : ""}">${dispLiq}</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Est</span><span class="mx-v ${cycCls}">${esc(cycTxt)}</span></span>`
     + `${cycCellHtml}${f15Html}${a24Html}${ddHtml}`;
-  return { hasLiq: c.liquidations > 0, isMan, bg: mxBg(pct), topHtml, footHtml };
+  return { hasLiq: dispLiq > 0, isMan, bg: mxBg(pct), topHtml, footHtml };
 }
 function rebuildMatrixSkeleton(d, arms, tiers, sig) {
   if (typeof hideArmTip === "function") hideArmTip();

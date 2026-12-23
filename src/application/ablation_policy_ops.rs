@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::{
-    ablation_cycle_flush::*, ablation_dir_drift::DirDriftDecision, ablation_hooks::*,
-    ablation_ledger::PortfolioLedger, ablation_metrics::*, ablation_policy::*, ablation_pruning::*,
-    ablation_shield_veto::*, ablation_telemetry::LedgerClose, ablation_v43_sensors::*,
-    ablation_vault::AblationVaultHub,
+    ablation_cycle_counters::CycleTotalsSnapshot, ablation_cycle_flush::*,
+    ablation_dir_drift::DirDriftDecision, ablation_hooks::*, ablation_ledger::PortfolioLedger,
+    ablation_metrics::*, ablation_policy::*, ablation_pruning::*, ablation_shield_veto::*,
+    ablation_telemetry::LedgerClose, ablation_v43_sensors::*, ablation_vault::AblationVaultHub,
 };
 use crate::domain::arms::TpPlacementMode;
 use crate::domain::cycle_flush::CycleFlushEvent;
@@ -89,7 +89,11 @@ impl ArmRuntime {
             return Ok(None);
         };
         let rt = (&mut self.fifo, &mut self.taker_sent, &mut self.green_tp);
-        cf.step(&mut self.ledger, rt, ts, books, specs)
+        if let Some(ev) = cf.step(&mut self.ledger, rt, ts, books, specs)? {
+            self.on_cycle_closed_counters()?;
+            return Ok(Some(ev));
+        }
+        Ok(None)
     }
 
     pub(crate) fn run_pruning(
@@ -139,8 +143,22 @@ impl ArmRuntime {
         } else {
             None
         };
+        let totals = CycleTotalsSnapshot::from_ledger(&self.ledger)?;
+        let upnl = self.ledger.compute_unrealized_mtm_e8(books)?;
+        let w0 = self.ledger.initial_wallet_e8;
+        let eq = self.ledger.total_wallet_e8()?.saturating_add(upnl);
+        let hist_mtm = ((eq.saturating_sub(w0)) as f64 / w0.max(1) as f64) * 100.0;
+        let cv = self.cycle_baseline.compute_view(
+            totals,
+            self.ledger.wallet_e8,
+            upnl,
+            w0,
+            self.cycle_start_w_op_e8(),
+            hist_mtm,
+            self.is_cycle_arm(),
+        );
         let qs = (&self.mae, &self.hold, &self.markouts);
-        build_arm_snap_cf(&self.ledger, re, qs, (books, z), cf)
+        build_arm_snap_cf(&self.ledger, re, qs, (books, z), cf, cv)
     }
 
     pub(crate) fn try_entry_signal(

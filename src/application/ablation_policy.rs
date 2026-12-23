@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::{
+    ablation_cycle_counters::{CycleBaselineCounters, CycleTotalsSnapshot},
     ablation_cycle_flush::*,
     ablation_fifo::*,
     ablation_hooks::*,
@@ -44,6 +45,7 @@ pub(crate) struct ArmRuntime {
     pub(crate) cycle_flush: Option<CycleFlushController>,
     pub(crate) target_cycle: Option<TargetCycleController>,
     pub(crate) manual_cycle: Option<ManualCycleController>,
+    pub(crate) cycle_baseline: CycleBaselineCounters,
     pub(crate) manual_auto_target_bps: u32,
     pub(crate) manual_cooldown: ManualCooldownTable,
     pub(crate) last_ts_ns: i64,
@@ -55,7 +57,9 @@ impl ArmRuntime {
         if policy.uses_treasury_option_a_plus() {
             ledger.enable_treasury(None);
         }
-        let cycle_flush = policy.cycle_flush_variant().map(CycleFlushController::new);
+        let cycle_flush = policy
+            .cycle_flush_variant()
+            .map(|v| CycleFlushController::new_with_w0(v, tier.initial_wallet_e8()));
         let target_cycle = policy
             .target_cycle_bps_for_tier(tier)
             .filter(|_| cycle_flush.is_none())
@@ -81,6 +85,7 @@ impl ArmRuntime {
             cycle_flush,
             target_cycle,
             manual_cycle,
+            cycle_baseline: CycleBaselineCounters::new(),
             manual_auto_target_bps: 0,
             manual_cooldown: ManualCooldownTable::new(),
             last_ts_ns: 0,
@@ -101,6 +106,29 @@ impl ArmRuntime {
         self.cycle_flush
             .as_ref()
             .is_some_and(|c| c.is_flushing_symbol(sym))
+    }
+
+    pub(crate) fn is_cycle_arm(&self) -> bool {
+        self.cycle_flush.is_some() || self.target_cycle.is_some() || self.manual_cycle.is_some()
+    }
+
+    pub(crate) fn cycle_start_w_op_e8(&self) -> i128 {
+        let w0 = self.ledger.initial_wallet_e8;
+        if let Some(c) = self.cycle_flush.as_ref() {
+            w0.max(c.state.cycle_start_w_op_e8)
+        } else if let Some(tc) = self.target_cycle.as_ref() {
+            w0.max(tc.state.cycle_start_w_op_e8)
+        } else if let Some(mc) = self.manual_cycle.as_ref() {
+            w0.max(mc.state.cycle_start_w_op_e8)
+        } else {
+            w0
+        }
+    }
+
+    pub(crate) fn on_cycle_closed_counters(&mut self) -> Res<()> {
+        let t = CycleTotalsSnapshot::from_ledger(&self.ledger)?;
+        self.cycle_baseline.on_cycle_closed(t);
+        Ok(())
     }
 
     pub(crate) fn build_bundle(&mut self, rec: &mut LedgerClose) -> ClosedTradeBundle {
@@ -171,12 +199,16 @@ impl ArmRuntime {
                 Ok(())
             },
         );
-        if matches!(&res, Ok(Some(_))) {
+        let closed = matches!(&res, Ok(Some(_)));
+        if closed {
             if let Some(mc) = self.manual_cycle.as_mut() {
                 sync_target_to_manual(&tc, mc);
             }
         }
         self.target_cycle = Some(tc);
+        if closed {
+            self.on_cycle_closed_counters()?;
+        }
         res
     }
 
