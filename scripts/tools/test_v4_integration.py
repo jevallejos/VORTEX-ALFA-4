@@ -875,7 +875,7 @@ class TestV4Integration(unittest.TestCase):
         vault_hist_txt = (REPO_ROOT / "scripts" / "web_observatory" / "vault_history.py").read_text(encoding="utf-8")
         self.assertIn("vortex-alfa4-tg.service", vault_hist_txt)
 
-    def test_release_binary_24_sym_11_arm_11_vault_44_portfolio_e2e(self) -> None:
+    def test_release_binary_24_sym_14_arm_14_vault_56_portfolio_e2e(self) -> None:
         bin_path = _release_binary()
         tape_events = _make_24_symbol_tape()
 

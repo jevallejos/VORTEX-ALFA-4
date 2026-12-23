@@ -19,7 +19,7 @@ from .vault_history import (
     is_fortress_any, is_manual_any, is_target01_any, is_target_any, sort_arms_canonical, synth_arm_meta,
     universe_any, uses_dir_drift_any, uses_storm_shield_any,
 )
-from .vault_records import MIB, TARGET_HOURS, _MarketBar1m, _f, _i
+from .vault_records import MIB, _MarketBar1m, _f, _i
 
 
 def assemble_audit_payload(

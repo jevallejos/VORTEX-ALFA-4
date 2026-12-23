@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from . import (
-    ARM_META, E8_F, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
+    ARM_META, E8_F, V4_ARMS, V4_DEFAULT_TIERS,
     is_forbidden_all, norm_tier_or_empty,
     resolve_arm_strict, resolve_tier_strict,
 )
@@ -21,8 +21,9 @@ from .vault_history import (
     discover_vault_arms, ensure_arm_cache, resolve_historical_arm, universe_any,
 )
 from .vault_payload import assemble_audit_payload
+from .vault_queries import build_arm_fifo_curve, build_klines_context
 from .vault_records import (
-    HEALTH_TTL_SECS, MIB, TARGET_HOURS, _MID_SYM_MAXLEN,
+    HEALTH_TTL_SECS, MIB, TARGET_HOURS, _MAX_TRACKED_SYMBOLS, _MID_SYM_MAXLEN,
     _EventRec, _FifoAccum, _JsonlTail, _MarketBar1m, _RegimePoint, _TradeRec,
     _f, _i, _opt_f, _opt_i, _quantile, _read_json_cached,
 )
@@ -94,21 +95,22 @@ class VaultObservatoryStore:
                 if ts_ms > 0 and (sym_s := str(s_row.get("symbol") or "").upper()):
                     sym_i = sys.intern(sym_s)
                     dq = self._market_bars_by_sym.get(sym_i)
-                    if dq is None:
+                    if dq is None and len(self._market_bars_by_sym) < _MAX_TRACKED_SYMBOLS:
                         dq = deque(maxlen=_MID_SYM_MAXLEN)
                         self._market_bars_by_sym[sym_i] = dq
-                    dq.append(
-                        _MarketBar1m(
-                            ts_ms=ts_ms, open_px=o_e8 / E8_F,
-                            high_px=max(o_e8, h_e8, l_e8, c_e8) / E8_F,
-                            low_px=min(o_e8, h_e8, l_e8, c_e8) / E8_F,
-                            close_px=c_e8 / E8_F,
-                            min_l1_depth_usd=_i(s_row.get("min_l1_depth_e8")) / E8_F,
-                            spread_max_1m_bps=_f(s_row.get("spread_max_1m_bps")),
-                            sigma_60s_bps=_f(s_row.get("sigma_60s_bps")),
-                            ticks_1m=_i(s_row.get("ticks_1m")),
+                    if dq is not None:
+                        dq.append(
+                            _MarketBar1m(
+                                ts_ms=ts_ms, open_px=o_e8 / E8_F,
+                                high_px=max(o_e8, h_e8, l_e8, c_e8) / E8_F,
+                                low_px=min(o_e8, h_e8, l_e8, c_e8) / E8_F,
+                                close_px=c_e8 / E8_F,
+                                min_l1_depth_usd=_i(s_row.get("min_l1_depth_e8")) / E8_F,
+                                spread_max_1m_bps=_f(s_row.get("spread_max_1m_bps")),
+                                sigma_60s_bps=_f(s_row.get("sigma_60s_bps")),
+                                ticks_1m=_i(s_row.get("ticks_1m")),
+                            )
                         )
-                    )
         self._market_mid_present += mid_present
         self._market_mid_slots += sym_cnt
         self._market_l5_bv01_present += l5_present
@@ -342,29 +344,7 @@ class VaultObservatoryStore:
                 t: (acc.trades, acc.sum_fill, acc.stubs, acc.fulls, acc.tp_n, acc.sum_tp_bps, acc.net_usd, list(acc.sample))
                 for t, acc in c.fifo_by_tier.items()
             }
-        curve = {norm_tier_or_empty(r.get("tier")): r for r in (av or {}).get("fill_ratio_curve") or () if isinstance(r, dict)}
-        tier_set = (snap_tiers or set(fallback_tiers)) | set(curve) | set(fifo_snap)
-        rows = []
-        for tier, lbl, usd in [x for x in V4_TIERS if x[0] in tier_set]:
-            b, acc_t = curve.get(tier), fifo_snap.get(tier)
-            n = _i(b["trades"]) if b else (acc_t[0] if acc_t else 0)
-            frs = acc_t[7] if acc_t else []
-            stubs = _i(b["stub_fills_lt_15pct"]) if b else (acc_t[2] if acc_t else 0)
-            fulls = _i(b["full_fills_ge_99pct"]) if b else (acc_t[3] if acc_t else 0)
-            mean_fr = _f(b["mean_fill_ratio"]) if b else ((acc_t[1] / acc_t[0]) if (acc_t and acc_t[0] > 0) else 0.0)
-            tp_avg = round(acc_t[5] / acc_t[4], 2) if (acc_t and acc_t[4] > 0) else 0.0
-            net_u = round(acc_t[6], 4) if acc_t else 0.0
-            rows.append({
-                "tier": tier, "tier_label": lbl, "w0_usd": usd, "trades_closed": n,
-                "mean_fill_ratio": round(mean_fr, 4),
-                "p10_fill_ratio": round(_f(b["p10_fill_ratio"]) if b else _quantile(frs, 0.10), 4),
-                "p50_fill_ratio": round(_f(b["p50_fill_ratio"]) if b else _quantile(frs, 0.50), 4),
-                "p90_fill_ratio": round(_f(b["p90_fill_ratio"]) if b else _quantile(frs, 0.90), 4),
-                "stub_fills_lt_15pct": stubs, "full_fills_ge_99pct": fulls,
-                "stub_pct_lt15": round((stubs / n) * 100.0, 2) if n > 0 else 0.0,
-                "avg_bps_tp": tp_avg, "net_usd": net_u,
-            })
-        return {"arm": canon_arm, "tiers": rows}
+        return build_arm_fifo_curve(canon_arm, av, snap_tiers, fallback_tiers, fifo_snap)
 
     def get_klines_context(self, arm: str, tier: str, symbol: str) -> dict[str, Any]:
         """Return live position, trade markers, mid_bars (market_1m), mid_points, and price_points."""
@@ -379,36 +359,8 @@ class VaultObservatoryStore:
             trades = sorted([t for t in c.trades if t.tier == canon_tier and t.symbol == sym], key=lambda t: t.ts_ns)[-200:]
             evs = [e for e in c.events if e.tier == canon_tier and e.symbol == sym]
             mkt_bars = list(self._market_bars_by_sym.get(sym) or ())
-            if mkt_bars:
-                mid_bars = [(b.ts_ms, b.open_px, b.high_px, b.low_px, b.close_px, float(b.ticks_1m)) for b in mkt_bars]
-                mid_pts = [(b.ts_ms, b.close_px) for b in mkt_bars]
-            else:
-                mid_bars, mid_pts = [], list(c.mid_history_by_sym.get(sym) or ())
-        markers, pts = [], []
-        for t in trades:
-            t0_ms = (t.first_fill_ts_ns // 1_000_000) if t.first_fill_ts_ns > 0 else (t.ts_ns // 1_000_000)
-            t1_ms = t.ts_ns // 1_000_000
-            markers.append({
-                "trade_id": t.trade_id, "side": t.side, "entry_ts_ms": t0_ms, "exit_ts_ms": t1_ms,
-                "entry_px": t.entry_px, "exit_px": t.exit_px, "net_usd": t.net_usd,
-                "net_bps": t.net_bps, "exit_reason": t.exit_reason, "fill_ratio": t.fill_ratio,
-            })
-            if t0_ms > 0 and t.entry_px > 0:
-                pts.append((t0_ms, t.entry_px))
-            if t1_ms > 0 and t.exit_px > 0:
-                pts.append((t1_ms, t.exit_px))
-        for ev in evs:
-            if ev.ts_ns > 0 and ev.mark_price_e8 and ev.mark_price_e8 > 0:
-                pts.append((ev.ts_ns // 1_000_000, ev.mark_price_e8 / E8_F))
-        if open_pos is not None and open_pos["mark_px"] > 0:
-            pts.append((int(time.time() * 1000), open_pos["mark_px"]))
-        pts.sort(key=lambda x: x[0])
-        return {
-            "arm": canon_arm, "tier": canon_tier, "symbol": sym,
-            "in_arm_universe": sym in universe_any(canon_arm),
-            "open_position": open_pos, "trade_markers": markers,
-            "mid_bars": mid_bars, "mid_points": mid_pts, "price_points": pts,
-        }
+            mid_hist = list(c.mid_history_by_sym.get(sym) or ())
+        return build_klines_context(canon_arm, canon_tier, sym, open_pos, trades, evs, mkt_bars, mid_hist)
 
     def build_audit_text(self) -> str:
         """Build complete V4.3 CycleV2 & Fortress V3 (and historical V4.1/V4.2.1) forensic plain-text audit report."""

@@ -3,155 +3,8 @@ from __future__ import annotations
 
 from .ui_app_js import COMMON_JS
 from .ui_arm_tooltips import ARM_TOOLTIP_CSS, ARM_TOOLTIP_JS
+from .ui_matrix_css import MATRIX_CSS
 from .ui_operator_controls import OPERATOR_CTRL_CSS, OPERATOR_CTRL_JS, render_operator_bar_html
-
-MATRIX_CSS: str = r"""
-:root {
-  color-scheme: dark;
-  --bg: #070c17;
-  --surf: #0f172a;
-  --surf2: #111c33;
-  --bd: rgba(148, 163, 184, 0.2);
-  --bd2: rgba(56, 189, 248, 0.35);
-  --txt: #f1f5f9;
-  --mut: #94a3b8;
-  --ok: #34d399;
-  --warn: #fbbf24;
-  --bad: #f87171;
-  --acc: #38bdf8;
-  --purp: #c084fc;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-}
-*, *::before, *::after { box-sizing: border-box; }
-html, body {
-  margin: 0; padding: 0; width: 100%; min-height: 100vh;
-  background: var(--bg); color: var(--txt); font-family: var(--mono); font-size: 12px; line-height: 1.3;
-  overflow-x: hidden; font-variant-numeric: tabular-nums;
-}
-:where(a, button, [tabindex="0"]):focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-.mx-shell {
-  display: flex; flex-direction: column; width: 100vw; max-width: 100%; min-height: 100vh;
-  padding: 8px 12px; gap: 6px;
-}
-.mx-top {
-  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
-  background: #0b1324; border: 1px solid var(--bd); border-radius: 8px; padding: 6px 10px;
-}
-.mx-brand { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mx-brand h1 { margin: 0; font-size: 14px; font-weight: 800; color: var(--acc); letter-spacing: 0.3px; }
-.mx-clock {
-  display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 6px;
-  background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #e0f2fe; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums;
-}
-.mx-meta { font-size: 11px; color: var(--mut); }
-.mx-ctrls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-a.btn, button {
-  background: #172338; color: var(--txt); border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 6px;
-  padding: 4px 10px; min-block-size: 28px; cursor: pointer; font-family: inherit; font-size: 11px;
-  font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
-}
-a.btn:hover, button:hover { background: #243652; }
-.btn-ok { background: #065f46; border-color: #10b981; color: #ecfdf5; }
-.btn-alt { background: #312e81; border-color: #4f46e5; color: #eef2ff; }
-.btn-fs { background: #0369a1; border-color: #38bdf8; color: #f0f9ff; }
-.btn-fs[aria-pressed="true"] { background: #0e7490; border-color: #67e8f9; }
-.badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; }
-.b-ok { background: #064e3b; color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.4); }
-.b-warn { background: #78350f; color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.4); }
-.b-bad { background: #7f1d1d; color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.45); }
-.b-info { background: #0c4a6e; color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); }
-.b-cyc { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.4); }
-.b-ref { background: #0c4a6e; color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.45); }
-.b-v1 { background: #312e81; color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.45); }
-.b-v2 { background: #134e4a; color: #5eead4; border: 1px solid rgba(45, 212, 191, 0.45); }
-.b-f3 { background: #78350f; color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.55); }
-.b-t01 { background: #1e293b; color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.55); }
-.b-cov { background: #064e3b; color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.5); }
-.b-tv3 { background: #1e3a5f; color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.55); }
-.b-tv4 { background: #4c1d95; color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.55); }
-.b-manual { background: #431407; color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.65); }
-.btn-manual { background: #9a3412; color: #fff7ed; border: 1px solid #fb923c; border-radius: 5px; padding: 1px 6px; font-size: 9.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-.btn-manual:hover:not(:disabled) { background: #c2410c; border-color: #fdba74; }
-.btn-manual:disabled { opacity: 0.45; cursor: not-allowed; }
-.b-dd { background: #422006; color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.45); }
-.b-univ { background: #1e293b; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
-.mx-grid-wrap {
-  flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: auto;
-  border: 1px solid var(--bd); border-radius: 8px; background: var(--surf);
-}
-.mx-grp-row th { background: #071021; border-top: 2px solid rgba(56, 189, 248, 0.45); border-bottom: 1px solid rgba(56, 189, 248, 0.25); padding: 4px 8px; text-align: left; }
-.mx-grp-bar { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 800; color: #7dd3fc; letter-spacing: 0.4px; }
-table.mx-table {
-  width: 100%; height: auto; min-height: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed;
-  font-variant-numeric: tabular-nums;
-}
-.mx-table thead th {
-  position: sticky; top: 0; z-index: 4; background: #091120; color: #cbd5e1;
-  padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.28);
-  font-size: 11.5px; font-weight: 700; white-space: nowrap;
-}
-.mx-table thead th.mx-th-arm { width: 196px; }
-.mx-th-cap { color: var(--acc); }
-.mx-table tbody tr.mx-fam-sep > th,
-.mx-table tbody tr.mx-fam-sep > td { border-top: 2px solid rgba(56, 189, 248, 0.5); }
-.mx-row-hd {
-  background: #0a1222; border-right: 1px solid rgba(148, 163, 184, 0.22);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14); padding: 3px 6px; text-align: left; vertical-align: middle;
-}
-.mx-arm-top { display: flex; align-items: baseline; gap: 5px; margin-bottom: 2px; }
-.mx-arm-code { font-size: 12px; font-weight: 800; color: #f8fafc; }
-.mx-arm-canon { font-size: 10px; color: var(--mut); }
-.mx-arm-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.mx-tag { padding: 1px 5px; font-size: 9.5px; }
-.mx-cell {
-  padding: 3px 6px; text-align: left; vertical-align: middle; cursor: pointer;
-  border-left: 1px solid rgba(148, 163, 184, 0.14); border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-  transition: box-shadow 0.15s ease, filter 0.15s ease;
-}
-.mx-cell:hover { box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.75); filter: brightness(1.07); }
-.mx-cell.mx-has-liq { border-left: 3px solid var(--bad); }
-.mx-cell-hd {
-  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
-  margin-bottom: 3px; padding-bottom: 2px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-}
-.mx-hd-l { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
-.mx-hd-r { display: inline-flex; align-items: baseline; gap: 4px; margin-left: auto; white-space: nowrap; }
-.mx-eq { font-size: 14px; font-weight: 800; color: #f8fafc; }
-.mx-wal-top { font-size: 14px; font-weight: 800; color: var(--txt); white-space: nowrap; }
-.mx-ret { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
-.mx-ret-pos { background: rgba(16, 185, 129, 0.22); color: var(--ok); border: 1px solid rgba(52, 211, 153, 0.45); }
-.mx-ret-neg { background: rgba(248, 113, 113, 0.22); color: var(--bad); border: 1px solid rgba(248, 113, 113, 0.45); }
-.mx-ret-flat { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.25); }
-.mx-kv {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px;
-  margin-bottom: 4px; font-size: 10.5px;
-}
-.mx-pair { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; flex-wrap: wrap; }
-.mx-k { color: var(--mut); font-size: 9.5px; font-weight: 600; white-space: nowrap; }
-.mx-v { color: var(--txt); font-weight: 700; white-space: nowrap; }
-.mx-vl {
-  font-size: 9.5px; font-weight: 700; color: #7dd3fc;
-  background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 4px; padding: 0 4px; white-space: nowrap;
-}
-.mx-foot {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding-top: 3px;
-  border-top: 1px dashed rgba(148, 163, 184, 0.18); font-size: 10px; color: var(--mut);
-}
-.mx-foot-dyn { display: contents; }
-.mx-liq-bad {
-  color: #fecaca; background: rgba(248, 113, 113, 0.25); border: 1px solid rgba(248, 113, 113, 0.55);
-  border-radius: 4px; padding: 0 4px; font-weight: 800;
-}
-.mx-a24 { color: var(--warn); font-weight: 700; }
-.pos { color: var(--ok); }
-.neg { color: var(--bad); }
-.warn { color: var(--warn); }
-.info { color: var(--acc); }
-.mut { color: var(--mut); }
-@media (prefers-reduced-motion: reduce) { .mx-cell { transition: none; } }
-"""
 
 MATRIX_JS: str = r"""
 const MX = { auto: true, busy: false, status: null, sig: "", cells: Object.create(null) };
@@ -200,8 +53,7 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
       cycTxt = tb > 0 ? `AUTO ${fmtTargetBps(tb)} #${c.cycles_completed}` : (c.cycles_completed > 0 ? `MANUAL #${c.cycles_completed}` : "MANUAL");
       cycCls = "warn";
     } else if (isTgt) {
-      const tb = Number(c.target_bps || 0);
-      const tgtLbl = tb > 0 ? `+${(tb / 100).toFixed(tb < 100 ? 2 : 1)}%` : "+1.0%";
+      const tgtLbl = fmtTargetPct(c.target_bps);
       cycTxt = c.cycles_completed > 0 ? `${tgtLbl} #${c.cycles_completed}` : `Tgt ${tgtLbl}`;
       cycCls = "info";
     } else if (c.cycle_state === "WATCHING") { cycTxt = `${fmtNum(c.ratio_pct, 1)}%/${fmtNum(c.theta_pct, 0)}%`; cycCls = "info"; }
@@ -210,7 +62,7 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
   }
   const cycCellHtml = `<span class="mx-pair" title="Ciclos cerrados"><span class="mx-k">Cyc</span><span class="b-cyc-arm">${Number(c.cycles_completed || 0)}</span></span>`;
   const f15Html = isMan
-    ? `<span class="mx-f15" title="Fondo 1/5 asistido">F1/5 ${fmtUsd(mrUsd, false, 4)} (${Number(c.manual_win_mod5 || 0)}/5)</span>`
+    ? `<span class="mx-f15" title="Fondo 1/5 asistido">${fmtF15Summary(mrUsd, c.manual_win_mod5)}</span>`
     : "";
   const a24Html = (isFort || ss > 0)
     ? `<span class="mx-pair mx-a24" title="A2.4 StormShield Vetoes"><span class="mx-k">A2.4</span><span class="mx-v ${ss > 0 ? "warn" : "mut"}">${ss}</span></span>`
@@ -255,7 +107,7 @@ function rebuildMatrixSkeleton(d, arms, tiers, sig) {
     const vCls = badgeClassForVariant(m.variant);
     const isMan = isManualArm(arm) || m.variant === "MANUAL";
     const rowHd = `<th scope="row" class="mx-row-hd mx-row-hd-hover" data-arm="${esc(arm)}" tabindex="0"><div class="mx-arm-top"><span class="mx-arm-code">${esc(m.code)}</span><span class="mx-arm-canon">/ ${esc(arm)}</span></div><div class="mx-arm-tags"><span class="badge mx-tag ${vCls}">${esc(m.variant)}</span><span class="badge mx-tag b-univ">${esc(m.fam)} &bull; ${esc(m.univ)}</span><span class="badge mx-tag b-cyc-arm" data-arm-cyc="${esc(arm)}">Cyc: 0</span></div></th>`;
-    const cellsHtml = tiers.map((t) => `<td class="mx-cell" data-arm="${esc(arm)}" data-tier="${esc(t)}" tabindex="0" role="button" onclick="openDetail('${esc(arm)}','${esc(t)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail('${esc(arm)}','${esc(t)}');}"><div class="mx-cell-top"></div><div class="mx-foot"><span class="mx-foot-dyn"></span>${isMan ? `${renderManualStepperHtml(t, 0)} <button type="button" class="btn-manual" onclick="event.stopPropagation();manualCloseCycle('${esc(arm)}','${esc(t)}',event)">Cerrar Ciclo</button>` : ""}</div></td>`).join("");
+    const cellsHtml = tiers.map((t) => `<td class="mx-cell" data-arm="${esc(arm)}" data-tier="${esc(t)}" tabindex="0" role="button" onclick="openDetail('${esc(arm)}','${esc(t)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail('${esc(arm)}','${esc(t)}');}"><div class="mx-cell-top"></div><div class="mx-foot"><span class="mx-foot-dyn"></span>${isMan ? `${renderManualStepperHtml(t, 0)} ${renderManualCycleBtn(arm, t)}` : ""}</div></td>`).join("");
     return `${grpHtml}<tr data-arm="${esc(arm)}"${sepCls}>${rowHd}${cellsHtml}</tr>`;
   }).join("");
   MX.cells = Object.create(null);
@@ -406,3 +258,6 @@ def render_matrix_html() -> str:
         f'<script>{COMMON_JS}\n{OPERATOR_CTRL_JS}\n{ARM_TOOLTIP_JS}\n{MATRIX_JS}\n</script>\n'
         '</body>\n</html>\n'
     )
+
+
+__all__ = ["MATRIX_CSS", "MATRIX_JS", "render_matrix_html"]

@@ -22,15 +22,12 @@ if str(_SCRIPTS_DIR) not in sys.path:
 from web_observatory import M_CUM_V4, T_CRIT_V4  # noqa: E402
 from web_observatory.http_server import make_observatory_handler  # noqa: E402
 from web_observatory.klines_cache import KlinesCache  # noqa: E402
-from web_observatory.vault_store import (  # noqa: E402
-    MIB, VaultObservatoryStore, _JsonlTail, _collect_server_health, _f as _num, _i as _int,
-)
+from web_observatory.vault_store import MIB, VaultObservatoryStore, _JsonlTail, _collect_server_health, _f as _num, _i as _int  # noqa: E402
 
-ACTIVE_ARMS = ("M3Ref", "M5HeavyRef", "M4Ref")
+ACTIVE_ARMS, TIERS = ("M3Ref", "M5HeavyRef", "M4Ref"), ("Tier100", "Tier200", "Tier1000", "Tier2000")
 ACTIVE_ARMS_SET = set(ACTIVE_ARMS)
-TIERS = ("Tier100", "Tier200", "Tier1000", "Tier2000")
 _TIER_INIT_USD = {"Tier100": 100.0, "Tier200": 200.0, "Tier1000": 1000.0, "Tier2000": 2000.0}
-TARGET_HOURS, MAX_STORED_TRADES, HEALTH_TTL_SECS = 168.0, 2000, 10.0
+TARGET_HOURS, MAX_STORED_TRADES, MAX_HOURLY_SAMPLES, HEALTH_TTL_SECS = 168.0, 2000, 2048, 10.0
 _VETO_KEYS = ("oracle", "hawkes", "friction", "vol_cap", "storm_shield", "dir_drift", "btc_guard", "slot_cap", "imbalance_penalty")
 
 
@@ -45,16 +42,13 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
         super().__init__(server_address, RequestHandlerClass)
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._req_sem.release()
+        try: super().process_request_thread(request, client_address)
+        finally: self._req_sem.release()
 
     def process_request(self, request: Any, client_address: Any) -> None:
         self._req_sem.acquire()
-        try:
-            super().process_request(request, client_address)
-        except Exception:
+        try: super().process_request(request, client_address)
+        except BaseException:
             self._req_sem.release()
             raise
 
@@ -89,10 +83,8 @@ def _norm_trade(row: dict[str, Any]) -> dict[str, Any]:
         "net_bps": _num(row.get("net_bps")), "hold_secs": _num(row.get("hold_secs")), "exit_reason": str(row.get("exit_reason") or ""),
         "wallet_after_usd": _int(row.get("wallet_after_e8")) / 1e8, "drift_e8": _int(row.get("drift_e8")),
     }
-    for k in ("exit_tfi_10s", "exit_sigma_15m_bps", "exit_er_5m"):
-        out[k] = _num(row[k]) if row.get(k) is not None else None
-    for k in ("exit_opp_l5_e8", "exit_queue_wait_ms"):
-        out[k] = _int(row[k]) if row.get(k) is not None else None
+    out.update({k: (_num(row[k]) if row.get(k) is not None else None) for k in ("exit_tfi_10s", "exit_sigma_15m_bps", "exit_er_5m")})
+    out.update({k: (_int(row[k]) if row.get(k) is not None else None) for k in ("exit_opp_l5_e8", "exit_queue_wait_ms")})
     return out
 
 
@@ -128,7 +120,7 @@ class PilotStateStore:
         self._lock = threading.Lock()
         self._ev_tail, self._tr_tail = _JsonlTail(), _JsonlTail()
         self._pulse_count, self._first_ts_ns, self._latest_pulse = 0, None, None
-        self._hourly_samples: list[dict[str, Any]] = []
+        self._hourly_samples: deque[dict[str, Any]] = deque(maxlen=MAX_HOURLY_SAMPLES)
         self._tr_skipped_other = 0
         self._trades: deque[dict[str, Any]] = deque(maxlen=MAX_STORED_TRADES)
         self._health_ts, self._health_cache = 0.0, {}
@@ -203,7 +195,7 @@ class PilotStateStore:
                 try:
                     files_mb[lbl] = round(p.stat().st_size / MIB, 2)
                 except OSError:
-                    pass
+                    continue
         for k, d in (("host_swap_total_mb", 0.0), ("cgroup_168h_mib", {}), ("feeder_health", [])):
             h.setdefault(k, d)
         h["files_mb"] = files_mb
@@ -215,9 +207,8 @@ class PilotStateStore:
             return None
         try:
             raw = self.summary_path.read_text(encoding="utf-8")
-            obj = json.loads(raw) if raw.strip() else None
-            return obj if isinstance(obj, dict) else None
-        except Exception:
+            return obj if raw.strip() and isinstance(obj := json.loads(raw), dict) else None
+        except (OSError, ValueError, TypeError):
             return None
 
     def snapshot(self, force_health: bool = False) -> dict[str, Any]:
@@ -331,29 +322,23 @@ class PilotStateStore:
         add(f"  HOST_RAM: avail={h['host_ram_avail_mb']:.0f}/{h['host_ram_total_mb']:.0f}MB | SWAP={h['host_swap_used_mb']:.0f}/{h.get('host_swap_total_mb', 0):.0f}MB | DISK_FREE={h['disk_free_gb']}/{h['disk_total_gb']}GB ({h['disk_used_pct']}% used)")
         fm = h.get("files_mb") or {}
         add(f"  FILES_MB: events={fm.get('events_jsonl', 0)}MB trades={fm.get('trades_jsonl', 0)}MB")
-        add("")
-        add("=== [2/6] RESUMEN PORTAFOLIOS REF (M3Ref / M5HeavyRef / M4Ref) ===")
+        add("\n=== [2/6] RESUMEN PORTAFOLIOS REF (M3Ref / M5HeavyRef / M4Ref) ===")
         for p in snap["portfolios"]:
             wl = f"{p['wins']}/{p['losses']}"
             add(f"{p['arm']:12s} {p['tier']:10s} {p['wallet_usd']:9.4f} {p['equity_mtm_usd']:9.4f} {p['mtm_pct']:+6.2f}% {p['upnl_usd']:+9.4f} {p['net_usd']:+9.4f} {p['gross_usd']:+9.4f} {p['fees_usd']:7.4f} {p['funding_usd']:+7.4f} {p['trades_closed']:4d} {wl:>7s} {p['win_rate_pct']:5.1f} {p['zombies_open']:3d} {p['liquidations_count']:3d} {p['max_abs_drift_e8']:2d}")
-        add("")
-        add("--- DIFERENCIALES CAUSALES REF ---")
+        add("\n--- DIFERENCIALES CAUSALES REF ---")
         for d in snap["differentials"]:
             add(f"{d['tier']:10s} | {d['pair']:16s} | dMTM={d['d_mtm_usd']:+9.4f} | dNet={d['d_net_usd']:+9.4f} | dFees={d['d_fees_usd']:+8.4f} | dMAE95={d['d_mae95_bps']:+6.1f} | dMO15s={d['d_mo15s_bps']:+6.2f} | dLiq={d['d_liq']:+d}")
-        add("")
-        add("=== [3/6] EVOLUCION HORARIA (M3Ref / M5HeavyRef / M4Ref) ===")
+        add("\n=== [3/6] EVOLUCION HORARIA (M3Ref / M5HeavyRef / M4Ref) ===")
         for pt in snap["hourly"]:
             t100, t2k = pt["t100"], pt["t2k"]
             add(f"{pt['utc']:12s} {pt['elapsed_h']:5.1f}h {t100.get('M3Ref', {}).get('mtm', 0):8.4f} {t100.get('M5HeavyRef', {}).get('mtm', 0):8.4f} {t100.get('M4Ref', {}).get('mtm', 0):8.4f} {t2k.get('M3Ref', {}).get('mtm', 0):9.2f} {t2k.get('M5HeavyRef', {}).get('mtm', 0):9.2f}")
-        add("")
-        add("=== [4/6] POSICIONES ABIERTAS ACTUALES (Tier100) ===")
+        add("\n=== [4/6] POSICIONES ABIERTAS ACTUALES (Tier100) ===")
         for p in [x for x in snap["open_positions"] if x["tier"] == "Tier100"]:
             add(f"{p['arm']:12s} {p['symbol']:11s} {p['side']:5s} {p['entry_px']:10.5f} {p['mark_px']:10.5f} {p['upnl_usd']:+8.4f} {_fmt_hms(p['hold_secs']):>9s}")
-        add("")
-        add("=== [5/6] AUDITORIA DE TRADES CERRADOS ===")
+        add("\n=== [5/6] AUDITORIA DE TRADES CERRADOS ===")
         add(f"total_ref={len(all_tr)} | max_trade_drift_e8={max((abs(t['drift_e8']) for t in all_tr), default=0)}")
-        add("")
-        add("=== [6/6] ULTIMOS 20 TRADES REF EN Tier100 ===")
+        add("\n=== [6/6] ULTIMOS 20 TRADES REF EN Tier100 ===")
         for t in [t for t in all_tr if t["tier"] == "Tier100"][-20:]:
             ts = datetime.fromtimestamp(t["ts_ns"] / 1e9, tz=timezone.utc).strftime("%m-%d %H:%M:%S")
             add(f"{ts}Z | {t['arm']:10s} | {t['symbol']:11s} {t['side']:5s} | net={t['net_usd']:+.4f} ({t['net_bps']:+6.2f}bp) | fee={t['fees_usd']:.4f} | hold={_fmt_hms(t['hold_secs'])} | {t['exit_reason']}")
@@ -374,37 +359,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
+def _opt_path(val: str) -> Path | None:
+    return Path(val) if val else None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    vault_dir = Path(args.vault_dir) if args.vault_dir else None
+    vault_dir = _opt_path(args.vault_dir)
     store = VaultObservatoryStore(
-        vault_dir=vault_dir,
-        summary_path=Path(args.summary_json) if args.summary_json else None,
-        events_path=Path(args.events_jsonl) if args.events_jsonl else None,
-        trades_path=Path(args.trades_jsonl) if args.trades_jsonl else None,
+        vault_dir=vault_dir, summary_path=_opt_path(args.summary_json),
+        events_path=_opt_path(args.events_jsonl), trades_path=_opt_path(args.trades_jsonl),
     )
     klines_cache = KlinesCache(vault_dir=vault_dir, store=store, offline=args.offline_klines)
-    manual_cmd_dir = Path(args.manual_cmd_dir) if args.manual_cmd_dir else None
-    live_matrix_path = Path(args.live_matrix_path) if args.live_matrix_path else None
-    server = BoundedThreadingHTTPServer(
-        (args.host, args.port),
-        make_observatory_handler(
-            store, klines_cache, manual_cmd_dir=manual_cmd_dir, live_matrix_path=live_matrix_path,
-        ),
+    handler = make_observatory_handler(
+        store, klines_cache, manual_cmd_dir=_opt_path(args.manual_cmd_dir), live_matrix_path=_opt_path(args.live_matrix_path),
     )
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    server = BoundedThreadingHTTPServer((args.host, args.port), handler)
+    try: server.serve_forever()
+    except KeyboardInterrupt: return 0
+    finally: server.server_close()
     return 0
 
 
 __all__ = [
-    "ACTIVE_ARMS", "ACTIVE_ARMS_SET", "TIERS", "TARGET_HOURS", "MAX_STORED_TRADES", "HEALTH_TTL_SECS",
-    "BoundedThreadingHTTPServer", "PilotStateStore", "VaultObservatoryStore", "KlinesCache",
-    "make_observatory_handler", "parse_args", "main",
+    "ACTIVE_ARMS", "ACTIVE_ARMS_SET", "TIERS", "TARGET_HOURS", "MAX_STORED_TRADES", "HEALTH_TTL_SECS", "BoundedThreadingHTTPServer",
+    "PilotStateStore", "VaultObservatoryStore", "KlinesCache", "make_observatory_handler", "parse_args", "main",
 ]
 
 if __name__ == "__main__":

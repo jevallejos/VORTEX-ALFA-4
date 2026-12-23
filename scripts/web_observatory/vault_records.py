@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 from collections import deque
-import json
-from pathlib import Path
+import math
 import sys
-from typing import Any, Callable
+from typing import Any
 
 from . import E8_F
+from .vault_io import (
+    HEALTH_TTL_SECS, MAX_JCACHE_ENTRIES, MIB, TARGET_HOURS,
+    _JsonlTail, _f, _i, _opt_f, _opt_i, _opt_intern, _quantile, _read_json_cached,
+)
 
-HEALTH_TTL_SECS, TARGET_HOURS, MIB = 10.0, 168.0, 1024.0 * 1024.0
 _PRUNE_LVL = {
     "AntiStub": "Nivel 0 (AntiStub)",
     "BreakevenDecay": "Nivel 1 (BreakevenDecay)",
@@ -22,6 +24,7 @@ _EVENTS_MAXLEN = 1000
 _MARKOUTS_MAXLEN = 2000
 _REGIME_MAXLEN = 1500
 _MID_SYM_MAXLEN = 240
+_MAX_TRACKED_SYMBOLS = 128
 _FEEDER_MAXLEN = 20
 _BG01_RECENT_MAXLEN = 25
 _EVENT_OPT_SLOTS = (
@@ -37,132 +40,6 @@ _EVENT_OPT_SLOTS = (
     "cmd_id", "requested_arm", "closed_count", "exit_px_e8", "realized_net_e8", "cooldown_until_ns", "cycles_completed",
     "reserve_reimbursed_e8", "manual_reserve_after_e8", "required_reserve_e8", "available_reserve_e8",
 )
-
-
-def _i(v: Any, d: int = 0) -> int:
-    try:
-        return int(v) if v is not None else d
-    except (TypeError, ValueError):
-        return d
-
-
-def _f(v: Any, d: float = 0.0) -> float:
-    try:
-        x = float(v) if v is not None else d
-        return x if x == x and x not in (float("inf"), float("-inf")) else d
-    except (TypeError, ValueError):
-        return d
-
-
-def _opt_i(v: Any) -> int | None:
-    return _i(v) if v is not None else None
-
-
-def _opt_f(v: Any) -> float | None:
-    if v is None:
-        return None
-    try:
-        x = float(v)
-        return x if x == x and x not in (float("inf"), float("-inf")) else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _opt_intern(v: Any) -> str | None:
-    return sys.intern(str(v)) if v is not None else None
-
-
-def _quantile(vals: list[float], q: float) -> float:
-    if not vals:
-        return 0.0
-    s = sorted(vals)
-    idx = max(0.0, min(1.0, q)) * (len(s) - 1)
-    lo = int(idx)
-    return s[lo] + (idx - lo) * (s[min(len(s) - 1, lo + 1)] - s[lo])
-
-
-def _read_json_cached(
-    cache: dict[str, tuple[tuple[int, int, int], dict[str, Any]]],
-    key: str,
-    path: Path | None,
-) -> dict[str, Any] | None:
-    if path is None or not path.is_file():
-        cache.pop(key, None)
-        return None
-    try:
-        st = path.stat()
-        sig = (st.st_mtime_ns, st.st_size, getattr(st, "st_ino", 0))
-        if (hit := cache.get(key)) and hit[0] == sig:
-            return hit[1]
-        raw = path.read_text(encoding="utf-8", errors="replace").strip()
-        if raw and isinstance(obj := json.loads(raw), dict):
-            cache[key] = (sig, obj)
-            return obj
-    except (OSError, ValueError, TypeError):
-        pass
-    return hit[1] if (hit := cache.get(key)) else None
-
-
-class _JsonlTail:
-    """Incremental line-buffered NDJSON file tailer with truncation/rotation reset."""
-
-    __slots__ = ("offset", "partial", "sig")
-    CHUNK_BYTES = 256 * 1024
-    MAX_PARTIAL_BYTES = 4 * 1024 * 1024
-
-    def __init__(self) -> None:
-        self.offset: int = 0
-        self.partial: bytes = b""
-        self.sig: tuple[int, int, int] = (0, 0, 0)
-
-    def poll(
-        self,
-        path: Path | None,
-        on_row: Callable[[dict[str, Any]], None],
-        on_reset: Callable[[], None] | None = None,
-    ) -> bool:
-        if path is None or not path.is_file():
-            was = self.offset > 0 or bool(self.partial)
-            self.offset, self.partial, self.sig = 0, b"", (0, 0, 0)
-            if was and on_reset is not None:
-                on_reset()
-            return was
-        try:
-            st = path.stat()
-            sig = (st.st_mtime_ns, st.st_size, getattr(st, "st_ino", 0))
-            if sig == self.sig and st.st_size == self.offset:
-                return False
-            reset = st.st_size < self.offset or bool(sig[2] and self.sig[2] and sig[2] != self.sig[2])
-            if reset:
-                self.offset, self.partial = 0, b""
-                if on_reset is not None:
-                    on_reset()
-            with path.open("rb") as fh:
-                fh.seek(self.offset)
-                while self.offset < st.st_size and (chunk := fh.read(self.CHUNK_BYTES)):
-                    self.offset += len(chunk)
-                    buf = self.partial + chunk
-                    nl = buf.rfind(b"\n")
-                    if nl == -1:
-                        self.partial = buf if len(buf) <= self.MAX_PARTIAL_BYTES else b""
-                        continue
-                    complete = buf[:nl]
-                    rem = buf[nl + 1:]
-                    self.partial = rem if len(rem) <= self.MAX_PARTIAL_BYTES else b""
-                    for raw_ln in complete.split(b"\n"):
-                        s = raw_ln.strip()
-                        if not s:
-                            continue
-                        try:
-                            obj = json.loads(s.decode("utf-8", errors="replace"))
-                        except ValueError:
-                            continue
-                        if isinstance(obj, dict):
-                            on_row(obj)
-            self.sig = sig
-            return reset
-        except OSError:
-            return False
 
 
 class _TradeRec:
@@ -397,13 +274,25 @@ class _FifoAccum:
 
     def record(self, fill_ratio: float, exit_reason: str, net_bps: float, net_usd: float) -> None:
         self.trades += 1
-        self.sum_fill += fill_ratio
-        if fill_ratio < 0.15:
-            self.stubs += 1
-        if fill_ratio >= 0.99:
-            self.fulls += 1
-        if exit_reason == "TakeProfitSv":
+        if math.isfinite(fill_ratio):
+            self.sum_fill += fill_ratio
+            if fill_ratio < 0.15:
+                self.stubs += 1
+            if fill_ratio >= 0.99:
+                self.fulls += 1
+            self.sample.append(fill_ratio)
+        if exit_reason == "TakeProfitSv" and math.isfinite(net_bps):
             self.tp_n += 1
             self.sum_tp_bps += net_bps
-        self.net_usd += net_usd
-        self.sample.append(fill_ratio)
+        if math.isfinite(net_usd):
+            self.net_usd += net_usd
+
+
+__all__ = [
+    "HEALTH_TTL_SECS", "MAX_JCACHE_ENTRIES", "MIB", "TARGET_HOURS",
+    "_BG01_RECENT_MAXLEN", "_EVENTS_MAXLEN", "_EVENT_OPT_SLOTS", "_FEEDER_MAXLEN",
+    "_MARKOUTS_MAXLEN", "_MAX_TRACKED_SYMBOLS", "_MID_SYM_MAXLEN", "_MK_KEYS", "_PRUNE_LVL", "_REGIME_MAXLEN",
+    "_TRADES_MAXLEN", "_VETO_KEYS", "_EventRec", "_FifoAccum", "_JsonlTail",
+    "_MarketBar1m", "_RegimePoint", "_TradeRec",
+    "_f", "_i", "_opt_f", "_opt_i", "_opt_intern", "_quantile", "_read_json_cached",
+]

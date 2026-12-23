@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4.3 168h CycleV2 Unified, TargetV3/V4, Target01, Fortress V3 & M4Manual Ablation Engine (24 Symbols, 14 Arms, 4 Tiers = 56 Portfolios, 14 Vaults + market_1m.jsonl, Single-Shot Disabled)
+Description=VORTEX-ALFA-4.3 Continuous (VORTEX_MAX_SECS=0) CycleV2 Unified, TargetV3/V4, Target01, Fortress V3 & M4Manual Ablation Engine (24 Symbols, 14 Arms, 4 Tiers = 56 Portfolios, 14 Vaults + market_1m.jsonl, Single-Shot Disabled)
 After=network-online.target
 Wants=network-online.target
 

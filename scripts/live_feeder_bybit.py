@@ -406,18 +406,26 @@ class NdjsonStdout:
             self._stop_event.set()
 
 
+def _read_proc_statm_rss_kib() -> int | None:
+    """Read Linux /proc/self/statm resident pages in KiB, or None if unavailable."""
+    try:
+        with open("/proc/self/statm", "r", encoding="ascii") as fh:
+            parts = fh.read().split()
+        if len(parts) >= 2:
+            pages = int(parts[1])
+            page_kib = max(1, os.sysconf("SC_PAGE_SIZE") // 1024)
+            return max(0, pages * page_kib)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None
+
+
 def read_feeder_rss_kib() -> int:
     """Return current process resident set size in KiB (0 on Windows or errors)."""
     if sys.platform.startswith("linux"):
-        try:
-            with open("/proc/self/statm", "r", encoding="ascii") as fh:
-                parts = fh.read().split()
-            if len(parts) >= 2:
-                pages = int(parts[1])
-                page_kib = max(1, os.sysconf("SC_PAGE_SIZE") // 1024)
-                return max(0, pages * page_kib)
-        except (OSError, ValueError, AttributeError):
-            pass
+        rss = _read_proc_statm_rss_kib()
+        if rss is not None:
+            return rss
     if os.name == "posix" and _resource is not None:
         try:
             return max(
@@ -495,8 +503,12 @@ class StdlibWebSocket:
         if sock is not None:
             try:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            except OSError:
-                pass
+            except OSError as exc:
+                print(
+                    f"[feeder warn] {self.name} TCP_NODELAY failed: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
         key = base64.b64encode(os.urandom(16)).decode("ascii")
         expected_accept = base64.b64encode(
@@ -613,7 +625,7 @@ class StdlibWebSocket:
                         close_payload = payload[:2] if len(payload) >= 2 else b""
                         await self.send_frame(0x8, close_payload)
                     except OSError:
-                        pass
+                        return None
                     return None
                 if opcode == 0x9:
                     await self.send_frame(0xA, payload)
@@ -655,12 +667,19 @@ class StdlibWebSocket:
         writer = self.writer
         self.reader = None
         self.writer = None
+        self._frag_chunks.clear()
+        self._frag_bytes = 0
+        self._frag_opcode = None
         if writer is not None and not writer.is_closing():
             writer.close()
             try:
                 await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
-            except (OSError, asyncio.TimeoutError):
-                pass
+            except (OSError, asyncio.TimeoutError) as exc:
+                print(
+                    f"[feeder warn] {self.name} close wait failed: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
 
 def fetch_bybit_specs(
@@ -1178,10 +1197,8 @@ async def run_bybit_feed(
     books = {sym: OrderBookState() for sym in active_symbols}
     tickers = {sym: TickerState() for sym in active_symbols}
     backoff = 1.0
-    attempt = 0
 
     while not stop_event.is_set():
-        attempt += 1
         ws = StdlibWebSocket(
             BYBIT_WS_URL, ssl_ctx, rtt_probe=rtt_probe, name="bybit_linear"
         )
@@ -1214,7 +1231,17 @@ async def run_bybit_feed(
                     ):
                         break
                     last_ping_ns = time.perf_counter_ns()
-                    await ws.send_text('{"op":"ping"}')
+                    try:
+                        await ws.send_text('{"op":"ping"}')
+                    except (OSError, ConnectionError, ssl.SSLError) as exc:
+                        if not stop_event.is_set():
+                            print(
+                                f"[feeder warn] bybit_linear ping failed: {exc}",
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                        await ws.close()
+                        break
 
             ping_task = asyncio.create_task(pinger())
 
@@ -1368,7 +1395,17 @@ async def run_binance_feed(
                         stop_event, BINANCE_PING_INTERVAL_S
                     ):
                         break
-                    await ws.send_frame(0x9, b"vortex")
+                    try:
+                        await ws.send_frame(0x9, b"vortex")
+                    except (OSError, ConnectionError, ssl.SSLError) as exc:
+                        if not stop_event.is_set():
+                            print(
+                                f"[feeder warn] {name} ping failed: {exc}",
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                        await ws.close()
+                        break
 
             ping_task = asyncio.create_task(pinger())
 
@@ -1475,9 +1512,10 @@ async def run_deadline(stop_event: asyncio.Event, max_secs: float) -> None:
 
 
 async def async_main(args: argparse.Namespace) -> int:
+    arg_map = vars(args)
     active_symbols = resolve_symbols(
-        getattr(args, "universe", "v4"),
-        getattr(args, "symbols", ""),
+        arg_map.get("universe", "v4"),
+        arg_map.get("symbols", ""),
     )
     active_set = frozenset(active_symbols)
     bbo_ws_url, trade_ws_url = build_binance_stream_urls(active_symbols)
@@ -1497,7 +1535,7 @@ async def async_main(args: argparse.Namespace) -> int:
     if out.broken_pipe:
         return 0
 
-    emit_status = not getattr(args, "no_feeder_status", False)
+    emit_status = not bool(arg_map.get("no_feeder_status", False))
     if emit_status:
         emit_feeder_status(
             out,
@@ -1508,90 +1546,132 @@ async def async_main(args: argparse.Namespace) -> int:
             return 0
 
     loop = asyncio.get_running_loop()
+    sigs: list[signal.Signals] = [signal.SIGINT]
+    if hasattr(signal, "SIGTERM"):
+        sigs.append(signal.SIGTERM)
+    added_loop_sigs: list[signal.Signals] = []
+    prev_sig_handlers = {}
 
     def _on_sig(_signum: int, _frame: object) -> None:
         loop.call_soon_threadsafe(stop_event.set)
 
-    for sig_name in ("SIGINT", "SIGTERM"):
-        sig = getattr(signal, sig_name, None)
-        if sig is not None:
+    for sig in sigs:
+        if os.name == "posix":
             try:
-                signal.signal(sig, _on_sig)
-            except (ValueError, OSError):
-                pass
+                loop.add_signal_handler(sig, stop_event.set)
+                added_loop_sigs.append(sig)
+                continue
+            except (NotImplementedError, RuntimeError, ValueError, OSError) as exc:
+                print(
+                    f"[feeder warn] add_signal_handler({sig}) fallback: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        try:
+            prev_sig_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _on_sig)
+        except (ValueError, OSError) as exc:
+            prev_sig_handlers.pop(sig, None)
+            print(
+                f"[feeder warn] signal({sig}) registration skipped: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     ssl_ctx = ssl.create_default_context()
-    tasks = [
-        asyncio.create_task(
-            run_bybit_feed(
-                ssl_ctx,
-                stop_event,
-                out,
-                health,
-                args.rtt_probe,
-                active_symbols,
-                emit_status=emit_status,
-            )
-        ),
-        asyncio.create_task(
-            run_binance_feed(
-                bbo_ws_url,
-                "binance_bbo",
-                True,
-                ssl_ctx,
-                stop_event,
-                out,
-                health,
-                args.rtt_probe,
-                active_set,
-                emit_status=emit_status,
-            )
-        ),
-        asyncio.create_task(
-            run_binance_feed(
-                trade_ws_url,
-                "binance_trade",
-                False,
-                ssl_ctx,
-                stop_event,
-                out,
-                health,
-                args.rtt_probe,
-                active_set,
-                emit_status=emit_status,
-            )
-        ),
-        asyncio.create_task(
-            run_health_logger(
-                stop_event,
-                health,
-                args.health_secs,
-                out=out,
-                emit_status=emit_status,
-            )
-        ),
-    ]
-    if emit_status:
-        tasks.append(
-            asyncio.create_task(
-                run_rss_logger(stop_event, health, out, emit_status)
-            )
-        )
-    if args.max_secs > 0.0:
-        tasks.append(
-            asyncio.create_task(run_deadline(stop_event, args.max_secs))
-        )
-
+    tasks: list[asyncio.Task[None]] = []
     try:
+        tasks = [
+            asyncio.create_task(
+                run_bybit_feed(
+                    ssl_ctx,
+                    stop_event,
+                    out,
+                    health,
+                    args.rtt_probe,
+                    active_symbols,
+                    emit_status=emit_status,
+                )
+            ),
+            asyncio.create_task(
+                run_binance_feed(
+                    bbo_ws_url,
+                    "binance_bbo",
+                    True,
+                    ssl_ctx,
+                    stop_event,
+                    out,
+                    health,
+                    args.rtt_probe,
+                    active_set,
+                    emit_status=emit_status,
+                )
+            ),
+            asyncio.create_task(
+                run_binance_feed(
+                    trade_ws_url,
+                    "binance_trade",
+                    False,
+                    ssl_ctx,
+                    stop_event,
+                    out,
+                    health,
+                    args.rtt_probe,
+                    active_set,
+                    emit_status=emit_status,
+                )
+            ),
+            asyncio.create_task(
+                run_health_logger(
+                    stop_event,
+                    health,
+                    args.health_secs,
+                    out=out,
+                    emit_status=emit_status,
+                )
+            ),
+        ]
+        if emit_status:
+            tasks.append(
+                asyncio.create_task(
+                    run_rss_logger(stop_event, health, out, emit_status)
+                )
+            )
+        if args.max_secs > 0.0:
+            tasks.append(
+                asyncio.create_task(run_deadline(stop_event, args.max_secs))
+            )
+
         await stop_event.wait()
     finally:
         stop_event.set()
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         if emit_status and not out.broken_pipe:
             emit_feeder_status(out, "SHUTDOWN", health.format_line())
         print(health.format_line(), file=sys.stderr, flush=True)
+        for sig in added_loop_sigs:
+            try:
+                loop.remove_signal_handler(sig)
+            except (NotImplementedError, RuntimeError, ValueError, OSError) as exc:
+                print(
+                    f"[feeder warn] remove_signal_handler({sig}) failed: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        for sig, prev_handler in prev_sig_handlers.items():
+            if prev_handler is None:
+                continue
+            try:
+                signal.signal(sig, prev_handler)
+            except (ValueError, OSError) as exc:
+                print(
+                    f"[feeder warn] restore signal({sig}) failed: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
     return 0
 
@@ -1661,8 +1741,12 @@ def main() -> int:
             try:
                 devnull = open(os.devnull, "w", encoding="utf-8")
                 sys.stdout = devnull
-            except OSError:
-                pass
+            except OSError as exc:
+                print(
+                    f"[feeder warn] failed redirecting broken stdout to devnull: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":

@@ -36,14 +36,10 @@ function prepCanvas(canvas) {
   return { ctx, w, h };
 }
 function fmtChartPx(v) {
-  const n = Number(v);
-  if (!isFinite(n)) return "-";
-  const a = Math.abs(n);
-  if (a >= 1000) return n.toFixed(2);
-  if (a >= 10) return n.toFixed(3);
-  if (a >= 1) return n.toFixed(4);
-  if (a >= 0.05) return n.toFixed(5);
-  return n.toFixed(6);
+  if (typeof fmtPx === "function") return fmtPx(v);
+  if (v == null || !isFinite(Number(v))) return "-";
+  const n = Number(v), a = Math.abs(n);
+  return n.toFixed(a >= 1000 ? 2 : a >= 10 ? 3 : a >= 1 ? 4 : a >= 0.05 ? 5 : 6);
 }
 function fmtChartTs(ms) {
   if (!ms || !isFinite(ms)) return "-";

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -202,27 +203,41 @@ def write_manual_command_atomic(
     vault_dir: Optional[Path],
     command: dict[str, Any],
 ) -> Path:
-    """Atomically writes <cmd_id>.json via .tmp + fsync + os.replace outside vault_dir."""
+    """Atomically writes <cmd_id>.json via mkstemp + fsync + os.replace outside vault_dir."""
     if vault_dir is not None and _is_inside_dir(cmd_dir, vault_dir):
         raise ManualCmdError(400, "unsafe_cmd_dir", "manual_cmd_dir must not reside inside vault_dir")
-    cmd_dir.mkdir(parents=True, exist_ok=True)
     cmd_id = str(command["cmd_id"])
     final_path = cmd_dir / f"{cmd_id}.json"
-    tmp_path = cmd_dir / f"{cmd_id}.json.tmp"
     encoded = (json.dumps(command, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
     try:
-        with open(tmp_path, "wb") as fh:
+        cmd_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{cmd_id}_", suffix=".tmp", dir=str(cmd_dir))
+    except OSError as exc:
+        raise ManualCmdError(500, "queue_write_failed", f"failed creating command temp file: {exc}") from exc
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            fh = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with fh:
             fh.write(encoded)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_path, final_path)
-    except OSError as exc:
-        try:
-            if tmp_path.exists():
-                tmp_path.unlink()
-        except OSError:
-            pass
-        raise ManualCmdError(500, "queue_write_failed", f"failed writing command file: {exc}") from exc
+        for attempt in range(4):
+            try:
+                os.replace(tmp_path, final_path)
+                break
+            except PermissionError:
+                if attempt >= 3:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
+    except BaseException as exc:
+        tmp_path.unlink(missing_ok=True)
+        if isinstance(exc, OSError):
+            raise ManualCmdError(500, "queue_write_failed", f"failed writing command file: {exc}") from exc
+        raise
     return final_path
 
 

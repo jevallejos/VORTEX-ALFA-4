@@ -1,6 +1,7 @@
 """BG-01 [1T], BG-04, and BG-06 post-TP 60s telemetry accumulators and audit formatters."""
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from .vault_records import _i, _opt_f, _opt_i
@@ -35,7 +36,7 @@ def _is_hit_up(val: Any) -> bool:
     if isinstance(val, bool):
         return val
     if isinstance(val, (int, float)):
-        return val > 0
+        return math.isfinite(val) and val > 0
     s = str(val or "").strip().lower()
     return s in ("up", "hit_up", "hitup", "true", "1", "yes") or s.startswith("plus")
 
@@ -44,7 +45,7 @@ def _is_truthy_stop10(val: Any) -> bool:
     if isinstance(val, bool):
         return val
     if isinstance(val, (int, float)):
-        return val > 0
+        return math.isfinite(val) and val > 0
     return str(val or "").strip().lower() in _STOP10_TRUE
 
 
@@ -212,9 +213,9 @@ def _fmt_bg01_row(label: str, d: dict[str, Any]) -> str:
     sp = bg6.get("stop10_hit_spread_bps_avg")
     l5 = bg6.get("stop10_hit_same_l5_e8_avg")
     eq = bg6.get("exit_queue_wait_ms_avg")
-    sp_s = f"{sp:.2f}bp" if sp is not None else "-"
-    l5_s = f"{int(round(l5))}" if l5 is not None else "-"
-    eq_s = f"{eq:.1f}ms" if eq is not None else "-"
+    sp_s = f"{sp:.2f}bp" if (sp is not None and math.isfinite(sp)) else "-"
+    l5_s = f"{int(round(l5))}" if (l5 is not None and math.isfinite(l5)) else "-"
+    eq_s = f"{eq:.1f}ms" if (eq is not None and math.isfinite(eq)) else "-"
     return (
         f"BG01_1T[{label}]: n={d.get('total', 0)} "
         f"run_10_20(+B={r10.get('plus_b', 0)}/{r10.get('plus_b_pct', 0.0):.1f}%,"

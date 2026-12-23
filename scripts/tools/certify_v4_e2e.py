@@ -179,8 +179,9 @@ def _wait_web_ready(proc: subprocess.Popen[str], base_url: str, timeout_s: float
             code, _, body = _http_get(base_url, "/health", timeout=1.5)
             if code == 200 and json.loads(body).get("ok") is True:
                 return
-        except Exception:
-            pass
+        except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+            time.sleep(0.1)
+            continue
         time.sleep(0.1)
     raise TimeoutError(f"Web Observatory did not become ready at {base_url} within {timeout_s}s")
 
@@ -222,10 +223,11 @@ def _process_rss_mib(proc: subprocess.Popen[Any]) -> float:
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
         k32.CloseHandle.restype = wintypes.BOOL
 
-        get_mem = getattr(k32, "K32GetProcessMemoryInfo", None)
-        if get_mem is None:
-            psapi = ctypes.WinDLL("psapi", use_last_error=True)
-            get_mem = psapi.GetProcessMemoryInfo
+        get_mem = (
+            k32.K32GetProcessMemoryInfo
+            if hasattr(k32, "K32GetProcessMemoryInfo")
+            else ctypes.WinDLL("psapi", use_last_error=True).GetProcessMemoryInfo
+        )
         get_mem.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessMemoryCounters), wintypes.DWORD]
         get_mem.restype = wintypes.BOOL
 

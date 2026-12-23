@@ -228,7 +228,7 @@ def compute_cycle_totals(portfolios: list[dict[str, Any]], raw_totals: Any = Non
             try:
                 by_arm[str(k)] = max(0, int(v or 0))
             except (TypeError, ValueError):
-                pass
+                continue
     elif portfolios:
         for p in portfolios:
             arm = str(p.get("arm") or "")
@@ -236,7 +236,7 @@ def compute_cycle_totals(portfolios: list[dict[str, Any]], raw_totals: Any = Non
                 try:
                     by_arm[arm] = by_arm.get(arm, 0) + max(0, int(p.get("cycles_completed") or 0))
                 except (TypeError, ValueError):
-                    pass
+                    continue
     by_group = {"M3": 0, "M5": 0, "M4": 0}
     for arm, cnt in by_arm.items():
         if arm.startswith("M3"):

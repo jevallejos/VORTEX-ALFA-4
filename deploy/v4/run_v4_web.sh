@@ -13,6 +13,16 @@ SUMMARY_JSON="${VORTEX_SUMMARY_JSON:-data_local/v4_168h_summary.json}"
 EVENTS_JSONL="${VORTEX_EVENTS_JSONL:-}"
 TRADES_JSONL="${VORTEX_TRADES_JSONL:-}"
 
+case "$PORT" in
+    ''|*[!0-9]*)
+        echo "[run_v4_web] ERROR: VORTEX_WEB_PORT must be a positive integer in 1..65535, got '${PORT}'" >&2
+        exit 2
+        ;;
+esac
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo "[run_v4_web] ERROR: VORTEX_WEB_PORT must be in 1..65535, got '${PORT}'" >&2
+    exit 2
+fi
 if [ ! -f "$SCRIPT" ]; then
     echo "[run_v4_web] ERROR: web observatory script not found: $SCRIPT" >&2
     exit 1
@@ -47,7 +57,7 @@ esac
 case "$HELP_OUT" in
     *--manual-cmd-dir*)
         if [ -n "$MANUAL_CMD_DIR" ]; then
-            mkdir -p "$MANUAL_CMD_DIR"
+            if [ ! -d "$MANUAL_CMD_DIR" ]; then mkdir -p "$MANUAL_CMD_DIR"; fi
             ARGS+=(--manual-cmd-dir "$MANUAL_CMD_DIR")
         fi
         ;;

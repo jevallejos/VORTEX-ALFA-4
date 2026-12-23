@@ -10,6 +10,7 @@ Group=ubuntu
 WorkingDirectory=/home/ubuntu/vortex-alfa-4
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment="MALLOC_ARENA_MAX=2"
 EnvironmentFile=/home/ubuntu/vortex-alfa-4/.env
 ExecStart=/usr/bin/python3 -u -B scripts/vortex_alfa4_telegram.py --vault-dir data_local/vault_v4_168h --tiers Tier200 --tp-tier Tier200 --heartbeat-secs 0 --include-tp-arm M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4,M4Manual --state-file data_local/v4_tg_state.json
 Nice=15

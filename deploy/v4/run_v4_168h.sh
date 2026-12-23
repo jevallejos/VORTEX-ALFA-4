@@ -18,6 +18,10 @@ BIN="${VORTEX_BIN:-./target/release/vortex-alfa}"
 FEEDER="${VORTEX_FEEDER:-scripts/live_feeder_bybit.py}"
 PY="${VORTEX_PYTHON:-python3}"
 
+if [[ ! "$MAX_SECS" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "[run_v4_168h] ERROR: VORTEX_MAX_SECS must be a non-negative finite number, got '${MAX_SECS}'" >&2
+    exit 2
+fi
 if [ ! -x "$BIN" ]; then
     echo "[run_v4_168h] ERROR: engine binary missing or not executable: $BIN" >&2
     exit 1
@@ -98,7 +102,7 @@ ENGINE_ARGS=(
 if [ -n "$LIVE_MATRIX_PATH" ]; then
     LIVE_MATRIX_DIR="$(dirname "$LIVE_MATRIX_PATH")"
     mkdir -p "$LIVE_MATRIX_DIR"
-    chmod 755 "$LIVE_MATRIX_DIR"
+    if [ "$LIVE_MATRIX_DIR" != "/dev/shm" ]; then chmod 755 "$LIVE_MATRIX_DIR"; fi
     ENGINE_ARGS+=(--live-matrix-path "$LIVE_MATRIX_PATH" --live-matrix-secs "$LIVE_MATRIX_SECS")
 fi
 if [ "$POST_CLOSE_TELEMETRY" = "0" ]; then

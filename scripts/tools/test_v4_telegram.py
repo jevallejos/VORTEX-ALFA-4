@@ -1532,7 +1532,7 @@ class TestV4Telegram(unittest.TestCase):
             for forbidden in ("M3Ref", "Tier100", "SUIUSDT", "LTCUSDT", "LINKUSDT", "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal"):
                 self.assertNotIn(forbidden, joined)
 
-    def test_heartbeat_and_eof_summary_opt_in_6_arms_dm3_dm5_dm4(self) -> None:
+    def test_heartbeat_and_eof_summary_opt_in_14_arms_dm3_dm5_dm4(self) -> None:
         with tempfile.TemporaryDirectory(prefix="v43_tg_hb_") as tmp:
             vdir = Path(tmp) / "vault"
             _init_vault_dirs(vdir)

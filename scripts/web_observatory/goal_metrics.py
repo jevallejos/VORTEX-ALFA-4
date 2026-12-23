@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 from typing import Any
 
 from . import ARM_META, E8_F, GOAL_START_USD, GOAL_TARGET_USD, V4_ARMS, norm_tier_or_empty
 from .vault_history import synth_arm_meta
+from .vault_io import _f, _i, _opt_f
 
 
 def fmt_utc(ts_ns: int) -> str:
@@ -28,9 +30,11 @@ def _pick_keep_indices(n: int, peak_idx: int, hit_idx: int | None, max_points: i
     if max_points < 4:
         return sorted(list(dict.fromkeys(mandatory))[:max_points])
     keep = set(mandatory)
+    need = max_points - len(keep)
+    if need <= 0:
+        return sorted(keep)
     grid = [round(k * (n - 1) / (max_points - 1)) for k in range(max_points)]
     candidates = [idx for idx in dict.fromkeys(grid) if idx not in keep]
-    need = max_points - len(keep)
     extra = [candidates[int(j * len(candidates) / need)] for j in range(need)] if len(candidates) > need else candidates
     keep.update(extra)
     return sorted(keep)
@@ -44,24 +48,24 @@ def compress_compact_series(points: list[tuple[int, float]], max_points: int = 3
         return list(points)
     pts = sorted(points, key=lambda p: p[0])
     n = len(pts)
-    peak_idx = max(range(n), key=lambda i: pts[i][1])
-    hit_idx = next((i for i, p in enumerate(pts) if p[1] >= GOAL_TARGET_USD), None)
+    peak_idx = max(range(n), key=lambda i: pts[i][1] if math.isfinite(pts[i][1]) else float("-inf"))
+    hit_idx = next((i for i, p in enumerate(pts) if math.isfinite(p[1]) and p[1] >= GOAL_TARGET_USD), None)
     return [pts[i] for i in _pick_keep_indices(n, peak_idx, hit_idx, max_points)]
 
 
 def tier100_compact_from_tier(ts_ns: int, tr: dict[str, Any]) -> tuple[int, float]:
     """Return compact (ts_s, e_mtm_usd) from a regime_1m tier or snapshot dict without double-counting."""
-    op_w = int(tr.get("wallet_e8") or 0)
-    upnl = int(tr["upnl_e8"]) if tr.get("upnl_e8") is not None else int(tr.get("unrealized_pnl_e8") or 0)
-    mr_e8 = int(tr.get("manual_reserve_e8") or 0)
+    op_w = _i(tr.get("wallet_e8"))
+    upnl = _i(tr["upnl_e8"]) if tr.get("upnl_e8") is not None else _i(tr.get("unrealized_pnl_e8"))
+    mr_e8 = _i(tr.get("manual_reserve_e8"))
     cf = tr.get("cycle_flush") if isinstance(tr.get("cycle_flush"), dict) else {}
     vl_raw = cf.get("vault_locked_e8") if cf.get("vault_locked_e8") is not None else tr.get("vault_locked_e8")
-    if vl_raw is not None and (int(vl_raw) > 0 or tr.get("equity_mtm_e8") is None):
-        vl = int(vl_raw)
+    if vl_raw is not None and (_i(vl_raw) > 0 or tr.get("equity_mtm_e8") is None):
+        vl = _i(vl_raw)
     else:
-        vl = max(0, int(tr.get("equity_mtm_e8") or 0) - op_w - upnl - mr_e8)
+        vl = max(0, _i(tr.get("equity_mtm_e8")) - op_w - upnl - mr_e8)
     e_tot = op_w + upnl + vl + mr_e8
-    return (ts_ns // 1_000_000_000, round(e_tot / E8_F, 4))
+    return (_i(ts_ns) // 1_000_000_000, round(e_tot / E8_F, 4))
 
 
 def _stream_tier100_compact(path: Path) -> list[tuple[int, float]]:
@@ -81,7 +85,7 @@ def _stream_tier100_compact(path: Path) -> list[tuple[int, float]]:
                     continue
                 if not isinstance(obj, dict):
                     continue
-                ts_ns = int(obj.get("ts_ns") or 0)
+                ts_ns = _i(obj.get("ts_ns"))
                 for tr in obj.get("tiers") or ():
                     if isinstance(tr, dict) and norm_tier_or_empty(tr.get("tier")) == "Tier100":
                         pt = tier100_compact_from_tier(ts_ns, tr)
@@ -102,14 +106,16 @@ def _normalize_compact_points(raw_items: list[Any]) -> list[tuple[int, float]]:
     by_ts: dict[int, float] = {}
     for item in raw_items:
         if isinstance(item, (tuple, list)) and len(item) >= 2:
-            ts_s = int(item[0] or 0)
-            by_ts[ts_s] = round(float(item[1]), 4)
+            ts_s = _i(item[0])
+            if (val_f := _opt_f(item[1])) is not None:
+                by_ts[ts_s] = round(val_f, 4)
         elif isinstance(item, dict):
             if "e_mtm_usd" in item:
-                ts_s = int(item["ts_s"]) if item.get("ts_s") is not None else int(item.get("ts_ns") or 0) // 1_000_000_000
-                by_ts[ts_s] = round(float(item["e_mtm_usd"]), 4)
+                ts_s = _i(item["ts_s"]) if item.get("ts_s") is not None else _i(item.get("ts_ns")) // 1_000_000_000
+                if (val_f := _opt_f(item["e_mtm_usd"])) is not None:
+                    by_ts[ts_s] = round(val_f, 4)
             else:
-                ts_ns = int(item.get("ts_ns") or 0)
+                ts_ns = _i(item.get("ts_ns"))
                 for tr in item.get("tiers") or ():
                     if isinstance(tr, dict) and norm_tier_or_empty(tr.get("tier")) == "Tier100":
                         ts_s, val = tier100_compact_from_tier(ts_ns, tr)
@@ -119,15 +125,15 @@ def _normalize_compact_points(raw_items: list[Any]) -> list[tuple[int, float]]:
 
 
 def _live_tier100_metrics(live: dict[str, Any]) -> tuple[int, float, float, float, float]:
-    ts_s = int(live.get("ts_ns") or 0) // 1_000_000_000
-    op_w = int(live["op_wallet_e8"]) / E8_F if "op_wallet_e8" in live else float(live.get("op_wallet_usd") or live.get("wallet_usd") or 0.0)
-    upnl = int(live["upnl_e8"]) / E8_F if "upnl_e8" in live else float(live.get("upnl_usd") or 0.0)
-    vl = int(live["vault_locked_e8"]) / E8_F if "vault_locked_e8" in live else float(live.get("vault_locked_usd") or 0.0)
-    mr = int(live["manual_reserve_e8"]) / E8_F if "manual_reserve_e8" in live else float(live.get("manual_reserve_usd") or 0.0)
+    ts_s = _i(live.get("ts_ns")) // 1_000_000_000
+    op_w = _i(live["op_wallet_e8"]) / E8_F if "op_wallet_e8" in live else _f(live.get("op_wallet_usd") if live.get("op_wallet_usd") is not None else live.get("wallet_usd"))
+    upnl = _i(live["upnl_e8"]) / E8_F if "upnl_e8" in live else _f(live.get("upnl_usd"))
+    vl = _i(live["vault_locked_e8"]) / E8_F if "vault_locked_e8" in live else _f(live.get("vault_locked_usd"))
+    mr = _i(live["manual_reserve_e8"]) / E8_F if "manual_reserve_e8" in live else _f(live.get("manual_reserve_usd"))
     if "e_total_mtm_e8" in live:
-        e_tot = int(live["e_total_mtm_e8"]) / E8_F
+        e_tot = _i(live["e_total_mtm_e8"]) / E8_F
     elif "e_total_mtm_usd" in live:
-        e_tot = float(live["e_total_mtm_usd"])
+        e_tot = _f(live["e_total_mtm_usd"], op_w + upnl + vl + mr)
     else:
         e_tot = op_w + upnl + vl + mr
     return (ts_s, round(e_tot, 4), round(op_w, 4), round(upnl, 4), round(vl, 4))
@@ -187,24 +193,28 @@ def compute_goal_100_to_150(
             for t, v in comp_pts
         ]
         peak_usd = max([v for _, v in pts] + [cur_usd])
+        if not math.isfinite(peak_usd):
+            peak_usd = cur_usd
         first_hit_ts = next((t for t, v in pts if t > 0 and v >= GOAL_TARGET_USD), None)
         first_hit_utc = _fmt_utc_s(first_hit_ts) if first_hit_ts is not None else None
         delta_usd = cur_usd - GOAL_START_USD
-        pct_from_100 = (delta_usd / GOAL_START_USD) * 100.0
-        progress_pct = max(-100.0, min(999.0, (delta_usd / target_delta) * 100.0))
+        pct_from_100 = (delta_usd / GOAL_START_USD) * 100.0 if GOAL_START_USD > 0.0 else 0.0
+        progress_pct = max(-100.0, min(999.0, (delta_usd / target_delta) * 100.0)) if target_delta > 0.0 else 0.0
         remaining_usd = max(0.0, GOAL_TARGET_USD - cur_usd)
         hit_150 = cur_usd >= GOAL_TARGET_USD or first_hit_utc is not None
 
         eta_hours: float | None = None
         if not hit_150 and len(pts) >= 2:
             elapsed_h = (pts[-1][0] - pts[0][0]) / 3600.0
-            if elapsed_h >= 0.25 and cur_usd > GOAL_START_USD:
+            if math.isfinite(elapsed_h) and elapsed_h >= 0.25 and cur_usd > GOAL_START_USD:
                 rate_per_hour = (cur_usd - GOAL_START_USD) / elapsed_h
-                if rate_per_hour > 0.0:
-                    eta_hours = round((GOAL_TARGET_USD - cur_usd) / rate_per_hour, 2)
+                if math.isfinite(rate_per_hour) and rate_per_hour > 0.0:
+                    eta_val = (GOAL_TARGET_USD - cur_usd) / rate_per_hour
+                    if math.isfinite(eta_val):
+                        eta_hours = round(eta_val, 2)
 
         mr_live = (
-            (int(live["manual_reserve_e8"]) / E8_F if "manual_reserve_e8" in live else float(live.get("manual_reserve_usd") or 0.0))
+            (_i(live["manual_reserve_e8"]) / E8_F if "manual_reserve_e8" in live else _f(live.get("manual_reserve_usd")))
             if live is not None else 0.0
         )
         arms_out.append({

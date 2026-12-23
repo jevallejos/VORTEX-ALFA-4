@@ -11,9 +11,12 @@ from .bg01_metrics import Bg01Tracker, parse_run_10_20
 from .goal_metrics import compress_compact_series, tier100_compact_from_tier
 from .vault_records import (
     _BG01_RECENT_MAXLEN, _EVENTS_MAXLEN, _FEEDER_MAXLEN, _MARKOUTS_MAXLEN,
-    _MID_SYM_MAXLEN, _MK_KEYS, _REGIME_MAXLEN, _TRADES_MAXLEN,
+    _MAX_TRACKED_SYMBOLS, _MID_SYM_MAXLEN, _MK_KEYS, _REGIME_MAXLEN, _TRADES_MAXLEN,
     _EventRec, _FifoAccum, _JsonlTail, _RegimePoint, _TradeRec, _f, _i, _opt_f,
 )
+
+_MAX_PRUNE_BY_POS = 512
+_MAX_EVENT_COUNT_KEYS = 256
 
 
 class _ArmVaultCache:
@@ -110,7 +113,7 @@ class _ArmVaultCache:
             return
         rec = _TradeRec(row, self.arm, tier)
         self.trades.append(rec)
-        if rec.symbol and len(self.seen_symbols) < 128:
+        if rec.symbol and len(self.seen_symbols) < _MAX_TRACKED_SYMBOLS:
             self.seen_symbols.add(rec.symbol)
         self.fifo_by_tier[tier].record(rec.fill_ratio, rec.exit_reason, rec.net_bps, rec.net_usd)
         self.latest_trade_by_tier[tier] = {
@@ -130,7 +133,9 @@ class _ArmVaultCache:
         ts_ns = _i(row.get("ts_ns"))
         self.events_total += 1
         self._note_ts(ts_ns)
-        self.event_counts[(sys.intern(tier), sys.intern(et))] += 1
+        ec_key = (sys.intern(tier), sys.intern(et))
+        if ec_key in self.event_counts or len(self.event_counts) < _MAX_EVENT_COUNT_KEYS:
+            self.event_counts[ec_key] += 1
 
         if et == "global_drain_mode_changed":
             if ts_ns >= self.last_drain_ts_ns:
@@ -203,11 +208,12 @@ class _ArmVaultCache:
 
         if et == "markout_update":
             if (tid := _i(row.get("trade_id"))) > 0:
+                v0, v1, v2, v3 = (_opt_f(row.get(k)) for k in _MK_KEYS)
                 mk = (
-                    round(float(row[_MK_KEYS[0]]), 3) if row.get(_MK_KEYS[0]) is not None else None,
-                    round(float(row[_MK_KEYS[1]]), 3) if row.get(_MK_KEYS[1]) is not None else None,
-                    round(float(row[_MK_KEYS[2]]), 3) if row.get(_MK_KEYS[2]) is not None else None,
-                    round(float(row[_MK_KEYS[3]]), 3) if row.get(_MK_KEYS[3]) is not None else None,
+                    round(v0, 3) if v0 is not None else None,
+                    round(v1, 3) if v1 is not None else None,
+                    round(v2, 3) if v2 is not None else None,
+                    round(v3, 3) if v3 is not None else None,
                 )
                 self.markouts_by_tid[tid] = mk
                 self.markouts_by_tid.move_to_end(tid)
@@ -247,7 +253,12 @@ class _ArmVaultCache:
         elif et == "prune_action" and tier:
             if (idx := {"AntiStub": 0, "BreakevenDecay": 1, "Emergency": 2}.get(ev.rule or "")) is not None:
                 self.prune_counts[tier][idx] += 1
-            self.prune_by_pos[(tier, ev.symbol, ev.side)] = (ts_ns, ev.rule or "Pruned")
+            pos_key = (tier, ev.symbol, ev.side)
+            if pos_key not in self.prune_by_pos:
+                while len(self.prune_by_pos) >= _MAX_PRUNE_BY_POS:
+                    oldest_k = min(self.prune_by_pos, key=lambda k: self.prune_by_pos[k][0])
+                    del self.prune_by_pos[oldest_k]
+            self.prune_by_pos[pos_key] = (ts_ns, ev.rule or "Pruned")
 
     def ingest_regime(self, row: dict[str, Any]) -> None:
         pseq = _i(row.get("pulse_seq"))
@@ -268,10 +279,11 @@ class _ArmVaultCache:
                 if ts_ms > 0 and (sym_s := str(s_row.get("symbol") or "").upper()):
                     sym_i = sys.intern(sym_s)
                     dq = self.mid_history_by_sym.get(sym_i)
-                    if dq is None:
+                    if dq is None and len(self.mid_history_by_sym) < _MAX_TRACKED_SYMBOLS:
                         dq = deque(maxlen=_MID_SYM_MAXLEN)
                         self.mid_history_by_sym[sym_i] = dq
-                    dq.append((ts_ms, m_e8 / E8_F))
+                    if dq is not None:
+                        dq.append((ts_ms, m_e8 / E8_F))
         self.mid_e8_present_total += mid_present
         self.mid_e8_slots_total += sym_cnt
         self.regime_history.append(_RegimePoint(pseq, ts_ns // 1_000_000_000, btc_u, mid_present, sym_cnt))

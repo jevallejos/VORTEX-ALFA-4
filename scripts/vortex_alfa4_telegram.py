@@ -40,7 +40,11 @@ TARGET_300_E8 = 300 * SCALE_E8
 TIER100_W0_E8 = 100 * SCALE_E8
 TARGET_150_E8 = 150 * SCALE_E8
 MAX_TELEGRAM_CHARS = 4096
-MAX_SEEN_CRITICAL_KEYS = 8192
+MAX_SEEN_CRITICAL_KEYS = 4096
+MAX_RECENT_PRUNE_EMG = 512
+MAX_TRACKED_FILES = 256
+MAX_HIT_300_ARMS = 64
+MAX_MANUAL_ACKS_PER_POLL = 2048
 MAX_JSONL_LINE_BYTES = 16 * 1024 * 1024
 PRUNE_EMG_DEDUP_WINDOW_NS = 15_000_000_000
 NORMAL_TRADE_EXIT_REASONS: frozenset[str] = frozenset({"TakeProfitSv", "BreakevenDecay"})
@@ -198,12 +202,13 @@ _SECRET_URL_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]{8,}")
 
 def _ensure_utf8_stdio() -> None:
     for stream in (sys.stdout, sys.stderr):
-        reconf = getattr(stream, "reconfigure", None)
-        if callable(reconf):
-            try:
-                reconf(encoding="utf-8", errors="replace")
-            except (OSError, ValueError):
-                pass
+        reconf = stream.reconfigure if hasattr(stream, "reconfigure") else None
+        if not callable(reconf):
+            continue
+        try:
+            reconf(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            continue
 
 
 def _i(val: Any, default: int = 0) -> int:
@@ -463,6 +468,42 @@ def compute_portfolio_mtm_e8(
     return op_wallet_e8, upnl_e8, vault_locked_e8, e_total_mtm_e8
 
 
+_CANONICAL_TRACKED_KEYS: frozenset[str] = frozenset(
+    f"{vdir}/{fn}"
+    for _, vdir, _, _, _ in V4_ARMS
+    for fn in ("events.jsonl", "trades.jsonl", "regime_1m.jsonl")
+)
+
+
+def _bounded_file_map(mapping: dict[str, int], max_items: int) -> dict[str, int]:
+    """Bound tracked file state to max_items, keeping canonical V4_ARMS vault keys first."""
+    if max_items <= 0:
+        return {}
+    if len(mapping) <= max_items:
+        return dict(mapping)
+    out: dict[str, int] = {}
+    extras: list[tuple[str, int]] = []
+    for k, v in mapping.items():
+        if k in _CANONICAL_TRACKED_KEYS:
+            if len(out) < max_items:
+                out[k] = v
+        else:
+            extras.append((k, v))
+    rem = max_items - len(out)
+    if rem > 0 and extras:
+        for k, v in extras[-rem:]:
+            out[k] = v
+    return out
+
+
+def _prune_oldest_ts(mapping: dict[str, int], max_items: int) -> None:
+    """Evict oldest timestamp entries in-place until len(mapping) <= max_items."""
+    excess = len(mapping) - max(0, max_items)
+    if excess > 0:
+        for old_k, _ in sorted(mapping.items(), key=lambda kv: kv[1])[:excess]:
+            mapping.pop(old_k, None)
+
+
 @dataclass
 class NotifierState:
     """Atomic persistent cursor and anti-duplicate registry."""
@@ -476,11 +517,19 @@ class NotifierState:
     last_heartbeat_ts: float = 0.0
     eof_run_id: str = ""
     _seen_set: set[str] = field(default_factory=set, init=False, repr=False)
+    _dirty: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.seen_critical_keys = list(dict.fromkeys(self.seen_critical_keys))[-MAX_SEEN_CRITICAL_KEYS:]
         self._seen_set = set(self.seen_critical_keys)
-        self.hit_300_arms = list(dict.fromkeys(self.hit_300_arms))
+        _prune_oldest_ts(self.recent_prune_emg_ts, MAX_RECENT_PRUNE_EMG)
+        self.hit_300_arms = list(dict.fromkeys(self.hit_300_arms))[-MAX_HIT_300_ARMS:]
+        self.file_offsets = _bounded_file_map(self.file_offsets, MAX_TRACKED_FILES)
+        self.file_inodes = _bounded_file_map(self.file_inodes, MAX_TRACKED_FILES)
+
+    @property
+    def dirty(self) -> bool:
+        return self._dirty
 
     def has_key(self, key: str) -> bool:
         return key in self._seen_set
@@ -493,10 +542,10 @@ class NotifierState:
         if len(self.seen_critical_keys) > MAX_SEEN_CRITICAL_KEYS:
             drop = len(self.seen_critical_keys) - MAX_SEEN_CRITICAL_KEYS
             removed = self.seen_critical_keys[:drop]
-            self.seen_critical_keys = self.seen_critical_keys[drop:]
+            del self.seen_critical_keys[:drop]
             for k in removed:
-                if k not in self.seen_critical_keys:
-                    self._seen_set.discard(k)
+                self._seen_set.discard(k)
+        self._dirty = True
 
     def is_recent_prune_emg(self, key: str, ts_ns: int) -> bool:
         prev = self.recent_prune_emg_ts.get(key)
@@ -508,10 +557,26 @@ class NotifierState:
 
     def note_prune_emg(self, key: str, ts_ns: int) -> None:
         self.recent_prune_emg_ts[key] = ts_ns
-        if len(self.recent_prune_emg_ts) > 512:
-            oldest = sorted(self.recent_prune_emg_ts.items(), key=lambda kv: kv[1])[:128]
-            for k, _ in oldest:
-                self.recent_prune_emg_ts.pop(k, None)
+        if len(self.recent_prune_emg_ts) > MAX_RECENT_PRUNE_EMG:
+            _prune_oldest_ts(self.recent_prune_emg_ts, MAX_RECENT_PRUNE_EMG)
+        self._dirty = True
+
+    def _set_tracked_int(self, mapping: dict[str, int], key: str, val: int) -> None:
+        norm_val = max(0, int(val))
+        if mapping.get(key) == norm_val:
+            return
+        mapping[key] = norm_val
+        if len(mapping) > MAX_TRACKED_FILES:
+            bounded = _bounded_file_map(mapping, MAX_TRACKED_FILES)
+            mapping.clear()
+            mapping.update(bounded)
+        self._dirty = True
+
+    def set_file_offset(self, key: str, offset: int) -> None:
+        self._set_tracked_int(self.file_offsets, key, offset)
+
+    def set_file_inode(self, key: str, ino: int) -> None:
+        self._set_tracked_int(self.file_inodes, key, ino)
 
     def has_hit_300(self, arm: str) -> bool:
         return arm in self.hit_300_arms
@@ -519,6 +584,9 @@ class NotifierState:
     def mark_hit_300(self, arm: str) -> None:
         if arm and arm not in self.hit_300_arms:
             self.hit_300_arms.append(arm)
+            if len(self.hit_300_arms) > MAX_HIT_300_ARMS:
+                del self.hit_300_arms[: len(self.hit_300_arms) - MAX_HIT_300_ARMS]
+            self._dirty = True
 
     @classmethod
     def load(cls, path: Path) -> NotifierState:
@@ -543,14 +611,16 @@ class NotifierState:
 
     def save_atomic(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        bounded_prune = dict(self.recent_prune_emg_ts)
+        _prune_oldest_ts(bounded_prune, MAX_RECENT_PRUNE_EMG)
         payload = json.dumps(
             {
                 "version": 4,
-                "file_offsets": self.file_offsets,
-                "file_inodes": self.file_inodes,
+                "file_offsets": _bounded_file_map(self.file_offsets, MAX_TRACKED_FILES),
+                "file_inodes": _bounded_file_map(self.file_inodes, MAX_TRACKED_FILES),
                 "seen_critical_keys": self.seen_critical_keys[-MAX_SEEN_CRITICAL_KEYS:],
-                "recent_prune_emg_ts": self.recent_prune_emg_ts,
-                "hit_300_arms": list(dict.fromkeys(self.hit_300_arms)),
+                "recent_prune_emg_ts": bounded_prune,
+                "hit_300_arms": list(dict.fromkeys(self.hit_300_arms))[-MAX_HIT_300_ARMS:],
                 "last_heartbeat_ts": self.last_heartbeat_ts,
                 "eof_run_id": self.eof_run_id,
             },
@@ -559,22 +629,30 @@ class NotifierState:
         )
         fd, tmp_name = tempfile.mkstemp(prefix=".v4_tg_state_", dir=str(path.parent))
         tmp_path = Path(tmp_name)
+        fd_owned = True
         try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
+            fd_owned = False
+            with fh:
                 fh.write(payload + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
             for attempt in range(5):
                 try:
                     os.replace(tmp_path, path)
+                    self._dirty = False
                     return
                 except PermissionError:
                     if attempt == 4:
                         raise
                     time.sleep(0.01 * (attempt + 1))
-        except OSError:
-            if tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
+        except BaseException:
+            if fd_owned:
+                try:
+                    os.close(fd)
+                except OSError as close_exc:
+                    sys.stderr.write(f"[v4-tg] WARN: failed closing temp fd: {close_exc}\n")
+            tmp_path.unlink(missing_ok=True)
             raise
 
 
@@ -657,28 +735,27 @@ class TelegramSender:
             )
             try:
                 with self.urlopen_fn(req, timeout=self.timeout_secs) as resp:
-                    status = int(getattr(resp, "status", 200) or 200)
+                    status = int((resp.status if hasattr(resp, "status") else 200) or 200)
                     raw_resp = resp.read().decode("utf-8", errors="replace")
                 self._last_sent_mono = self.clock_fn()
                 if 200 <= status < 300:
                     try:
                         parsed = json.loads(raw_resp)
-                        if isinstance(parsed, dict) and parsed.get("ok") is False:
-                            desc = redact_secrets(str(parsed.get("description") or "ok=false"), self.token, self.chat_id)
-                            sys.stderr.write(f"[v4-tg] WARN: Telegram API rejected message: {desc}\n")
-                            return False
                     except ValueError:
-                        pass
+                        parsed = None
+                    if isinstance(parsed, dict) and parsed.get("ok") is False:
+                        desc = redact_secrets(str(parsed.get("description") or "ok=false"), self.token, self.chat_id)
+                        sys.stderr.write(f"[v4-tg] WARN: Telegram API rejected message: {desc}\n")
+                        return False
                     self.sent_count += 1
                     return True
                 sys.stderr.write(f"[v4-tg] WARN: unexpected HTTP {status} from Telegram API\n")
             except urllib.error.HTTPError as exc:
                 self._last_sent_mono = self.clock_fn()
-                err_body = ""
                 try:
                     err_body = exc.read().decode("utf-8", errors="replace")
                 except OSError:
-                    pass
+                    err_body = ""
                 safe_err = redact_secrets(err_body or str(exc), self.token, self.chat_id)
                 if exc.code == 429:
                     retry_after = 2.0
@@ -1288,12 +1365,14 @@ def _iter_new_jsonl_rows(
     except OSError:
         return
 
-    ino = _i(getattr(st, "st_ino", 0), 0)
+    ino = _i(st.st_ino, 0)
     prev_ino = state.file_inodes.get(key, 0)
     offset = state.file_offsets.get(key, 0)
     if st.st_size < offset or (ino > 0 and prev_ino > 0 and ino != prev_ino):
         offset = 0
-    state.file_inodes[key] = ino
+        if key in state.file_offsets and state.file_offsets[key] != 0:
+            state.set_file_offset(key, 0)
+    state.set_file_inode(key, ino)
     if st.st_size == offset:
         return
 
@@ -1363,6 +1442,16 @@ def _lookup_manual_ack(
     return None
 
 
+def _record_manual_ack(
+    manual_acks: dict[tuple[str, Any], tuple[int, int]],
+    ack_key: tuple[str, Any],
+    pair: tuple[int, int],
+) -> None:
+    if ack_key not in manual_acks and len(manual_acks) >= MAX_MANUAL_ACKS_PER_POLL:
+        manual_acks.pop(next(iter(manual_acks)))
+    manual_acks[ack_key] = pair
+
+
 def _process_event_row(
     arm: str,
     row: dict[str, Any],
@@ -1389,11 +1478,11 @@ def _process_event_row(
             pair = (_i(row.get("reserve_reimbursed_e8")), _i(row.get("manual_reserve_after_e8")))
             tid = _i(row.get("trade_id"), 0)
             if tid > 0:
-                manual_acks[(tier, f"tid:{tid}")] = pair
+                _record_manual_ack(manual_acks, (tier, f"tid:{tid}"), pair)
             sym = str(row.get("symbol") or "").upper()
             side = str(row.get("side") or "")
             if sym:
-                manual_acks[(tier, f"pos:{sym}:{side}")] = pair
+                _record_manual_ack(manual_acks, (tier, f"pos:{sym}:{side}"), pair)
         return True
 
     if et == "cycle_flush":
@@ -1699,7 +1788,7 @@ def poll_once(
             for end_off, row in ev_rows:
                 if row and not _process_event_row(arm, row, t_filter, state, sender, tag, portfolio_index=portfolio_index, manual_acks=manual_acks):
                     break
-                state.file_offsets[ev_key] = end_off
+                state.set_file_offset(ev_key, end_off)
 
         tr_key = f"{vdir}/trades.jsonl"
         with closing(_iter_new_jsonl_rows(vp / "trades.jsonl", tr_key, state)) as tr_rows:
@@ -1718,7 +1807,7 @@ def poll_once(
                     events_path=vp / "events.jsonl",
                 ):
                     break
-                state.file_offsets[tr_key] = end_off
+                state.set_file_offset(tr_key, end_off)
 
         reg_key = f"{vdir}/regime_1m.jsonl"
         with closing(_iter_new_jsonl_rows(vp / "regime_1m.jsonl", reg_key, state)) as reg_rows:
@@ -1736,7 +1825,7 @@ def poll_once(
                             break
                     if not ok:
                         break
-                state.file_offsets[reg_key] = end_off
+                state.set_file_offset(reg_key, end_off)
 
     # 2. Tier200 $200 -> $300 check on latest_state.json
     if latest is not None:
@@ -1794,7 +1883,9 @@ def poll_once(
             title = f"🏁 RESUMEN FINAL EOF ({cls} | {dims} | Run: {eof_run_id} | Ev: {ev_tot:,} | M_cum={m_cum} | drift_e8={drift})"
             eof_msg = format_comparative_table(title, eof_snaps, reg_by_key, sum_tr_by_key, t_filter, tag)
             if eof_msg is not None and sender.send(eof_msg):
-                state.eof_run_id = eof_run_id
+                if state.eof_run_id != eof_run_id:
+                    state.eof_run_id = eof_run_id
+                    state._dirty = True
 
     # 4. Optional periodic comparative heartbeat (disabled by default when heartbeat_secs <= 0)
     is_finished = bool(
@@ -1816,7 +1907,9 @@ def poll_once(
                 tag,
             )
             if hb_msg is not None and sender.send(hb_msg):
-                state.last_heartbeat_ts = now
+                if state.last_heartbeat_ts != now:
+                    state.last_heartbeat_ts = now
+                    state._dirty = True
 
     return sender.sent_count - before_sent
 
@@ -2288,12 +2381,14 @@ def main(argv: list[str] | None = None) -> int:
         nonlocal stop_requested
         stop_requested = True
 
-    for sig in (signal.SIGINT, getattr(signal, "SIGTERM", None)):
-        if sig is not None:
-            try:
-                signal.signal(sig, _handle_sig)
-            except (OSError, ValueError):
-                pass
+    sigs: list[signal.Signals] = [signal.SIGINT]
+    if hasattr(signal, "SIGTERM"):
+        sigs.append(signal.SIGTERM)
+    for sig in sigs:
+        try:
+            signal.signal(sig, _handle_sig)
+        except (OSError, ValueError):
+            continue
 
     while True:
         poll_once(
@@ -2307,7 +2402,8 @@ def main(argv: list[str] | None = None) -> int:
             tp_tier=args.tp_tier,
             emit_eof_summary=bool(args.eof_summary),
         )
-        state.save_atomic(state_path)
+        if state.dirty or not state_path.exists():
+            state.save_atomic(state_path)
         if args.once or stop_requested:
             break
         time.sleep(max(0.25, float(args.poll_secs)))

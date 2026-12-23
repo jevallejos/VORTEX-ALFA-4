@@ -18,24 +18,11 @@ from .vault_history import (
     sort_arms_canonical, synth_arm_meta, target_bps_any,
     uses_dir_drift_any, uses_storm_shield_any,
 )
+from .vault_io import _f, _i
 
 _ACTIVE_ORDER: list[str] = [a for a, *_ in V4_ARMS]
 _TIER_MAP: dict[str, tuple[str, int]] = {t: (lbl, usd) for t, lbl, usd in V4_TIERS}
 _TIER_RANK: dict[str, int] = {t: i for i, (t, _, _) in enumerate(V4_TIERS)}
-
-
-def _i(v: Any, d: int = 0) -> int:
-    try:
-        return d if v is None else int(v)
-    except (TypeError, ValueError):
-        return d
-
-
-def _f(v: Any, d: float = 0.0) -> float:
-    try:
-        return d if v is None else float(v)
-    except (TypeError, ValueError):
-        return d
 
 
 def _pick(p: dict[str, Any], cf: dict[str, Any], *keys: str) -> Any:
@@ -144,7 +131,7 @@ class LiveMatrixReader:
 
     def __init__(self, live_matrix_path: Path | None, vault_dir: Path | None = None, max_age_secs: float = 15.0) -> None:
         self.live_matrix_path, self.vault_dir = (Path(live_matrix_path) if live_matrix_path else None), (Path(vault_dir) if vault_dir else None)
-        self.max_age_secs, self._lock, self._sig, self._cached, self.parse_count = max(0.0, float(max_age_secs)), threading.Lock(), None, None, 0
+        self.max_age_secs, self._lock, self._sig, self._cached, self.parse_count = max(0.0, _f(max_age_secs, 15.0)), threading.Lock(), None, None, 0
 
     def read_normalized(self, *, manual_enabled: bool = False) -> dict[str, Any] | None:
         if self.live_matrix_path is None or (self.vault_dir is not None and (self.vault_dir / "summary_all.json").is_file()):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import heapq
 import json
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,8 @@ from typing import Any
 from . import is_forbidden_all, norm_tier_or_empty
 from .vault_history import canon_from_token, universe_any
 from .vault_records import _TradeRec, _i
+
+_MAX_STREAM_TOPK = 5000
 
 VALID_SORT_BY: frozenset[str] = frozenset({
     "ts", "symbol", "side", "fill_ratio", "gross", "fees",
@@ -165,14 +168,71 @@ def _sort_value(t: _TradeRec, sort_by: str) -> Any:
     return t.ts_ns
 
 
+class _AggState:
+    """Single-pass closed-trade summary accumulator (totals, by_reason, by_symbol)."""
+
+    __slots__ = ("total", "tot_w", "tg", "tf", "tfn", "tn", "by_rsn", "by_sym")
+
+    def __init__(self) -> None:
+        self.total = 0
+        self.tot_w = 0
+        self.tg = self.tf = self.tfn = self.tn = 0.0
+        self.by_rsn: dict[str, list[Any]] = defaultdict(lambda: [0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.by_sym: dict[str, list[Any]] = defaultdict(lambda: [0, 0, 0.0, 0.0, 0.0])
+
+    def add(self, t: _TradeRec) -> None:
+        self.total += 1
+        w = 1 if t.net_e8 > 0 else 0
+        self.tot_w += w
+        self.tg += t.gross_usd
+        self.tf += t.fees_usd
+        self.tfn += t.funding_usd
+        self.tn += t.net_usd
+        rk = self.by_rsn[t.exit_reason or "-"]
+        rk[0] += 1; rk[1] += t.gross_usd; rk[2] += t.fees_usd; rk[3] += t.net_usd; rk[4] += t.net_bps; rk[5] += t.hold_secs
+        sk = self.by_sym[t.symbol or "-"]
+        sk[0] += 1; sk[1] += w; sk[2] += t.gross_usd; sk[3] += t.fees_usd; sk[4] += t.net_usd
+
+
+class _HeapItem:
+    """Bounded min-heap wrapper evicting worst item first under desc/asc sort order."""
+
+    __slots__ = ("key", "seq", "rec", "desc")
+
+    def __init__(self, key: tuple[Any, ...], seq: int, rec: _TradeRec, desc: bool) -> None:
+        self.key = key
+        self.seq = seq
+        self.rec = rec
+        self.desc = desc
+
+    def __lt__(self, other: _HeapItem) -> bool:
+        if self.key != other.key:
+            return (self.key < other.key) if self.desc else (self.key > other.key)
+        return self.seq > other.seq
+
+
+def _push_topk(heap: list[_HeapItem], item: _HeapItem, k: int) -> None:
+    if k <= 0:
+        return
+    if len(heap) < k:
+        heapq.heappush(heap, item)
+    else:
+        heapq.heappushpop(heap, item)
+
+
 def _stream_trades_from_disk(
     disk_path: Path, canon_arm: str, canon_tier: str, legacy_filter_arm: bool,
     sym_f: str, side_f: str, rsn_f: str, pnl_f: str, stub_f: str,
-) -> tuple[list[_TradeRec], int, set[str], set[str]]:
+    sort_by_n: str, reverse: bool, off: int, k: int, *, use_topk: bool,
+) -> tuple[list[_TradeRec], int, set[str], set[str], _AggState]:
+    agg = _AggState()
     matched: list[_TradeRec] = []
+    non_none_heap: list[_HeapItem] = []
+    none_heap: list[_HeapItem] = []
     unfiltered_total = 0
     sym_set: set[str] = set()
     rsn_set: set[str] = set()
+    seq = 0
     try:
         with disk_path.open("rb") as fh:
             for raw_ln in fh:
@@ -195,10 +255,45 @@ def _stream_trades_from_disk(
                 if rsn := str(row.get("exit_reason") or ""):
                     rsn_set.add(rsn)
                 if _matches_raw(row, sym_f, side_f, rsn_f, pnl_f, stub_f):
-                    matched.append(_TradeRec(row, canon_arm, canon_tier))
+                    t = _TradeRec(row, canon_arm, canon_tier)
+                    if use_topk:
+                        agg.add(t)
+                        val = _sort_value(t, sort_by_n)
+                        if val is None:
+                            _push_topk(none_heap, _HeapItem((t.ts_ns, t.trade_id), seq, t, reverse), k)
+                        else:
+                            _push_topk(non_none_heap, _HeapItem((val, t.ts_ns, t.trade_id), seq, t, reverse), k)
+                        seq += 1
+                    else:
+                        matched.append(t)
     except OSError:
-        return [], 0, set(), set()
-    return matched, unfiltered_total, sym_set, rsn_set
+        return [], 0, set(), set(), _AggState()
+    if use_topk:
+        non_none_sorted = [it.rec for it in sorted(non_none_heap, reverse=True)]
+        need_none = max(0, k - len(non_none_sorted))
+        none_sorted = [it.rec for it in sorted(none_heap, reverse=True)[:need_none]] if need_none else []
+        return (non_none_sorted + none_sorted)[off:k], unfiltered_total, sym_set, rsn_set, agg
+    page_recs, full_agg = _sort_and_slice_full(matched, sort_by_n, reverse, off, k)
+    return page_recs, unfiltered_total, sym_set, rsn_set, full_agg
+
+
+def _sort_and_slice_full(
+    matched: list[_TradeRec], sort_by_n: str, reverse: bool, off: int, k: int,
+) -> tuple[list[_TradeRec], _AggState]:
+    agg = _AggState()
+    non_none: list[tuple[Any, _TradeRec]] = []
+    none_recs: list[_TradeRec] = []
+    for t in matched:
+        agg.add(t)
+        val = _sort_value(t, sort_by_n)
+        if val is None:
+            none_recs.append(t)
+        else:
+            non_none.append((val, t))
+    non_none.sort(key=lambda item: (item[0], item[1].ts_ns, item[1].trade_id), reverse=reverse)
+    none_recs.sort(key=lambda t: (t.ts_ns, t.trade_id), reverse=reverse)
+    ordered = [item[1] for item in non_none] + none_recs
+    return ordered[off:k], agg
 
 
 def query_arm_trades(
@@ -232,47 +327,24 @@ def query_arm_trades(
     sort_by_n = normalize_sort_by(sort_by)
     sort_dir_n = normalize_sort_dir(sort_dir)
 
+    off, lim = max(0, _i(offset)), min(max(1, _i(limit, 100)), 1000)
+    k = off + lim
+    reverse = sort_dir_n == "desc"
+
     if use_disk_stream and disk_path is not None and disk_path.is_file():
-        matched, unfiltered_total, sym_set, rsn_set = _stream_trades_from_disk(
+        page_recs, unfiltered_total, sym_set, rsn_set, agg = _stream_trades_from_disk(
             disk_path, canon_arm, canon_tier, legacy_filter_arm,
-            sym_f, side_f, rsn_f, pnl_f, stub_f,
+            sym_f, side_f, rsn_f, pnl_f, stub_f, sort_by_n, reverse, off, k,
+            use_topk=(k <= _MAX_STREAM_TOPK),
         )
     else:
         unfiltered_total = len(tier_trades_mem)
         sym_set = {t.symbol for t in tier_trades_mem if t.symbol}
         rsn_set = {t.exit_reason for t in tier_trades_mem if t.exit_reason}
         matched = [t for t in tier_trades_mem if _matches_rec(t, sym_f, side_f, rsn_f, pnl_f, stub_f)]
+        page_recs, agg = _sort_and_slice_full(matched, sort_by_n, reverse, off, k)
 
-    reverse = sort_dir_n == "desc"
-    non_none: list[tuple[Any, _TradeRec]] = []
-    none_recs: list[_TradeRec] = []
-    for t in matched:
-        val = _sort_value(t, sort_by_n)
-        if val is None:
-            none_recs.append(t)
-        else:
-            non_none.append((val, t))
-    non_none.sort(key=lambda item: (item[0], item[1].ts_ns, item[1].trade_id), reverse=reverse)
-    none_recs.sort(key=lambda t: (t.ts_ns, t.trade_id), reverse=reverse)
-    ordered = [item[1] for item in non_none] + none_recs
-
-    by_rsn = defaultdict(lambda: [0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    by_sym = defaultdict(lambda: [0, 0, 0.0, 0.0, 0.0])
-    tot_w = 0
-    tg = tf = tfn = tn = 0.0
-    for t in ordered:
-        w = 1 if t.net_e8 > 0 else 0
-        tot_w += w
-        tg += t.gross_usd
-        tf += t.fees_usd
-        tfn += t.funding_usd
-        tn += t.net_usd
-        rk = by_rsn[t.exit_reason or "-"]
-        rk[0] += 1; rk[1] += t.gross_usd; rk[2] += t.fees_usd; rk[3] += t.net_usd; rk[4] += t.net_bps; rk[5] += t.hold_secs
-        sk = by_sym[t.symbol or "-"]
-        sk[0] += 1; sk[1] += w; sk[2] += t.gross_usd; sk[3] += t.fees_usd; sk[4] += t.net_usd
-
-    off, lim, total = max(0, _i(offset)), min(max(1, _i(limit, 100)), 1000), len(ordered)
+    total = agg.total
     return {
         "arm": canon_arm, "tier": canon_tier,
         "total": total, "total_matched": total,
@@ -285,18 +357,18 @@ def query_arm_trades(
         "available_symbols": sorted(set(universe_any(canon_arm)) | sym_set),
         "available_reasons": sorted(rsn_set),
         "totals": {
-            "n": total, "wins": tot_w, "losses": total - tot_w,
-            "wr_pct": round(100.0 * tot_w / total, 1) if total else 0.0,
-            "gross_usd": round(tg, 4), "fees_usd": round(tf, 4),
-            "funding_usd": round(tfn, 4), "net_usd": round(tn, 4),
+            "n": total, "wins": agg.tot_w, "losses": total - agg.tot_w,
+            "wr_pct": round(100.0 * agg.tot_w / total, 1) if total else 0.0,
+            "gross_usd": round(agg.tg, 4), "fees_usd": round(agg.tf, 4),
+            "funding_usd": round(agg.tfn, 4), "net_usd": round(agg.tn, 4),
         },
         "by_reason": [
-            {"exit_reason": r, "n": v[0], "gross_usd": round(v[1], 4), "fees_usd": round(v[2], 4), "net_usd": round(v[3], 4), "avg_bps": round(v[4] / v[0], 2), "avg_hold_secs": round(v[5] / v[0], 1)}
-            for r, v in sorted(by_rsn.items(), key=lambda kv: kv[1][3])
+            {"exit_reason": r, "n": v[0], "gross_usd": round(v[1], 4), "fees_usd": round(v[2], 4), "net_usd": round(v[3], 4), "avg_bps": round(v[4] / v[0], 2) if v[0] else 0.0, "avg_hold_secs": round(v[5] / v[0], 1) if v[0] else 0.0}
+            for r, v in sorted(agg.by_rsn.items(), key=lambda kv: kv[1][3])
         ],
         "by_symbol": [
-            {"symbol": s, "n": v[0], "wins": v[1], "losses": v[0] - v[1], "wr_pct": round(100.0 * v[1] / v[0], 1), "gross_usd": round(v[2], 4), "fees_usd": round(v[3], 4), "net_usd": round(v[4], 4)}
-            for s, v in sorted(by_sym.items(), key=lambda kv: kv[1][4])
+            {"symbol": s, "n": v[0], "wins": v[1], "losses": v[0] - v[1], "wr_pct": round(100.0 * v[1] / v[0], 1) if v[0] else 0.0, "gross_usd": round(v[2], 4), "fees_usd": round(v[3], 4), "net_usd": round(v[4], 4)}
+            for s, v in sorted(agg.by_sym.items(), key=lambda kv: kv[1][4])
         ],
-        "items": [t.to_dict(markouts.get(t.trade_id)) for t in ordered[off: off + lim]],
+        "items": [t.to_dict(markouts.get(t.trade_id)) for t in page_recs],
     }

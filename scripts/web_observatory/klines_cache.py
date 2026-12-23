@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -50,7 +51,7 @@ def _iter_jsonl_tail(path: Path) -> Iterator[dict[str, Any]]:
                         if isinstance(obj := json.loads(s), dict):
                             yield obj
                     except ValueError:
-                        pass
+                        continue
     except OSError:
         return
 
@@ -293,7 +294,7 @@ class KlinesCache:
                     if fetched := self._fetch_bybit(sym, bybit_iv, lim):
                         self._cache_put(b_key, fetched)
                         candles, source, cached = fetched, "bybit_v5", False
-                except Exception:
+                except (urllib.error.URLError, TimeoutError, OSError, ValueError, TypeError):
                     candles = []
 
         if not candles:

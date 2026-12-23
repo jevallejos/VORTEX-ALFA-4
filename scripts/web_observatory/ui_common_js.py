@@ -2,40 +2,9 @@
 
 from __future__ import annotations
 
-COMMON_JS: str = r"""
-const ARMS_ORDER = [
-  "M3Ref", "M3CycleV2", "M3TargetV3", "M3Target01",
-  "M5HeavyRef", "M5HeavyCycleV2", "M5HeavyTargetV3", "M5HeavyTarget01",
-  "M4Ref", "M4FortressV3", "M4TargetV3", "M4TargetV4", "M4Target01", "M4Manual",
-];
-const ARM_META_UI = {
-  M3Ref: { code: "M3R", fam: "M3", univ: "M3_11", variant: "Ref", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
-  M3CycleV2: { code: "M3V2", fam: "M3", univ: "M3_11", variant: "V2+", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
-  M3TargetV3: { code: "M3V3", fam: "M3", univ: "M3_11", variant: "Target V3 (+1.0%)", isTarget: true, isTarget01: false, usesSS: false, usesDD: false },
-  M3Target01: { code: "M3T1", fam: "M3", univ: "M3_11", variant: "Target01 (+0.10%/+0.07%)", isTarget: true, isTarget01: true, usesSS: false, usesDD: false },
-  M5HeavyRef: { code: "M5R", fam: "M5", univ: "M5_17", variant: "Ref", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
-  M5HeavyCycleV2: { code: "M5V2", fam: "M5", univ: "M5_17", variant: "V2+", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
-  M5HeavyTargetV3: { code: "M5V3", fam: "M5", univ: "M5_17", variant: "Target V3 (+1.0%)", isTarget: true, isTarget01: false, usesSS: false, usesDD: false },
-  M5HeavyTarget01: { code: "M5T1", fam: "M5", univ: "M5_17", variant: "Target01 (+0.10%/+0.07%)", isTarget: true, isTarget01: true, usesSS: false, usesDD: false },
-  M4Ref: { code: "M4R", fam: "M4", univ: "U18", variant: "Ref", isTarget: false, isTarget01: false, usesSS: false, usesDD: false },
-  M4FortressV3: { code: "M4F3", fam: "M4", univ: "U18", variant: "V3 Fortress", isTarget: false, isTarget01: false, usesSS: true, usesDD: false },
-  M4TargetV3: { code: "M4V3", fam: "M4", univ: "U18", variant: "Target V3 (+1.0% A2.4)", isTarget: true, isTarget01: false, usesSS: true, usesDD: true },
-  M4TargetV4: { code: "M4V4", fam: "M4", univ: "U18", variant: "Target V4 (+3.0%/+1.0%)", isTarget: true, isTarget01: false, usesSS: true, usesDD: true },
-  M4Target01: { code: "M4T1", fam: "M4", univ: "U18", variant: "Target01 (+0.10%/+0.07%)", isTarget: true, isTarget01: true, usesSS: false, usesDD: false },
-  M4Manual: { code: "M4M", fam: "M4", univ: "U18", variant: "MANUAL", isTarget: false, isTarget01: false, usesSS: true, usesDD: true },
-};
-const DEFAULT_TIERS = ["Tier100", "Tier200", "Tier1000", "Tier2000"];
-const MAX_TOTAL_SLOTS = 10;
-const TIER_W0 = { Tier100: 100, Tier200: 200, Tier1000: 1000, Tier2000: 2000 };
-const TIER_LBL = { Tier100: "$100", Tier200: "$200", Tier1000: "$1,000", Tier2000: "$2,000" };
-const M3_11 = ["ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT", "SOLUSDT", "SUIUSDT", "UNIUSDT", "XLMUSDT", "XRPUSDT"];
-const M5_17 = M3_11.concat(["AAVEUSDT", "LTCUSDT", "INJUSDT", "HBARUSDT", "APTUSDT", "OPUSDT"]);
-const U18 = M3_11.concat(["PENDLEUSDT", "EDENUSDT", "ENAUSDT", "STRKUSDT", "1000PEPEUSDT", "AAVEUSDT", "ALGOUSDT"]);
-const FALLBACK_UNIV = {
-  M3Ref: M3_11, M3CycleV2: M3_11, M3TargetV3: M3_11, M3Target01: M3_11,
-  M5HeavyRef: M5_17, M5HeavyCycleV2: M5_17, M5HeavyTargetV3: M5_17, M5HeavyTarget01: M5_17,
-  M4Ref: U18, M4FortressV3: U18, M4TargetV3: U18, M4TargetV4: U18, M4Target01: U18, M4Manual: U18,
-};
+from .ui_common_meta import UI_CONSTANTS_JS
+
+COMMON_JS: str = UI_CONSTANTS_JS + "\n" + r"""
 function getArmMetaUi(st, arm) {
   const m = st && Array.isArray(st.arms_meta) && st.arms_meta.find((x) => x.arm === arm);
   if (m) {
@@ -101,18 +70,22 @@ function fmtDhm(hours) {
   const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
   return `${d}d ${h}h ${m}m`;
 }
+function fmtTargetPct(tbps) {
+  const tb = Number(tbps || 0);
+  return tb > 0 ? `+${(tb / 100).toFixed(tb < 100 ? 2 : 1)}%` : "+1.0%";
+}
+function renderManualCycleBtn(arm, tier) {
+  return `<button type="button" class="btn-manual" onclick="event.stopPropagation();manualCloseCycle('${esc(arm)}','${esc(tier)}',event)">Cerrar Ciclo</button>`;
+}
+function fmtF15Summary(mrUsd, mod5, withColon = false) {
+  return `F1/5${withColon ? ":" : ""} ${fmtUsd(mrUsd, false, 4)} (${Number(mod5 || 0)}/5)`;
+}
 function upnlVsNetInfo(p) {
-  const upnl = Number((p && p.upnl_usd) || 0);
-  const net = Number((p && (p.realized_net_usd ?? p.net_usd)) || 0);
-  if (upnl >= 0) {
-    return { txt: "0.0%", cls: "pos", ratio: 0, title: "Sin perdida flotante (uPnL >= $0)", sub: "Sin drawdown flotante (uPnL >= $0)" };
-  }
+  const upnl = Number((p && p.upnl_usd) || 0), net = Number((p && (p.realized_net_usd ?? p.net_usd)) || 0);
+  if (upnl >= 0) return { txt: "0.0%", cls: "pos", ratio: 0, title: "Sin perdida flotante (uPnL >= $0)", sub: "Sin drawdown flotante (uPnL >= $0)" };
   const absU = Math.abs(upnl);
-  if (net <= 0) {
-    return { txt: "NET<=0", cls: "neg", ratio: Infinity, title: `|uPnL| ${fmtUsd(absU, false, 2)} con Neto Realizado <= $0 (${fmtUsd(net, true, 2)})`, sub: `|uPnL| ${fmtUsd(absU, false, 2)} / Net ${fmtUsd(net, true, 2)}` };
-  }
-  const pct = (absU / net) * 100;
-  const cls = pct <= 15 ? "pos" : (pct <= 35 ? "warn" : "neg");
+  if (net <= 0) return { txt: "NET<=0", cls: "neg", ratio: Infinity, title: `|uPnL| ${fmtUsd(absU, false, 2)} con Neto Realizado <= $0 (${fmtUsd(net, true, 2)})`, sub: `|uPnL| ${fmtUsd(absU, false, 2)} / Net ${fmtUsd(net, true, 2)}` };
+  const pct = (absU / net) * 100, cls = pct <= 15 ? "pos" : (pct <= 35 ? "warn" : "neg");
   const txt = pct >= 1000 ? ">999%" : `${pct.toFixed(1)}%`;
   return { txt, cls, ratio: pct, title: `|uPnL| ${fmtUsd(absU, false, 2)} / Neto ${fmtUsd(net, true, 2)} = ${pct.toFixed(1)}%`, sub: `|uPnL| ${fmtUsd(absU, false, 2)} / Net ${fmtUsd(net, true, 2)}` };
 }
@@ -276,15 +249,11 @@ function renderOpenRows(open, selSym, clickFn, withMae) {
     const clk = clickFn ? `class="clickable ${sel} ${rc}" onclick="${clickFn}('${esc(p.symbol)}')"` : `class="${rc}"`;
     let act = "-";
     if (isManualArm(p.arm)) {
-      const cc = Number(p.close_cost_taker_usd || 0), mr = Number(p.manual_reserve_usd || 0), sf = Number(p.reserve_shortfall_usd || 0);
-      const sf4 = fmtUsd(sf, false, 4);
-      if (!p.reserve_covered) {
-        act = `<button type="button" class="btn-manual" disabled title="Falta ${sf4} en F1/5">Cerrar (Falta ${sf4})</button>`;
-      } else if (cc > 1e-9) {
-        act = `<span class="badge b-f15">CUBIERTO F1/5</span> <button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event,${cc.toFixed(4)},${mr.toFixed(4)})">Cerrar</button>`;
-      } else {
-        act = `<button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event,0,${mr.toFixed(4)})">Cerrar</button>`;
-      }
+      const cc = Number(p.close_cost_taker_usd || 0), mr = Number(p.manual_reserve_usd || 0), sf4 = fmtUsd(Number(p.reserve_shortfall_usd || 0), false, 4);
+      const clickClose = `manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event,${cc > 1e-9 ? cc.toFixed(4) : 0},${mr.toFixed(4)})`;
+      act = !p.reserve_covered
+        ? `<button type="button" class="btn-manual" disabled title="Falta ${sf4} en F1/5">Cerrar (Falta ${sf4})</button>`
+        : `${cc > 1e-9 ? '<span class="badge b-f15">CUBIERTO F1/5</span> ' : ""}<button type="button" class="btn-manual" onclick="${clickClose}">Cerrar</button>`;
     }
     return `<tr ${clk}><th scope="row">${esc(p.symbol)}</th><td class="l"><span class="${p.side === "Long" ? "b-long" : "b-short"}">${esc(p.side)}</span></td>`
       + `<td>${fmtNum(p.qty, 4)}</td><td>${fmtPx(p.entry_px)}</td><td>${fmtPx(p.mark_px)}</td><td>${fmtPx(p.tp_px)}</td><td>${fmtPx(p.liq_px)}</td>`

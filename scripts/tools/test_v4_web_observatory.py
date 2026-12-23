@@ -98,8 +98,8 @@ def _tier_w0_usd(tier: str) -> int:
     return {"Tier100": 100, "Tier200": 200, "Tier1000": 1000, "Tier2000": 2000}[tier]
 
 
-def _seed_rich_6_vault_fixture(vault_dir: Path) -> None:
-    """Populate realistic 6-vault x 4-tier V4.3 JSONL (with root market_1m.jsonl) + latest_state."""
+def _seed_rich_14_vault_fixture(vault_dir: Path) -> None:
+    """Populate realistic 14-vault x 4-tier V4.3 JSONL (with root market_1m.jsonl) + latest_state."""
     base_ns = 1_770_000_000_000_000_000
     snapshots: list[dict] = []
     open_positions: list[dict] = []
@@ -602,10 +602,10 @@ class TestV4WebObservatory(unittest.TestCase):
         self.assertTrue(args_v4.offline_klines)
         self.assertEqual(args_v4.port, 8794)
 
-    def test_live_6_vault_4_tier_http_endpoints_and_html_audit(self) -> None:
+    def test_live_14_vault_4_tier_http_endpoints_and_html_audit(self) -> None:
         with tempfile.TemporaryDirectory(prefix="va43_web_obs_") as tmp:
             vdir = Path(tmp) / "vault_v4"
-            _seed_rich_6_vault_fixture(vdir)
+            _seed_rich_14_vault_fixture(vdir)
 
             store = web.VaultObservatoryStore(vault_dir=vdir)
             kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True)
@@ -1981,7 +1981,7 @@ class TestV4WebObservatory(unittest.TestCase):
         """Verify UI-01 filter controls, Limpiar filtros, aria-sort headers, 0 CDNs, and 0 ALL/Todos on / and /legacy."""
         with tempfile.TemporaryDirectory(prefix="va43_ui01_html_") as tmp:
             vdir = Path(tmp) / "vault_html"
-            _seed_rich_6_vault_fixture(vdir)
+            _seed_rich_14_vault_fixture(vdir)
             store = web.VaultObservatoryStore(vault_dir=vdir)
             kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True)
             srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_observatory_handler(store, kcache))
@@ -2284,7 +2284,7 @@ class TestV4WebObservatory(unittest.TestCase):
         """Verify TargetMtmAll (+1%/+3%), CycleTargetFlush events/trades, EXP_05 dir_drift telemetry & tracemalloc < 25 MiB."""
         with tempfile.TemporaryDirectory(prefix="va43d_obs_") as tmp:
             vdir = Path(tmp) / "vault_v43d"
-            _seed_rich_6_vault_fixture(vdir)
+            _seed_rich_14_vault_fixture(vdir)
 
             # Inject EXP_05 dir_drift shield_veto_signal + CycleTargetFlush trade on M4_TargetV3 & M4_TargetV4
             base_ns = 1_770_000_000_000_000_000

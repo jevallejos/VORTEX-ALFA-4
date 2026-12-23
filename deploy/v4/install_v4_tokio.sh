@@ -262,6 +262,7 @@ else
         done
     else
         TMP_UNIT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vortex-alfa4-units.XXXXXX")"
+        chmod 700 "$TMP_UNIT_DIR"
         trap 'rm -rf "$TMP_UNIT_DIR"' EXIT
         for u in "${UNITS[@]}"; do
             awk -v src="$DEFAULT_REPO_DIR" -v dst="$REPO_DIR" '{
@@ -288,7 +289,8 @@ VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual, 24
 
 1. MANUAL LAUNCH (DISABLED SERVICE / CONTINUOUS VORTEX_MAX_SECS=0 RULE — DO NOT RUN 'systemctl enable'!):
    Keeping vortex-alfa4-168h.service disabled prevents auto-restart across
-   host reboots; VORTEX_MAX_SECS=0 runs continuously without a 7-day cutoff.
+   host reboots; VORTEX_MAX_SECS=0 runs in continuous mode without a 7-day
+   cutoff under cgroup bounds MemoryHigh=768M / MemoryMax=1024M.
    Before stopping, activate global MODE-DRAIN in the observatory web UI to
    freeze new entries while letting open positions close naturally.
    vortex-alfa4-tg.service runs Tier200 Telegram sin resumen (--tiers Tier200 --tp-tier Tier200 --heartbeat-secs 0, alerting M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4,M4Manual).
