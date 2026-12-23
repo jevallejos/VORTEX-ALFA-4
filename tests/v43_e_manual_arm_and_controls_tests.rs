@@ -38,7 +38,7 @@ const MS: i64 = 1_000_000;
 const _: () = assert!(size_of::<ManualCycleState>() == 128);
 const _: () = assert!(size_of::<ManualCooldownTable>() == 1024);
 const _: () = assert!(size_of::<ManualCmdDedupRing>() == 2088);
-const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 286_720);
+const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 327_680);
 const _: () = assert!(MANUAL_COOLDOWN_NS == 1_800_000_000_000);
 const _: () = assert!(MANUAL_POLL_INTERVAL_NS == 1_000_000_000);
 
@@ -276,21 +276,23 @@ fn read_vault_trades(
 }
 
 #[test]
-fn test_1_matrix_14x4_24_syms_mcum342_tcrit41793_25_diffs_zero_drift() -> TestResult {
+fn test_1_matrix_16x4_24_syms_mcum344_tcrit41806_29_diffs_zero_drift() -> TestResult {
     let reg = active_arm_registry();
     check(
-        ArmId::COUNT == 14 && ArmId::ALL.len() == 14 && ACTIVE_ARMS.len() == 14 && reg.len() == 14,
-        "canonical matrix must expose exactly 14 arms",
+        ArmId::COUNT == 16 && ArmId::ALL.len() == 16 && ACTIVE_ARMS.len() == 16 && reg.len() == 16,
+        "canonical matrix must expose exactly 16 arms",
     )?;
     let expected_order = [
         ArmId::M3Ref,
         ArmId::M3CycleV2,
         ArmId::M3TargetV3,
         ArmId::M3Target01,
+        ArmId::M3Manual,
         ArmId::M5HeavyRef,
         ArmId::M5HeavyCycleV2,
         ArmId::M5HeavyTargetV3,
         ArmId::M5HeavyTarget01,
+        ArmId::M5Manual,
         ArmId::M4Ref,
         ArmId::M4FortressV3,
         ArmId::M4TargetV3,
@@ -302,11 +304,11 @@ fn test_1_matrix_14x4_24_syms_mcum342_tcrit41793_25_diffs_zero_drift() -> TestRe
         ArmId::ALL == expected_order,
         "canonical M3->M5->M4 order mismatch",
     )?;
-    check(M_CUM_REF == 342, "M_CUM_REF must equal 342")?;
+    check(M_CUM_REF == 344, "M_CUM_REF must equal 344")?;
     let tc = t_crit_holm(M_CUM_REF)?;
     check(
-        (tc - 4.1793).abs() < 0.0002,
-        &format!("t_crit_holm(342) mismatch: {tc}"),
+        (tc - 4.1806).abs() < 0.0002,
+        &format!("t_crit_holm(344) mismatch: {tc}"),
     )?;
 
     let union = all_v43_tradeable_union();
@@ -330,13 +332,13 @@ fn test_1_matrix_14x4_24_syms_mcum342_tcrit41793_25_diffs_zero_drift() -> TestRe
     let sum_all: VaultSummaryAll =
         serde_json::from_str(&fs::read_to_string(dir.0.join("summary_all.json"))?)?;
     check(
-        summary.m_cum_ref == 342
+        summary.m_cum_ref == 344
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 56
-            && sum_all.arm_vaults.len() == 14
+            && summary.portfolios.len() == 64
+            && sum_all.arm_vaults.len() == 16
             && summary.global_max_abs_drift_e8 == 0
             && sum_all.global_max_abs_drift_e8 == 0,
-        "14x4=56 / M_CUM_REF=342 / 14 vaults / zero drift mismatch",
+        "16x4=64 / M_CUM_REF=344 / 16 vaults / zero drift mismatch",
     )?;
     let diff_lens = [
         summary.m3_v2_minus_m3_ref.len(),
@@ -344,11 +346,15 @@ fn test_1_matrix_14x4_24_syms_mcum342_tcrit41793_25_diffs_zero_drift() -> TestRe
         summary.m3_v3_minus_m3_v2.len(),
         summary.m3_t01_minus_m3_ref.len(),
         summary.m3_t01_minus_m3_v3.len(),
+        summary.m3_manual_minus_m3_ref.len(),
+        summary.m3_manual_minus_m3_v2.len(),
         summary.m5_heavy_v2_minus_m5_heavy_ref.len(),
         summary.m5_heavy_v3_minus_m5_heavy_ref.len(),
         summary.m5_heavy_v3_minus_m5_heavy_v2.len(),
         summary.m5_heavy_t01_minus_m5_heavy_ref.len(),
         summary.m5_heavy_t01_minus_m5_heavy_v3.len(),
+        summary.m5_manual_minus_m5_heavy_ref.len(),
+        summary.m5_manual_minus_m5_heavy_v2.len(),
         summary.m5_heavy_v2_minus_m3_v2.len(),
         summary.m5_heavy_v3_minus_m3_v3.len(),
         summary.m5_heavy_ref_minus_m3_ref.len(),
@@ -366,8 +372,8 @@ fn test_1_matrix_14x4_24_syms_mcum342_tcrit41793_25_diffs_zero_drift() -> TestRe
         summary.m4_fortress_v3_minus_m3_v2.len(),
     ];
     check(
-        diff_lens.len() == 25 && diff_lens.iter().all(|&n| n == 4),
-        "all 25 causal diffs (100 tuples) must populate",
+        diff_lens.len() == 29 && diff_lens.iter().all(|&n| n == 4),
+        "all 29 causal diffs (116 tuples) must populate",
     )?;
     let raw_sum = fs::read_to_string(dir.0.join("summary_all.json"))?;
     for tok in ["M1", "CycleV1", "CycleV3", "CycleFlushV3"] {
@@ -909,13 +915,13 @@ fn test_5_hard_lock_rejections_and_duplicate_cmd_id_idempotency() -> TestResult 
 }
 
 #[test]
-fn test_6_bg01_14_arms_tier100_and_manual_size_of_invariants() -> TestResult {
+fn test_6_bg01_16_arms_tier100_and_manual_size_of_invariants() -> TestResult {
     check(
         size_of::<ManualCycleState>() == 128
             && size_of::<ManualCooldownTable>() == 1024
             && size_of::<ManualCmdDedupRing>() == 2088
-            && size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 286_720,
-        "V4.3-G struct size invariants failed",
+            && size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 327_680,
+        "V4.3-I struct size invariants failed",
     )?;
     let dir = TempDirGuard::new("bg01_11arms")?;
     let mut run = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);

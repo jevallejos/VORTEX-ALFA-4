@@ -12,10 +12,12 @@ pub enum ArmId {
     M3CycleV2,
     M3TargetV3,
     M3Target01,
+    M3Manual,
     M5HeavyRef,
     M5HeavyCycleV2,
     M5HeavyTargetV3,
     M5HeavyTarget01,
+    M5Manual,
     M4Ref,
     M4FortressV3,
     M4TargetV3,
@@ -25,17 +27,19 @@ pub enum ArmId {
 }
 
 impl ArmId {
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 16;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::M3Ref,
         Self::M3CycleV2,
         Self::M3TargetV3,
         Self::M3Target01,
+        Self::M3Manual,
         Self::M5HeavyRef,
         Self::M5HeavyCycleV2,
         Self::M5HeavyTargetV3,
         Self::M5HeavyTarget01,
+        Self::M5Manual,
         Self::M4Ref,
         Self::M4FortressV3,
         Self::M4TargetV3,
@@ -44,6 +48,11 @@ impl ArmId {
         Self::M4Manual,
     ];
 
+    pub const MANUAL_COUNT: usize = 3;
+
+    pub const MANUAL_ALL: [Self; Self::MANUAL_COUNT] =
+        [Self::M3Manual, Self::M5Manual, Self::M4Manual];
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         [
@@ -51,10 +60,12 @@ impl ArmId {
             "M3_CYCLE_V2",
             "M3_TARGET_V3",
             "M3_TARGET_01",
+            "M3_MANUAL",
             "M5_HEAVY_REF",
             "M5_HEAVY_CYCLE_V2",
             "M5_HEAVY_TARGET_V3",
             "M5_HEAVY_TARGET_01",
+            "M5_MANUAL",
             "M4_REF",
             "M4_FORTRESS_V3",
             "M4_TARGET_V3",
@@ -62,6 +73,31 @@ impl ArmId {
             "M4_TARGET_01",
             "M4_MANUAL",
         ][self as usize]
+    }
+
+    #[must_use]
+    pub const fn is_manual(self) -> bool {
+        matches!(self, Self::M3Manual | Self::M5Manual | Self::M4Manual)
+    }
+
+    #[must_use]
+    pub const fn manual_slot(self) -> Option<usize> {
+        match self {
+            Self::M3Manual => Some(0),
+            Self::M5Manual => Some(1),
+            Self::M4Manual => Some(2),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn from_manual_name(name: &str) -> Option<Self> {
+        match name {
+            "M3Manual" => Some(Self::M3Manual),
+            "M5Manual" => Some(Self::M5Manual),
+            "M4Manual" => Some(Self::M4Manual),
+            _ => None,
+        }
     }
 }
 

@@ -37,7 +37,7 @@ const MS: i64 = 1_000_000;
 const MIN: i64 = 60 * SEC;
 
 const _: () = assert!(size_of::<ManualReserveState>() == 64);
-const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 286_720);
+const _: () = assert!(size_of::<[Bg01ArmTray; ArmId::COUNT]>() <= 327_680);
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -274,17 +274,19 @@ fn read_vault_trades(
 }
 
 #[test]
-fn test_1_matrix_14x4_mcum342_tcrit_25diffs_24syms_zero_drift() -> TestResult {
+fn test_1_matrix_16x4_mcum344_tcrit_29diffs_24syms_zero_drift() -> TestResult {
     let reg = active_arm_registry();
     let expected_order = [
         ArmId::M3Ref,
         ArmId::M3CycleV2,
         ArmId::M3TargetV3,
         ArmId::M3Target01,
+        ArmId::M3Manual,
         ArmId::M5HeavyRef,
         ArmId::M5HeavyCycleV2,
         ArmId::M5HeavyTargetV3,
         ArmId::M5HeavyTarget01,
+        ArmId::M5Manual,
         ArmId::M4Ref,
         ArmId::M4FortressV3,
         ArmId::M4TargetV3,
@@ -294,21 +296,23 @@ fn test_1_matrix_14x4_mcum342_tcrit_25diffs_24syms_zero_drift() -> TestResult {
     ];
     let active_ids: Vec<ArmId> = ACTIVE_ARMS.iter().map(|p| p.spec().id).collect();
     check(
-        ArmId::COUNT == 14
+        ArmId::COUNT == 16
             && ArmId::ALL == expected_order
             && active_ids == expected_order
-            && reg.len() == 14
-            && ArmId::ALL[13] == ArmId::M4Manual,
-        "14-arm canonical M3->M5->M4 order with M4Manual at #14 mismatch",
+            && reg.len() == 16
+            && ArmId::ALL[4] == ArmId::M3Manual
+            && ArmId::ALL[9] == ArmId::M5Manual
+            && ArmId::ALL[15] == ArmId::M4Manual,
+        "16-arm canonical M3->M5->M4 order with M3Manual/M5Manual/M4Manual mismatch",
     )?;
-    check(M_CUM_REF == 342, "M_CUM_REF must equal 342")?;
+    check(M_CUM_REF == 344, "M_CUM_REF must equal 344")?;
     let tc = t_crit_holm(M_CUM_REF)?;
     check(
-        (tc - 4.1793).abs() < 0.0002,
-        &format!("t_crit_holm(342) mismatch: {tc}"),
+        (tc - 4.1806).abs() < 0.0002,
+        &format!("t_crit_holm(344) mismatch: {tc}"),
     )?;
 
-    let dir = TempDirGuard::new("matrix_14x4")?;
+    let dir = TempDirGuard::new("matrix_16x4")?;
     let live_path = dir.0.join("live_matrix.json");
     let mut run = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);
     run.enable_vaults(&dir.0)?;
@@ -324,15 +328,15 @@ fn test_1_matrix_14x4_mcum342_tcrit_25diffs_24syms_zero_drift() -> TestResult {
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(dir.0.join("latest_state.json"))?)?;
     check(
-        summary.m_cum_ref == 342
+        summary.m_cum_ref == 344
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 56
-            && sum_all.arm_vaults.len() == 14
-            && latest.snapshots.len() == 56
+            && summary.portfolios.len() == 64
+            && sum_all.arm_vaults.len() == 16
+            && latest.snapshots.len() == 64
             && summary.global_max_abs_drift_e8 == 0
             && sum_all.global_max_abs_drift_e8 == 0
             && latest.global_max_abs_drift_e8 == 0,
-        "14x4=56 / M_CUM_REF=342 / 24 syms / 0 drift failed",
+        "16x4=64 / M_CUM_REF=344 / 24 syms / 0 drift failed",
     )?;
 
     let diffs = [
@@ -352,6 +356,16 @@ fn test_1_matrix_14x4_mcum342_tcrit_25diffs_24syms_zero_drift() -> TestResult {
             ArmId::M3Target01,
             ArmId::M3TargetV3,
             &summary.m3_t01_minus_m3_v3,
+        ),
+        (
+            ArmId::M3Manual,
+            ArmId::M3Ref,
+            &summary.m3_manual_minus_m3_ref,
+        ),
+        (
+            ArmId::M3Manual,
+            ArmId::M3CycleV2,
+            &summary.m3_manual_minus_m3_v2,
         ),
         (
             ArmId::M5HeavyCycleV2,
@@ -377,6 +391,16 @@ fn test_1_matrix_14x4_mcum342_tcrit_25diffs_24syms_zero_drift() -> TestResult {
             ArmId::M5HeavyTarget01,
             ArmId::M5HeavyTargetV3,
             &summary.m5_heavy_t01_minus_m5_heavy_v3,
+        ),
+        (
+            ArmId::M5Manual,
+            ArmId::M5HeavyRef,
+            &summary.m5_manual_minus_m5_heavy_ref,
+        ),
+        (
+            ArmId::M5Manual,
+            ArmId::M5HeavyCycleV2,
+            &summary.m5_manual_minus_m5_heavy_v2,
         ),
         (
             ArmId::M5HeavyCycleV2,
@@ -442,7 +466,7 @@ fn test_1_matrix_14x4_mcum342_tcrit_25diffs_24syms_zero_drift() -> TestResult {
             &summary.m4_fortress_v3_minus_m3_v2,
         ),
     ];
-    check(diffs.len() == 25, "must assert all 25 causal differentials")?;
+    check(diffs.len() == 29, "must assert all 29 causal differentials")?;
     for (arm_a, arm_b, dvec) in diffs {
         check(dvec.len() == 4, "each differential must cover 4 tiers")?;
         for (tier, dm) in dvec {
@@ -848,6 +872,11 @@ fn test_3_fondo_1_5_accumulation_hard_lock_reimbursement_and_green_cycle_flush()
                 )?;
                 prev_latest_wallet = s.wallet_e8;
                 prev_realized = s.realized_net_e8;
+            } else if s.arm.is_manual() {
+                check(
+                    s.manual_reserve_e8 == 0 && s.manual_win_mod5 == w,
+                    &format!("manual arm {:?} win {w} must keep mod5={w}", s.arm),
+                )?;
             } else {
                 check(
                     s.manual_reserve_e8 == 0 && s.manual_win_mod5 == 0,
@@ -979,7 +1008,7 @@ fn test_3_fondo_1_5_accumulation_hard_lock_reimbursement_and_green_cycle_flush()
     for non_man in latest_open
         .open_positions
         .iter()
-        .filter(|p| p.arm != ArmId::M4Manual)
+        .filter(|p| !p.arm.is_manual())
     {
         check(
             non_man.close_cost_taker_e8.is_none()
@@ -1218,12 +1247,12 @@ fn test_3_fondo_1_5_accumulation_hard_lock_reimbursement_and_green_cycle_flush()
 }
 
 #[test]
-fn test_4_bg01_14_arms_tier100_size_of_and_live_matrix_56_contract() -> TestResult {
+fn test_4_bg01_16_arms_tier100_size_of_and_live_matrix_64_contract() -> TestResult {
     check(
-        size_of::<ManualReserveState>() == 64 && size_of::<[Bg01ArmTray; 14]>() <= 286_720,
-        "V4.3-G struct size bounds failed",
+        size_of::<ManualReserveState>() == 64 && size_of::<[Bg01ArmTray; 16]>() <= 327_680,
+        "V4.3-I struct size bounds failed",
     )?;
-    let dir = TempDirGuard::new("bg01_14arms")?;
+    let dir = TempDirGuard::new("bg01_16arms")?;
     let live_path = dir.0.join("live_matrix.json");
     let mut run = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);
     run.enable_vaults_with_options(&dir.0, false)?;
@@ -1240,7 +1269,7 @@ fn test_4_bg01_14_arms_tier100_size_of_and_live_matrix_56_contract() -> TestResu
         1_000 * E8,
     ))?;
     let sum = run.finish(0)?;
-    check(sum.global_max_abs_drift_e8 == 0, "BG-01 14-arm drift != 0")?;
+    check(sum.global_max_abs_drift_e8 == 0, "BG-01 16-arm drift != 0")?;
 
     for arm in ArmId::ALL {
         let vdir = policy_for(arm).vault_dir_name();
@@ -1261,13 +1290,13 @@ fn test_4_bg01_14_arms_tier100_size_of_and_live_matrix_56_contract() -> TestResu
     let lm: Value = serde_json::from_str(&fs::read_to_string(&live_path)?)?;
     let ports = lm["portfolios"].as_array().ok_or("lm portfolios")?;
     check(
-        sum.m_cum_ref == 342
-            && sum.portfolios.len() == 56
+        sum.m_cum_ref == 344
+            && sum.portfolios.len() == 64
             && sum.m4_t01_minus_m4_ref.len() == 4
-            && lm["m_cum_ref"] == 342
+            && lm["m_cum_ref"] == 344
             && lm["global_max_abs_drift_e8"] == 0
-            && ports.len() == 56,
-        "live_matrix 56/342 and summary 56/342 mismatch",
+            && ports.len() == 64,
+        "live_matrix 64/344 and summary 64/344 mismatch",
     )?;
     for p in ports {
         let op = p["op_wallet_e8"].as_i64().map(i128::from).ok_or("op")?;

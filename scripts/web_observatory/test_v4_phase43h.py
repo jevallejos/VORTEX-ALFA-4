@@ -74,8 +74,8 @@ def _seed_43h_vault(vdir: Path) -> None:
             }
             if cv:
                 row["cycle_flush"] = {
-                    "variant": "Manual" if arm == "M4Manual" else ("TargetMtmAll" if "Target" in arm else "V2"),
-                    "cycle_state": "TARGET_ARMED" if (tb or "Target" in arm) else ("MANUAL" if arm == "M4Manual" else "WATCHING"),
+                    "variant": "Manual" if "Manual" in arm else ("TargetMtmAll" if "Target" in arm else "V2"),
+                    "cycle_state": "TARGET_ARMED" if (tb or "Target" in arm) else ("MANUAL" if "Manual" in arm else "WATCHING"),
                     "cycle_elapsed_h": 1.0, "cycle_op_gain_e8": 0, "liq_debt_e8": 0, "debt_paid_e8": 0,
                     "g_min_e8": 0, "red_positions_count": 0, "babies_spared": 0, "red_close_cost_e8": 0,
                     "ratio_pct": 0.0, "theta_pct": tb / 100.0 if tb else 10.0, "cycles_completed": cyc,
@@ -87,7 +87,7 @@ def _seed_43h_vault(vdir: Path) -> None:
         (vdir / sub / "summary.json").write_text(json.dumps({"arm": arm, "max_abs_drift_e8": 0, "tiers": [s for s in snaps if s["arm"] == arm]}), encoding="utf-8")
     (vdir / "latest_state.json").write_text(json.dumps({
         "run_id": "v43h_web", "pulse_seq": 10, "ts_ns": _BASE_NS + 15_120_000_000_000,
-        "uptime_secs": 15_120, "unlimited_runtime": True, "global_drain_mode": False, "total_open_positions": 14,
+        "uptime_secs": 15_120, "unlimited_runtime": True, "global_drain_mode": False, "total_open_positions": 16,
         "events_processed": 999, "global_max_abs_drift_e8": 0, "snapshots": snaps, "open_positions": [],
     }), encoding="utf-8")
 
@@ -146,9 +146,9 @@ class TestV4Phase43H(unittest.TestCase):
                 for p_obj in (st, mx):
                     self.assertTrue(p_obj["unlimited_runtime"])
                     self.assertFalse(p_obj["global_drain_mode"])
-                    self.assertEqual((p_obj["uptime_secs"], p_obj["total_open_positions"]), (15_120, 14))
-                    self.assertEqual(p_obj["cycle_totals"]["global"], 88)
-                    self.assertEqual(p_obj["cycle_totals"]["by_group"], {"M3": 24, "M5": 24, "M4": 40})
+                    self.assertEqual((p_obj["uptime_secs"], p_obj["total_open_positions"]), (15_120, 16))
+                    self.assertEqual(p_obj["cycle_totals"]["global"], 104)
+                    self.assertEqual(p_obj["cycle_totals"]["by_group"], {"M3": 32, "M5": 32, "M4": 40})
             finally:
                 srv.shutdown()
                 srv.server_close()

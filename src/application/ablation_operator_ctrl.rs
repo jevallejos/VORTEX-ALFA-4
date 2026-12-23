@@ -54,7 +54,7 @@ impl Default for LatestStateMeta {
     }
 }
 
-/// Aggregates closed cycle counts across global, M3/M5/M4 groups, and all 14 arms.
+/// Aggregates closed cycle counts across global, M3/M5/M4 groups, and all 16 arms.
 #[must_use]
 pub fn compute_cycle_totals<I>(items: I) -> CycleTotals
 where
@@ -68,13 +68,18 @@ where
             *entry = (*entry).saturating_add(cyc);
         }
         match arm {
-            ArmId::M3Ref | ArmId::M3CycleV2 | ArmId::M3TargetV3 | ArmId::M3Target01 => {
+            ArmId::M3Ref
+            | ArmId::M3CycleV2
+            | ArmId::M3TargetV3
+            | ArmId::M3Target01
+            | ArmId::M3Manual => {
                 by_group.m3 = by_group.m3.saturating_add(cyc);
             }
             ArmId::M5HeavyRef
             | ArmId::M5HeavyCycleV2
             | ArmId::M5HeavyTargetV3
-            | ArmId::M5HeavyTarget01 => by_group.m5 = by_group.m5.saturating_add(cyc),
+            | ArmId::M5HeavyTarget01
+            | ArmId::M5Manual => by_group.m5 = by_group.m5.saturating_add(cyc),
             _ => by_group.m4 = by_group.m4.saturating_add(cyc),
         }
     }
@@ -183,7 +188,15 @@ impl AblationRunner {
         if let Some(p) = self.manual_cmds.as_mut() {
             p.rejected_count = p.rejected_count.saturating_add(1);
         }
-        let Some(ai) = self.policies.iter().position(|p| p.is_manual_arm()) else {
+        let ai_opt = ArmId::from_manual_name(&m.requested_arm)
+            .and_then(|tid| self.policies.iter().position(|p| p.spec().id == tid))
+            .or_else(|| {
+                self.policies
+                    .iter()
+                    .position(|p| p.spec().id == ArmId::M4Manual)
+            })
+            .or_else(|| self.policies.iter().rposition(|p| p.is_manual_arm()));
+        let Some(ai) = ai_opt else {
             return Ok(());
         };
         let arm = self.policies[ai].spec().id;

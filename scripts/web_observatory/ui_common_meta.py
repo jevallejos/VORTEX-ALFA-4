@@ -11,6 +11,7 @@ from . import (
     V4_DEFAULT_TIERS,
     V4_TIERS,
     arm_badge_label,
+    is_manual_arm,
     is_target01_arm,
     is_target_arm,
     uses_dir_drift_arm,
@@ -38,6 +39,7 @@ def _build_ui_constants_js() -> str:
             "variant": arm_badge_label(arm),
             "isTarget": is_target_arm(arm),
             "isTarget01": is_target01_arm(arm),
+            "isManual": is_manual_arm(arm),
             "usesSS": uses_storm_shield_arm(arm),
             "usesDD": uses_dir_drift_arm(arm),
         }

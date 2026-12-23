@@ -23,7 +23,7 @@ pub const MANUAL_COOLDOWN_NS: i64 = 1_800_000_000_000;
 pub const MANUAL_CMD_RING_CAP: usize = 256;
 pub const MANUAL_POLL_INTERVAL_NS: i64 = 1_000_000_000;
 
-/// Fixed-layout C ABI state for an isolated `M4Manual` cycle controller (`128 B`).
+/// Fixed-layout C ABI state for an isolated manual arm (`M3Manual`/`M5Manual`/`M4Manual`) cycle controller (`128 B`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ManualCycleState {
@@ -40,7 +40,7 @@ pub struct ManualCycleState {
 }
 const _: () = assert!(std::mem::size_of::<ManualCycleState>() == 128);
 
-/// Per-`(symbol, side)` 30-minute cooldown table exclusive to one `M4Manual` tier (`1024 B`).
+/// Per-`(symbol, side)` 30-minute cooldown table for one manual arm (`M3Manual`/`M5Manual`/`M4Manual`) tier (`1024 B`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ManualCooldownTable {

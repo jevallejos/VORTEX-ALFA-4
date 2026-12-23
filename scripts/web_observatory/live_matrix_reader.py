@@ -41,7 +41,64 @@ def _usd(p: dict[str, Any], cf: dict[str, Any], uk: str, ek: str, default: float
     return _i(ev) / E8_F if (ev := _pick(p, cf, ek)) is not None else default
 
 
-def _normalize_portfolio(p: dict[str, Any]) -> dict[str, Any] | None:
+def _normalize_open_positions(
+    raw_open: Any,
+    *,
+    w_op_e8: int,
+    mr_e8: int,
+    is_man: bool,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not isinstance(raw_open, (list, tuple)):
+        return out
+    eff_port_mr = max(0, mr_e8)
+    for item in raw_open:
+        if not isinstance(item, dict):
+            continue
+        sym = str(item.get("symbol") or "").strip().upper()
+        side_l = str(item.get("side") or "").strip().lower()
+        side = "Long" if side_l == "long" else ("Short" if side_l == "short" else "")
+        if not sym or not side:
+            continue
+        if item.get("upnl_e8") is not None:
+            u_e8 = _i(item["upnl_e8"])
+        elif item.get("upnl_usd") is not None:
+            u_e8 = _i(round(_f(item["upnl_usd"]) * E8))
+        else:
+            u_e8 = 0
+        u_usd = round(u_e8 / E8_F, 4)
+        u_pct = (
+            round(_f(item["upnl_pct_cap"]), 4)
+            if item.get("upnl_pct_cap") is not None
+            else (round((u_e8 / float(w_op_e8)) * 100.0, 4) if w_op_e8 > 0 else 0.0)
+        )
+        age_raw = item.get("age_secs") if item.get("age_secs") is not None else item.get("hold_secs")
+        entry: dict[str, Any] = {
+            "symbol": sym,
+            "side": side,
+            "upnl_e8": u_e8,
+            "upnl_usd": u_usd,
+            "upnl_pct_cap": u_pct,
+            "age_secs": round(max(0.0, _f(age_raw)), 1),
+        }
+        has_man = any(item.get(k) is not None for k in ("close_cost_taker_e8", "reserve_covered", "reserve_shortfall_e8"))
+        if is_man or has_man:
+            eff_mr = max(0, _i(item["manual_reserve_e8"])) if item.get("manual_reserve_e8") is not None else eff_port_mr
+            cc_e8 = max(0, _i(item["close_cost_taker_e8"])) if item.get("close_cost_taker_e8") is not None else max(0, -u_e8)
+            cov = bool(item["reserve_covered"]) if item.get("reserve_covered") is not None else (cc_e8 <= eff_mr)
+            sf_e8 = max(0, _i(item["reserve_shortfall_e8"])) if item.get("reserve_shortfall_e8") is not None else max(0, cc_e8 - eff_mr)
+            entry["close_cost_taker_e8"] = cc_e8
+            entry["reserve_covered"] = cov
+            entry["reserve_shortfall_e8"] = sf_e8
+        out.append(entry)
+    out.sort(key=lambda x: (x["upnl_e8"], x["symbol"], x["side"]))
+    return out
+
+
+def _normalize_portfolio(
+    p: dict[str, Any],
+    fb_open_by_key: dict[tuple[str, str], list[dict[str, Any]]] | None = None,
+) -> dict[str, Any] | None:
     arm, tier = str(p.get("arm") or "").strip(), norm_tier_or_empty(p.get("tier"))
     if not arm or not tier:
         return None
@@ -62,6 +119,8 @@ def _normalize_portfolio(p: dict[str, Any]) -> dict[str, Any] | None:
     cvar = str(p.get("cycle_variant") or cf.get("variant") or cyc_def or "")
     cstate = str(p.get("cycle_state") or cf.get("cycle_state") or ("N/A (Ref)" if not cvar else ("MANUAL" if is_man else ("TARGET_ARMED" if is_tgt else "LOCKED_24H"))))
     tbps = _i(p.get("target_bps") or cf.get("target_bps") or (target_bps_any(arm, tier) or 0))
+    raw_open = p["open_positions"] if isinstance(p.get("open_positions"), list) else ((fb_open_by_key or {}).get((arm, tier), ()))
+    open_pos = _normalize_open_positions(raw_open, w_op_e8=w_op_e8, mr_e8=mr_e8, is_man=is_man)
     return {
         "arm": arm, "tier": tier, "short": short, "vault_dir": str(p.get("vault_dir") or vd_cfg), "w0_usd": float(w0_usd), "w0_e8": w0_e8,
         "w_op_e8": w_op_e8, "w_op_usd": w_op_usd, "op_wallet_e8": op_e8, "op_wallet_usd": op_usd, "upnl_e8": up_e8, "upnl_usd": up_usd,
@@ -79,11 +138,18 @@ def _normalize_portfolio(p: dict[str, Any]) -> dict[str, Any] | None:
         "vetoes": {**{str(k): _i(v) for k, v in vb.items()}, "vol_cap": vc, "storm_shield": ss, "dir_drift": dd}, "is_fortress": is_fort, "is_target": is_tgt,
         "is_target01": is_tgt01, "is_manual": is_man, "uses_storm_shield": uses_storm_shield_any(arm), "uses_dir_drift": uses_dir_drift_any(arm), "arm_badge": arm_badge_any(arm),
         "manual_reserve_e8": mr_e8, "manual_reserve_usd": round(mr_usd, 4), "manual_win_mod5": mw_mod5,
+        "open_positions": open_pos,
     }
 
 
 def _normalize_matrix_payload(raw: dict[str, Any], *, live_source: str, live_seq: int, live_age_ms: int | None, manual_enabled: bool) -> dict[str, Any]:
-    ports = [np for r in (raw.get("portfolios") or ()) if isinstance(r, dict) and (np := _normalize_portfolio(r)) is not None]
+    fb_open_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for op in raw.get("open_positions") or ():
+        if isinstance(op, dict):
+            oa, ot = str(op.get("arm") or "").strip(), norm_tier_or_empty(op.get("tier"))
+            if oa and ot:
+                fb_open_by_key.setdefault((oa, ot), []).append(op)
+    ports = [np for r in (raw.get("portfolios") or ()) if isinstance(r, dict) and (np := _normalize_portfolio(r, fb_open_by_key)) is not None]
     raw_arms = {str(a) for a in (raw.get("active_arms") or ()) if a}
     active_arms = sort_arms_canonical(raw_arms or ({p["arm"] for p in ports} or set(_ACTIVE_ORDER)), _ACTIVE_ORDER)
     arm_rank = {a: idx for idx, a in enumerate(active_arms)}

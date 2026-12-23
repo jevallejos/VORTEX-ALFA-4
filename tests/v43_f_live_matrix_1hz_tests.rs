@@ -179,7 +179,7 @@ fn assert_all_portfolios_parity(val: &Value) -> Result<&Vec<Value>, Box<dyn Erro
     let ports = val["portfolios"]
         .as_array()
         .ok_or("portfolios must be an array")?;
-    assert_eq!(ports.len(), 56);
+    assert_eq!(ports.len(), 64);
     for p in ports {
         let op = p["op_wallet_e8"]
             .as_i64()
@@ -271,7 +271,7 @@ fn live_matrix_atomic_1hz_write_and_exact_i128_e8_parity() -> Result<(), Box<dyn
     let val = read_json(&nested_path)?;
     assert_eq!(val["schema_version"], 1);
     assert_eq!(val["status"], "RUNNING");
-    assert_eq!(val["m_cum_ref"], 342);
+    assert_eq!(val["m_cum_ref"], 344);
     assert_eq!(val["global_max_abs_drift_e8"], 0);
     assert_eq!(val["pulse_seq"], 0);
     assert!(val["live_seq"].as_u64().unwrap_or(0) >= 1);

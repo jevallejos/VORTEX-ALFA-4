@@ -86,8 +86,8 @@ function renderTab2(d) {
   if (byId("manualCycleBar")) {
     if (isManualArm(ST.arm)) {
       const tBps = rawP ? Number(rawP.target_bps || 0) : 0;
-      byId("manualCycleBar").innerHTML = `<span class="badge b-f15 f15-val">${fmtF15Summary(mrUsd, mwMod5, true)}</span> ${renderManualStepperHtml(ST.tier, tBps)} ${renderManualCycleBtn(ST.arm, ST.tier)}`;
-      syncManualStepper(ST.tier, tBps);
+      byId("manualCycleBar").innerHTML = `<span class="badge b-f15 f15-val">${fmtF15Summary(mrUsd, mwMod5, true)}</span> ${renderManualStepperHtml(ST.arm, ST.tier, tBps)} ${renderManualCycleBtn(ST.arm, ST.tier)}`;
+      syncManualStepper(ST.arm, ST.tier, tBps);
     } else {
       byId("manualCycleBar").innerHTML = "";
     }
@@ -103,13 +103,13 @@ function renderTab3(d) {
     const gainUsd = p.realizable_equity_usd - p.cycle_start_w_op_usd;
     const mrUsd = Number(p.manual_reserve_usd ?? 0), tBps = Number(p.target_bps || 0);
     const vlF15 = Number(p.vault_locked_usd || 0) + mrUsd;
-    const manAction = `${renderManualStepperHtml(p.tier, tBps)} ${renderManualCycleBtn(p.arm, p.tier)}`;
+    const manAction = `${renderManualStepperHtml(p.arm, p.tier, tBps)} ${renderManualCycleBtn(p.arm, p.tier)}`;
     const f15Txt = fmtF15Summary(mrUsd, p.manual_win_mod5, true);
     box.innerHTML = `<div class="grid-3">
       <div class="card"><div class="lbl">Control Manual (${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">${cycStateBadge(p.cycle_state || "MANUAL")} ${manAction}</div><div class="sub" style="margin-top:6px">Ciclo: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Ciclos: <b>${p.cycles_completed}</b> | <span class="badge b-f15">${esc(f15Txt)}</span></div><div class="sub">VolCap: <b>${vc}</b> | A2.4: <b>${ss}</b> | DirDrift: <b>${dd}</b></div></div>
       <div class="card"><div class="lbl">Equity Realizable vs Base &amp; Fondo 1/5</div><div class="val ${clsNum(gainUsd)}">${fmtUsd(p.realizable_equity_usd, false, 4)} <span class="sub">(${fmtUsd(gainUsd, true, 4)})</span></div><div class="sub">W_start: ${fmtUsd(p.cycle_start_w_op_usd, false, 4)} &rarr; EqRealiz: ${fmtUsd(p.realizable_equity_usd, false, 4)} | <b class="f15-val">${esc(f15Txt)}</b></div><div class="sub">Stepper: OFF / +0.01%..+5.90% NET_50_50 (F1/5 intacto)</div></div>
       <div class="card"><div class="lbl">VaultLocked + F1/5, LiqDebt &amp; Drift</div><div class="val f15-val">${fmtUsd(vlF15, false, 4)}</div><div class="sub">VaultLocked: <b>${fmtUsd(p.vault_locked_usd, false, 4)}</b> | F1/5: <b class="f15-val">${fmtUsd(mrUsd, false, 4)}</b></div><div class="sub">LiqDebt: <b class="${p.liq_debt_usd > 0 ? "neg" : "pos"}">${fmtUsd(p.liq_debt_usd)}</b> | DebtPaid: <b class="pos">${fmtUsd(p.debt_paid_usd)}</b> | Drift: <span class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</span></div></div></div>`;
-    syncManualStepper(p.tier, tBps);
+    syncManualStepper(p.arm, p.tier, tBps);
     return;
   }
   if (p.is_target) {
@@ -205,7 +205,7 @@ function renderTab5(d) {
   }).join("");
   drawGoalSeriesChart(byId("goalCanvas"), g);
   const au = ST.audit || {}, cls = au.classification || d.classification || "DIAGNOSTIC_ABLATION_ONLY";
-  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 342)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1793)}</span>`;
+  byId("auditMeta").innerHTML = `<span class="badge b-info">${esc(cls)}</span> <span class="badge b-warn">M_cum = ${esc(au.m_cum ?? au.m_cum_ref ?? d.m_cum ?? d.m_cum_ref ?? 344)}</span> <span class="badge b-warn">t_crit = ${esc(au.t_crit ?? au.t_crit_ref ?? d.t_crit ?? d.t_crit_ref ?? 4.1806)}</span>`;
   const fh = au.feeder_health || d.feeder_health || {}, pc = au.post_close_summary || d.post_close_summary || {}, mc = au.mid_e8_coverage || d.mid_e8_coverage || {};
   const rss = au.rss_kib || d.rss_kib || {}, bg = au.bg01_events || d.bg01_events || {}, b1t = au.bg01_1t || d.bg01_1t || {}, fbb = au.flight_bb || d.flight_bb || {};
   const r10 = b1t.run_10_20 || {}, bg4 = b1t.bg04 || {}, bg6 = b1t.bg06 || {};

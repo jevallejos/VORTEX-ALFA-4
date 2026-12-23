@@ -181,10 +181,12 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
         ArmId::M3CycleV2,
         ArmId::M3TargetV3,
         ArmId::M3Target01,
+        ArmId::M3Manual,
         ArmId::M5HeavyRef,
         ArmId::M5HeavyCycleV2,
         ArmId::M5HeavyTargetV3,
         ArmId::M5HeavyTarget01,
+        ArmId::M5Manual,
         ArmId::M4Ref,
         ArmId::M4FortressV3,
         ArmId::M4TargetV3,
@@ -194,12 +196,12 @@ fn registry_order_and_disjoint_arm_isolation() -> TestResult {
     ];
     check(
         registry.len() == expected_order.len(),
-        "active_arm_registry must contain exactly 14 V4.3-G arms",
+        "active_arm_registry must contain exactly 16 V4.3-I arms",
     )?;
     let observed_order: Vec<ArmId> = registry.iter().map(|p| p.spec().id).collect();
     check(
         observed_order == expected_order,
-        "active_arm_registry order must match V4.3 14-arm M3 -> M5 -> M4 order",
+        "active_arm_registry order must match V4.3 16-arm M3 -> M5 -> M4 order",
     )?;
     for (idx, &arm_id) in expected_order.iter().enumerate() {
         check(
@@ -537,11 +539,16 @@ fn future_m4_18_pairs_plugin_readiness() -> TestResult {
             ArmId::M5HeavyRef
             | ArmId::M5HeavyCycleV2
             | ArmId::M5HeavyTargetV3
-            | ArmId::M5HeavyTarget01 => check(
+            | ArmId::M5HeavyTarget01
+            | ArmId::M5Manual => check(
                 (0..17).all(|idx| arm_mask.contains(idx)) && !arm_mask.contains(17),
                 "M5Heavy family must allow indices 0..17 and reject 17 in O(1)",
             )?,
-            ArmId::M3Ref | ArmId::M3CycleV2 | ArmId::M3TargetV3 | ArmId::M3Target01 => {
+            ArmId::M3Ref
+            | ArmId::M3CycleV2
+            | ArmId::M3TargetV3
+            | ArmId::M3Target01
+            | ArmId::M3Manual => {
                 check(
                     (11..18).all(|idx| !arm_mask.contains(idx)),
                     "M3 family must reject indices 11..18 in O(1)",

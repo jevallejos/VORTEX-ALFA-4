@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4.3 Loopback Forensic Web Observatory & /matrix 14x4 (127.0.0.1:8794)
+Description=VORTEX-ALFA-4.3 Loopback Forensic Web Observatory & /matrix 16x4 (127.0.0.1:8794)
 After=vortex-alfa4-168h.service
 Wants=vortex-alfa4-168h.service
 

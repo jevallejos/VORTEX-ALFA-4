@@ -1,4 +1,4 @@
-"""Continuous Uptime Xd Yh Zm bar, global MODE-DRAIN button/banner, M4Manual stepper, & cycles UI."""
+"""Continuous Uptime Xd Yh Zm bar, global MODE-DRAIN button/banner, 3-arm Manual steppers, & cycles UI."""
 from __future__ import annotations
 
 OPERATOR_CTRL_CSS: str = r"""
@@ -170,8 +170,8 @@ async function toggleGlobalDrainMode() {
   const cur = Boolean(btn && btn.getAttribute("aria-pressed") === "true");
   const next = !cur;
   const msg = next
-    ? "Activar MODE-DRAIN global?\nCongelara TODAS las nuevas entradas y cancelara ordenes limite pendientes en los 56 portafolios, dejando vivos los zombis abiertos hasta su cierre natural."
-    : "Desactivar MODE-DRAIN global?\nReanudara nuevas entradas en los 56 portafolios desde el siguiente tick.";
+    ? "Activar MODE-DRAIN global?\nCongelara TODAS las nuevas entradas y cancelara ordenes limite pendientes en los 64 portafolios, dejando vivos los zombis abiertos hasta su cierre natural."
+    : "Desactivar MODE-DRAIN global?\nReanudara nuevas entradas en los 64 portafolios desde el siguiente tick.";
   if (!window.confirm(msg)) return;
   _DRAIN_CTRL.lockedState = next;
   _DRAIN_CTRL.lockUntil = Date.now() + 2800;
@@ -200,64 +200,87 @@ function fmtTargetBps(bps) {
   return b <= 0 ? "OFF" : `+${(b / 100).toFixed(2)}%`;
 }
 
-function renderManualStepperHtml(tier, bps) {
-  const b = Math.max(0, Math.min(590, Math.round(Number(bps || 0))));
+function _normStpArm(arm) {
+  const c = typeof canonManualArm === "function" ? canonManualArm(arm) : "";
+  return c || String(arm || "M4Manual").trim() || "M4Manual";
+}
+
+function _stpKey(arm, tier) {
+  return `${_normStpArm(arm)}|${String(tier || "")}`;
+}
+
+function _parseStpArgs(a, b, c, argc) {
+  if (argc >= 3 || (typeof b === "string" && /^Tier/i.test(b))) {
+    return [_normStpArm(a), String(b || ""), c];
+  }
+  return ["M4Manual", String(a || ""), b];
+}
+
+function renderManualStepperHtml(armOrTier, tierOrBps, bpsArg) {
+  const [arm, tier, rawBps] = _parseStpArgs(armOrTier, tierOrBps, bpsArg, arguments.length);
+  const b = Math.max(0, Math.min(590, Math.round(Number(rawBps || 0))));
   const valCls = b > 0 ? "stp-val is-on" : "stp-val";
-  return `<div class="stp-box" data-stp-tier="${esc(tier)}" onclick="event.stopPropagation()">`
+  return `<div class="stp-box" data-stp-arm="${esc(arm)}" data-stp-tier="${esc(tier)}" onclick="event.stopPropagation()">`
     + `<span class="stp-lbl">Auto</span>`
-    + `<span class="${valCls}" id="stpVal-${esc(tier)}">${esc(fmtTargetBps(b))}</span>`
+    + `<span class="${valCls}" id="stpVal-${esc(arm)}-${esc(tier)}">${esc(fmtTargetBps(b))}</span>`
     + `<span class="stp-btns">`
-    + `<button type="button" class="stp-btn" data-stp-tier="${esc(tier)}" data-delta="1" title="Subir +0.01% (max +5.90%)" aria-label="Subir target M4Manual ${esc(tier)} +0.01%">&#9650;</button>`
-    + `<button type="button" class="stp-btn" data-stp-tier="${esc(tier)}" data-delta="-1" title="Bajar -0.01% (min OFF)" aria-label="Bajar target M4Manual ${esc(tier)} -0.01%">&#9660;</button>`
+    + `<button type="button" class="stp-btn" data-stp-arm="${esc(arm)}" data-stp-tier="${esc(tier)}" data-delta="1" title="Subir +0.01% (max +5.90%)" aria-label="Subir target ${esc(arm)} ${esc(tier)} +0.01%">&#9650;</button>`
+    + `<button type="button" class="stp-btn" data-stp-arm="${esc(arm)}" data-stp-tier="${esc(tier)}" data-delta="-1" title="Bajar -0.01% (min OFF)" aria-label="Bajar target ${esc(arm)} ${esc(tier)} -0.01%">&#9660;</button>`
     + `</span></div>`;
 }
 
-function _paintStepperTier(tier, bps) {
-  document.querySelectorAll(`.stp-box[data-stp-tier="${tier}"] .stp-val`).forEach((el) => {
+function _paintStepperTier(arm, tier, bps) {
+  const cArm = _normStpArm(arm);
+  document.querySelectorAll(`.stp-box[data-stp-arm="${cArm}"][data-stp-tier="${tier}"] .stp-val`).forEach((el) => {
     el.textContent = fmtTargetBps(bps);
     el.className = bps > 0 ? "stp-val is-on" : "stp-val";
   });
 }
 
-function syncManualStepper(tier, srvBps) {
-  const srv = Math.max(0, Math.min(590, Math.round(Number(srvBps || 0))));
+function syncManualStepper(armOrTier, tierOrSrvBps, srvBpsArg) {
+  const [arm, tier, rawSrv] = _parseStpArgs(armOrTier, tierOrSrvBps, srvBpsArg, arguments.length);
+  const key = _stpKey(arm, tier);
+  const srv = Math.max(0, Math.min(590, Math.round(Number(rawSrv || 0))));
   const now = Date.now();
-  const lock = Number(_STP.lockUntil[tier] || 0);
-  if (now < lock && _STP.bps[tier] !== srv) {
-    _paintStepperTier(tier, _STP.bps[tier]);
+  const lock = Number(_STP.lockUntil[key] || 0);
+  if (now < lock && _STP.bps[key] !== srv) {
+    _paintStepperTier(arm, tier, _STP.bps[key]);
     return;
   }
-  if (srv === _STP.bps[tier]) _STP.lockUntil[tier] = 0;
-  _STP.bps[tier] = srv;
-  _paintStepperTier(tier, srv);
+  if (srv === _STP.bps[key]) _STP.lockUntil[key] = 0;
+  _STP.bps[key] = srv;
+  _paintStepperTier(arm, tier, srv);
 }
 
-async function _sendManualTarget(tier, bps) {
+async function _sendManualTarget(arm, tier, bps) {
+  const cArm = _normStpArm(arm);
   const bar = byId("manualStatusMsg");
-  if (bar) { bar.className = "badge b-info"; bar.textContent = `Fijando ${tier} ${fmtTargetBps(bps)}...`; }
+  if (bar) { bar.className = "badge b-info"; bar.textContent = `Fijando ${cArm} ${tier} ${fmtTargetBps(bps)}...`; }
   try {
     const r = await fetch("/api/manual/set-target", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ arm: "M4Manual", tier, target_bps: bps }),
+      body: JSON.stringify({ arm: cArm, tier, target_bps: bps }),
     });
     const data = await r.json().catch(() => ({}));
     if (bar) {
       bar.className = "badge " + (r.ok ? "b-ok" : "b-bad");
-      bar.textContent = r.ok ? `Target ${tier}=${fmtTargetBps(bps)} (${data.cmd_id || "ack"})` : `Error HTTP ${r.status}: ${data.detail || data.error || "?"}`;
+      bar.textContent = r.ok ? `Target ${cArm} ${tier}=${fmtTargetBps(bps)} (${data.cmd_id || "ack"})` : `Error HTTP ${r.status}: ${data.detail || data.error || "?"}`;
     }
   } catch (e) {
     if (bar) { bar.className = "badge b-bad"; bar.textContent = "Error red target: " + String(e); }
   }
 }
 
-function stepManualTarget(tier, delta) {
-  const cur = Math.max(0, Math.min(590, Math.round(Number(_STP.bps[tier] || 0))));
-  const next = Math.max(0, Math.min(590, cur + Number(delta || 0)));
-  _STP.bps[tier] = next;
-  _STP.lockUntil[tier] = Date.now() + 2500;
-  _paintStepperTier(tier, next);
-  if (_STP.debounce[tier]) clearTimeout(_STP.debounce[tier]);
-  _STP.debounce[tier] = setTimeout(() => _sendManualTarget(tier, _STP.bps[tier]), 450);
+function stepManualTarget(armOrTier, tierOrDelta, deltaArg) {
+  const [arm, tier, rawDelta] = _parseStpArgs(armOrTier, tierOrDelta, deltaArg, arguments.length);
+  const key = _stpKey(arm, tier);
+  const cur = Math.max(0, Math.min(590, Math.round(Number(_STP.bps[key] || 0))));
+  const next = Math.max(0, Math.min(590, cur + Number(rawDelta || 0)));
+  _STP.bps[key] = next;
+  _STP.lockUntil[key] = Date.now() + 2500;
+  _paintStepperTier(arm, tier, next);
+  if (_STP.debounce[key]) clearTimeout(_STP.debounce[key]);
+  _STP.debounce[key] = setTimeout(() => _sendManualTarget(arm, tier, _STP.bps[key]), 450);
 }
 
 function _stopStpHold() {
@@ -275,10 +298,10 @@ function initOperatorControls() {
     e.stopPropagation();
     _stopStpHold();
     _STP.lastPtrMs = Date.now();
-    const tier = btn.dataset.stpTier, delta = Number(btn.dataset.delta || 0);
-    stepManualTarget(tier, delta);
+    const arm = btn.dataset.stpArm || "M4Manual", tier = btn.dataset.stpTier, delta = Number(btn.dataset.delta || 0);
+    stepManualTarget(arm, tier, delta);
     _STP.holdWait = setTimeout(() => {
-      _STP.holdTick = setInterval(() => stepManualTarget(tier, delta), 55);
+      _STP.holdTick = setInterval(() => stepManualTarget(arm, tier, delta), 55);
     }, 340);
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => document.addEventListener(ev, _stopStpHold));
@@ -287,7 +310,7 @@ function initOperatorControls() {
     if (!btn) return;
     e.stopPropagation();
     if (Date.now() - _STP.lastPtrMs < 400) return;
-    stepManualTarget(btn.dataset.stpTier, Number(btn.dataset.delta || 0));
+    stepManualTarget(btn.dataset.stpArm || "M4Manual", btn.dataset.stpTier, Number(btn.dataset.delta || 0));
   });
 }
 """

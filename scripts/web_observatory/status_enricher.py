@@ -97,7 +97,7 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
                 "trades_closed": _i(p.get("trades_closed")), "win_rate_pct": round(_f(p.get("win_rate_pct")), 1),
                 "active_slots": _i(p.get("active_slots")), "active_longs": _i(p.get("active_longs")), "active_shorts": _i(p.get("active_shorts")),
                 "liquidations": _i(p.get("liquidations")), "drift_e8": _i(p.get("max_abs_drift_e8")),
-                "cycle_state": str(p.get("cycle_state") or ("N/A (Ref)" if not cyc_var else ("TARGET_ARMED" if is_tgt else "LOCKED_24H"))),
+                "cycle_state": str(p.get("cycle_state") or ("N/A (Ref)" if not cyc_var else ("MANUAL" if is_man else ("TARGET_ARMED" if is_tgt else "LOCKED_24H")))),
                 "cycle_op_gain_usd": round(_f(p.get("cycle_op_gain_usd")), 4), "liq_debt_usd": round(_f(p.get("liq_debt_usd")), 4),
                 "babies_spared": _i(p.get("babies_spared")), "ratio_pct": round(_f(p.get("ratio_pct")), 2),
                 "theta_pct": round(_f(p.get("theta_pct")), 2), "cycles_completed": _i(p.get("cycles_completed")),

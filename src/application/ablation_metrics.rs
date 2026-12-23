@@ -11,9 +11,7 @@ use crate::application::ablation_telemetry::OpenPositionView;
 pub use crate::application::ablation_vault_accums::{FillRatioAccum, SymbolTradeAccum};
 use crate::domain::cycle_flush::CycleFlushTelemetry;
 use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_types::{
-    ArmId, ArmMetricsSnapshot, CapitalTier, CLIP_DEN, CLIP_NUM,
-};
+use crate::domain::signals::ablation_types::{ArmMetricsSnapshot, CapitalTier, CLIP_DEN, CLIP_NUM};
 use crate::domain::treasury::TreasurySnapshot;
 use crate::domain::types::{Side, BPS_PER_UNIT, SCALE_E8};
 
@@ -144,8 +142,8 @@ pub fn build_arm_snapshot(
     let wr =
         fin([0.0, (l.wins as f64) / (l.trades_closed.max(1) as f64)]
             [usize::from(l.trades_closed > 0)]);
-    let mr = [0, l.manual_reserve_e8()][usize::from(l.arm == ArmId::M4Manual)];
-    let wm = [0, l.manual_win_mod5()][usize::from(l.arm == ArmId::M4Manual)];
+    let mr = [0, l.manual_reserve_e8()][usize::from(l.arm.is_manual())];
+    let wm = [0, l.manual_win_mod5()][usize::from(l.arm.is_manual())];
     Ok(ArmMetricsSnapshot {
         arm: l.arm,
         tier: l.tier,

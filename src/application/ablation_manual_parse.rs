@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::application::ablation_manual_state::{ManualCmdDedupRing, MANUAL_POLL_INTERVAL_NS};
 use crate::application::ablation_operator_ctrl::MAX_MANUAL_TARGET_BPS;
 use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_types::CapitalTier;
+use crate::domain::signals::ablation_types::{ArmId, CapitalTier};
 use crate::domain::types::Side;
 
 pub struct ManualCommandProcessor {
@@ -103,6 +103,7 @@ pub(crate) struct ParsedManualCmd {
     pub cmd_id: String,
     pub dedup_key: u64,
     pub arm: String,
+    pub arm_id: ArmId,
     pub tier: CapitalTier,
     pub action_label: String,
     pub action: ManualAction,
@@ -154,6 +155,7 @@ impl RejectMeta {
 
     pub fn for_pos(
         cmd_id: String,
+        arm: ArmId,
         tier: CapitalTier,
         symbol: String,
         side: Side,
@@ -161,7 +163,7 @@ impl RejectMeta {
     ) -> Self {
         Self {
             cmd_id,
-            requested_arm: "M4Manual".into(),
+            requested_arm: format!("{arm:?}"),
             tier: Some(tier.label()),
             action: "ManualPositionClose".into(),
             symbol: Some(symbol),
@@ -259,9 +261,9 @@ pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedOperatorCmd, Box<
             reason,
         })
     };
-    if arm != "M4Manual" {
+    let Some(arm_id) = ArmId::from_manual_name(&arm) else {
         return Err(mk("arm_not_manual"));
-    }
+    };
     let Some(tier) = tier_s.as_deref().and_then(parse_tier_str) else {
         return Err(mk("invalid_tier"));
     };
@@ -305,6 +307,7 @@ pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedOperatorCmd, Box<
         cmd_id,
         dedup_key,
         arm,
+        arm_id,
         tier,
         action_label: action_label.into(),
         action,

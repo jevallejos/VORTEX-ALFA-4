@@ -6,19 +6,17 @@ use std::{fs, path::*, thread};
 use serde::Serialize;
 
 use crate::application::{
-    ablation_manual_reserve::manual_reserve_usd_f64,
-    ablation_metrics::*,
+    ablation_live_matrix_pos::{build_port_with_pos, LiveMatrixOpenPosition, LiveMatrixPortfolio},
+    ablation_metrics::AblationSummary,
     ablation_operator_ctrl::{compute_cycle_totals, compute_uptime_secs, CycleTotals},
-    ablation_policy::ArmRuntime,
-    ablation_runner::*,
+    ablation_runner::{AblationRunner, M_CUM_REF},
 };
 use crate::domain::{
-    error::DomainError as DE, signals::ablation_types::*, stats::t_crit_holm, types::*,
+    error::DomainError as DE, signals::ablation_types::MAX_TOTAL_SLOTS, stats::t_crit_holm,
 };
 
 type Res<T = ()> = Result<T, DE>;
-const E8: f64 = SCALE_E8 as f64;
-fn fin(v: f64) -> f64 {
+pub(super) fn fin(v: f64) -> f64 {
     [0.0, v][usize::from(v.is_finite())]
 }
 fn ensure_parent(p: &Path) -> Res {
@@ -38,6 +36,7 @@ pub struct LiveMatrixWriter {
     seq: u64,
     json_buf: Vec<u8>,
     portfolios_buf: Vec<LiveMatrixPortfolio>,
+    pos_pool: Vec<Vec<LiveMatrixOpenPosition>>,
     run_id_buf: String,
     pub cleanup_errors: u64,
 }
@@ -47,12 +46,16 @@ impl LiveMatrixWriter {
         ensure_parent(&path)?;
         let s = i64::try_from(secs.max(1)).unwrap_or(i64::MAX);
         let tmp_path = tmp_path_for(&path);
+        let pos_pool = (0..64)
+            .map(|_| Vec::with_capacity(MAX_TOTAL_SLOTS))
+            .collect();
         Ok(Self {
             path,
             tmp_path,
             interval_ns: s.saturating_mul(1_000_000_000),
-            json_buf: Vec::with_capacity(32_768),
+            json_buf: Vec::with_capacity(131_072),
             portfolios_buf: Vec::with_capacity(64),
+            pos_pool,
             run_id_buf: String::with_capacity(32),
             cleanup_errors: 0,
             ..Self::default()
@@ -93,111 +96,6 @@ struct LiveMatrixSnapshot<'a> {
     events_processed: u64,
     global_max_abs_drift_e8: i128,
     portfolios: &'a [LiveMatrixPortfolio],
-}
-
-#[derive(Serialize)]
-struct LiveMatrixPortfolio {
-    arm: ArmId,
-    tier: CapitalTier,
-    w0_e8: i128,
-    w_op_e8: i128,
-    op_wallet_e8: i128,
-    vault_locked_e8: i128,
-    manual_reserve_e8: i128,
-    upnl_e8: i128,
-    e_total_mtm_e8: i128,
-    realized_net_e8: i128,
-    max_abs_drift_e8: i128,
-    w0_usd: f64,
-    w_op_usd: f64,
-    op_wallet_usd: f64,
-    vault_locked_usd: f64,
-    manual_reserve_usd: f64,
-    manual_win_mod5: u8,
-    upnl_usd: f64,
-    e_total_mtm_usd: f64,
-    realized_net_usd: f64,
-    e_mtm_pct_w0: f64,
-    upnl_pct_cap: f64,
-    trades_closed: u64,
-    win_rate_pct: f64,
-    active_slots: usize,
-    active_longs: usize,
-    active_shorts: usize,
-    zombies_open: usize,
-    liquidations: u64,
-    vol_cap_vetoes: u64,
-    storm_shield_vetoes: u64,
-    dir_drift_vetoes: u64,
-    target_bps: u32,
-    cycles_completed: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    cycle_flush: Option<crate::domain::cycle_flush::CycleFlushTelemetry>,
-}
-
-fn build_port(arm: &ArmRuntime, s: &ArmMetricsSnapshot) -> LiveMatrixPortfolio {
-    let (op, upnl, w0) = (s.wallet_e8, s.unrealized_pnl_e8, s.tier.initial_wallet_e8());
-    let (tr, l) = (arm.ledger.treasury_snapshot(), &arm.ledger);
-    let (vl, ..) = extract_tier_vault_fields(s.tier, tr.as_ref(), s.cycle_flush.as_ref());
-    let (mr, mw5) = (l.manual_reserve_e8(), l.manual_win_mod5());
-    let eq = op
-        .saturating_add(upnl)
-        .saturating_add(vl)
-        .saturating_add(mr);
-    let w_op = [w0, l.w_op_e8()][usize::from(l.w_op_e8() > 0)];
-    let nl = l
-        .positions
-        .values()
-        .filter(|p| p.side == Side::Long)
-        .count();
-    let ns = l.positions.len().saturating_sub(nl);
-    let tb = if arm.policy.is_manual_arm() {
-        arm.manual_auto_target_bps
-    } else {
-        let raw = arm
-            .policy
-            .target_cycle_bps_for_tier(s.tier)
-            .unwrap_or(0)
-            .max(0);
-        u32::try_from(raw).unwrap_or(u32::MAX)
-    };
-    LiveMatrixPortfolio {
-        arm: s.arm,
-        tier: s.tier,
-        w0_e8: w0,
-        w_op_e8: w_op,
-        op_wallet_e8: op,
-        vault_locked_e8: vl,
-        manual_reserve_e8: mr,
-        upnl_e8: upnl,
-        e_total_mtm_e8: eq,
-        realized_net_e8: s.realized_net_e8,
-        max_abs_drift_e8: s.max_abs_drift_e8,
-        w0_usd: fin(w0 as f64 / E8),
-        w_op_usd: fin(w_op as f64 / E8),
-        op_wallet_usd: fin(op as f64 / E8),
-        vault_locked_usd: fin(vl as f64 / E8),
-        manual_reserve_usd: manual_reserve_usd_f64(mr),
-        manual_win_mod5: mw5,
-        upnl_usd: fin(upnl as f64 / E8),
-        e_total_mtm_usd: fin(eq as f64 / E8),
-        realized_net_usd: fin(s.realized_net_e8 as f64 / E8),
-        e_mtm_pct_w0: fin((eq.saturating_sub(w0) as f64 / w0.max(1) as f64) * 100.0),
-        upnl_pct_cap: fin((upnl as f64 / w_op.max(1) as f64) * 100.0),
-        trades_closed: s.trades_closed,
-        win_rate_pct: fin(s.win_rate * 100.0),
-        active_slots: nl + ns,
-        active_longs: nl,
-        active_shorts: ns,
-        zombies_open: s.zombies_open,
-        liquidations: s.liquidations_count,
-        vol_cap_vetoes: s.veto_breakdown.vol_cap,
-        storm_shield_vetoes: s.veto_breakdown.storm_shield,
-        dir_drift_vetoes: s.veto_breakdown.dir_drift,
-        target_bps: tb,
-        cycles_completed: s.cycles_completed,
-        cycle_flush: s.cycle_flush.clone(),
-    }
 }
 
 fn tmp_path_for(path: &Path) -> PathBuf {
@@ -252,10 +150,18 @@ impl AblationRunner {
         let Some(lm) = self.live_matrix.as_mut() else {
             return Ok(());
         };
-        lm.portfolios_buf.clear();
+        for mut p in lm.portfolios_buf.drain(..) {
+            p.open_positions.clear();
+            lm.pos_pool.push(p.open_positions);
+        }
         let (ev, gd) = if let Some(s) = sum {
             for (a, p) in self.arms.iter().zip(&s.portfolios) {
-                lm.portfolios_buf.push(build_port(a, p));
+                let pv = lm
+                    .pos_pool
+                    .pop()
+                    .unwrap_or_else(|| Vec::with_capacity(MAX_TOTAL_SLOTS));
+                lm.portfolios_buf
+                    .push(build_port_with_pos(a, p, &self.books, ts, pv)?);
             }
             (s.events_total, s.global_max_abs_drift_e8)
         } else {
@@ -264,7 +170,12 @@ impl AblationRunner {
                 arm.note_ts(ts);
                 let s = arm.snapshot(&self.books, None)?;
                 gd = gd.max(s.max_abs_drift_e8);
-                lm.portfolios_buf.push(build_port(arm, &s));
+                let pv = lm
+                    .pos_pool
+                    .pop()
+                    .unwrap_or_else(|| Vec::with_capacity(MAX_TOTAL_SLOTS));
+                lm.portfolios_buf
+                    .push(build_port_with_pos(arm, &s, &self.books, ts, pv)?);
             }
             (self.events_total, gd)
         };
@@ -294,7 +205,7 @@ impl AblationRunner {
             }
         };
         let t_crit_ref =
-            t_crit_holm(M_CUM_REF).map_or(4.1793, |v| (v * 10_000.0).round() / 10_000.0);
+            t_crit_holm(M_CUM_REF).map_or(4.1806, |v| (v * 10_000.0).round() / 10_000.0);
         let snap = LiveMatrixSnapshot {
             schema_version: 1,
             run_id,

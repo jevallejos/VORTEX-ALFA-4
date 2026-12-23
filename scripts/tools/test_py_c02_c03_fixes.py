@@ -100,10 +100,12 @@ def make_all_arm_rows() -> list[dict]:
         "M3CycleV2",
         "M3TargetV3",
         "M3Target01",
+        "M3Manual",
         "M5HeavyRef",
         "M5HeavyCycleV2",
         "M5HeavyTargetV3",
         "M5HeavyTarget01",
+        "M5Manual",
         "M4Ref",
         "M4FortressV3",
         "M4TargetV3",
@@ -146,7 +148,7 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             tr_p.write_text("", encoding="utf-8")
             summary_payload = {
                 "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                "m_cum_ref": 342,
+                "m_cum_ref": 344,
                 "rtt_ms": 4.0,
                 "events_total": 12345,
                 "specs_loaded": 24,
@@ -158,8 +160,8 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             store = web.PilotStateStore(sum_p, ev_p, tr_p)
             snap = store.snapshot(force_health=True)
             self.assertEqual(snap["status"], "FINAL_SUMMARY")
-            self.assertEqual(snap["m_cum_ref"], 342)
-            self.assertAlmostEqual(snap["t_crit_ref"], 4.1793, places=4)
+            self.assertEqual(snap["m_cum_ref"], 344)
+            self.assertAlmostEqual(snap["t_crit_ref"], 4.1806, places=4)
             self.assertEqual(snap["events_processed"], 12345)
             self.assertEqual(len(snap["portfolios"]), 12)
             self.assertEqual({p["tier"] for p in snap["portfolios"]}, {"Tier100", "Tier200", "Tier1000", "Tier2000"})
@@ -169,9 +171,11 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
                 "M3CycleV2",
                 "M3TargetV3",
                 "M3Target01",
+                "M3Manual",
                 "M5HeavyCycleV2",
                 "M5HeavyTargetV3",
                 "M5HeavyTarget01",
+                "M5Manual",
                 "M4FortressV3",
                 "M4TargetV3",
                 "M4TargetV4",
@@ -195,9 +199,11 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
                 "M3CycleV2",
                 "M3TargetV3",
                 "M3Target01",
+                "M3Manual",
                 "M5HeavyCycleV2",
                 "M5HeavyTargetV3",
                 "M5HeavyTarget01",
+                "M5Manual",
                 "M4FortressV3",
                 "M4TargetV3",
                 "M4TargetV4",
@@ -657,7 +663,7 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
 
             summary = json.loads(summary_p.read_text(encoding="utf-8"))
             self.assertEqual(summary["malformed_lines"], 0)
-            self.assertEqual(summary["m_cum_ref"], 342)
+            self.assertEqual(summary["m_cum_ref"], 344)
             self.assertEqual(summary["global_max_abs_drift_e8"], 0)
             self.assertEqual(summary["bybit_funding_events"], len(feeder_out.lines))
 
@@ -670,7 +676,7 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
                     msg=f"expected positive pre-rollover funding debit (+0.00010), got {row['funding_e8']}",
                 )
 
-            self.assertEqual(len(summary["portfolios"]), 56)
+            self.assertEqual(len(summary["portfolios"]), 64)
             arms_in_summary = {p["arm"] for p in summary["portfolios"]}
             self.assertEqual(
                 arms_in_summary,
@@ -679,10 +685,12 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
                     "M3CycleV2",
                     "M3TargetV3",
                     "M3Target01",
+                    "M3Manual",
                     "M5HeavyRef",
                     "M5HeavyCycleV2",
                     "M5HeavyTargetV3",
                     "M5HeavyTarget01",
+                    "M5Manual",
                     "M4Ref",
                     "M4FortressV3",
                     "M4TargetV3",
@@ -698,8 +706,8 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
             store = web.PilotStateStore(summary_p, pulses_p, trades_p)
             snap = store.snapshot(force_health=True)
             self.assertEqual(snap["status"], "FINAL_SUMMARY")
-            self.assertEqual(snap["m_cum_ref"], 342)
-            self.assertAlmostEqual(snap["t_crit_ref"], 4.1793, places=4)
+            self.assertEqual(snap["m_cum_ref"], 344)
+            self.assertAlmostEqual(snap["t_crit_ref"], 4.1806, places=4)
             self.assertEqual(len(snap["portfolios"]), 12)
             self.assertEqual(len(snap["differentials"]), 8)
             snap_arms = {p["arm"] for p in snap["portfolios"]}
@@ -708,9 +716,11 @@ class TestPyC02AndC03Fixes(unittest.TestCase):
                 "M3CycleV2",
                 "M3TargetV3",
                 "M3Target01",
+                "M3Manual",
                 "M5HeavyCycleV2",
                 "M5HeavyTargetV3",
                 "M5HeavyTarget01",
+                "M5Manual",
                 "M4FortressV3",
                 "M4TargetV3",
                 "M4TargetV4",

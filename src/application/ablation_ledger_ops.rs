@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::application::ablation_hooks::{bbo_px, gross_e8};
 use crate::application::ablation_ledger::{c_add, c_sub, OpenPosition, PortfolioLedger, Res};
-use crate::domain::signals::ablation_types::{ArmId, CLIP_DEN, CLIP_NUM};
+use crate::domain::signals::ablation_types::{CLIP_DEN, CLIP_NUM};
 use crate::domain::treasury::{TreasurySnapshot, TreasuryState, TreasurySweepEvent};
 use crate::domain::types::Side;
 
@@ -27,7 +27,7 @@ impl PortfolioLedger {
         c_add(wv, self.manual_reserve_e8(), "tot_w_mr")
     }
     pub fn apply_manual_reserve_win(&mut self, net_pnl_e8: i128) -> Res<i128> {
-        if self.arm != ArmId::M4Manual || net_pnl_e8 <= 0 {
+        if !self.arm.is_manual() || net_pnl_e8 <= 0 {
             return Ok(0);
         }
         let mr = &mut self.manual_reserve;
@@ -47,7 +47,7 @@ impl PortfolioLedger {
         Ok(dep)
     }
     pub fn reimburse_manual_close_loss(&mut self, loss_e8: i128) -> Res<i128> {
-        if self.arm != ArmId::M4Manual || loss_e8 <= 0 {
+        if !self.arm.is_manual() || loss_e8 <= 0 {
             return Ok(0);
         }
         if loss_e8 > self.manual_reserve.manual_reserve_e8 {

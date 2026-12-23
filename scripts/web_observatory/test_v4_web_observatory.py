@@ -41,7 +41,7 @@ class TestWebObservatoryV43(unittest.TestCase):
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
         return f"http://127.0.0.1:{srv.server_address[1]}", store
 
-    def test_v43_endpoints_14x4_matrix_and_purged_http_400(self) -> None:
+    def test_v43_endpoints_16x4_matrix_and_purged_http_400(self) -> None:
         with tempfile.TemporaryDirectory(prefix="va43_web_") as tmp:
             vdir = Path(tmp)
             _build_v43_vault(vdir)
@@ -53,16 +53,16 @@ class TestWebObservatoryV43(unittest.TestCase):
 
             status = json.loads(_http_get(base, "/api/status")[2])
             self.assertEqual(status["m_cum_ref"], M_CUM_V4)
-            self.assertEqual(M_CUM_V4, 342)
+            self.assertEqual(M_CUM_V4, 344)
             self.assertAlmostEqual(float(status["t_crit_ref"]), T_CRIT_V4, places=6)
-            self.assertAlmostEqual(T_CRIT_V4, 4.1793, places=4)
+            self.assertAlmostEqual(T_CRIT_V4, 4.1806, places=4)
             self.assertEqual(status["active_arms"], [a for a, *_ in V4_ARMS])
-            self.assertEqual(len(status["active_arms"]), 14)
-            self.assertEqual(len(status["portfolios"]), 56)
-            self.assertEqual(len(CAUSAL_DIFF_SPECS), 25)
+            self.assertEqual(len(status["active_arms"]), 16)
+            self.assertEqual(len(status["portfolios"]), 64)
+            self.assertEqual(len(CAUSAL_DIFF_SPECS), 29)
             self.assertEqual(len(status["differentials"]), len(CAUSAL_DIFF_SPECS) * 4)
             self.assertEqual(sum(1 for p in status["portfolios"] if p.get("is_target")), 28)
-            self.assertEqual(sum(1 for p in status["portfolios"] if p.get("is_manual")), 4)
+            self.assertEqual(sum(1 for p in status["portfolios"] if p.get("is_manual")), 12)
             self.assertEqual(sum(1 for p in status["portfolios"] if p.get("uses_dir_drift")), 12)
 
             for arm, *_ in V4_ARMS:
@@ -94,29 +94,29 @@ class TestWebObservatoryV43(unittest.TestCase):
 
             status = json.loads(_http_get(base, "/api/status")[2])
             bg = status["bg01_1t"]
-            self.assertEqual(bg["total"], 28)
-            self.assertEqual(bg["plus_b"], 14)
-            self.assertEqual(bg["minus_a"], 14)
+            self.assertEqual(bg["total"], 32)
+            self.assertEqual(bg["plus_b"], 16)
+            self.assertEqual(bg["minus_a"], 16)
             self.assertEqual(set(bg["by_arm"].keys()), {a for a, *_ in V4_ARMS})
             bg04 = bg["bg04"]
-            self.assertEqual(bg04["tp_p4_hit"]["count"], 28)
-            self.assertEqual(bg04["tp_p8_hit"]["count"], 14)
+            self.assertEqual(bg04["tp_p4_hit"]["count"], 32)
+            self.assertEqual(bg04["tp_p8_hit"]["count"], 16)
             self.assertEqual(bg04["tp_p12_hit"]["count"], 0)
-            self.assertEqual(bg04["run_5_15_hit"]["count"], 14)
+            self.assertEqual(bg04["run_5_15_hit"]["count"], 16)
             self.assertEqual(bg04["run_8_15_hit"]["count"], 0)
-            self.assertEqual(bg04["run_10_15_hit"]["count"], 14)
+            self.assertEqual(bg04["run_10_15_hit"]["count"], 16)
             bg06 = bg["bg06"]
-            self.assertEqual(bg06["stop10_hit_count"], 14)
+            self.assertEqual(bg06["stop10_hit_count"], 16)
             self.assertAlmostEqual(float(bg06["stop10_hit_spread_bps_avg"]), 6.25, places=3)
             self.assertAlmostEqual(float(bg06["stop10_hit_same_l5_e8_avg"]), float(888 * E8), places=1)
             self.assertAlmostEqual(float(bg06["exit_queue_wait_ms_avg"]), 450.0, places=2)
 
             audit_txt = _http_get(base, "/api/audit?format=text")[2].decode("utf-8")
-            self.assertIn("BG01_1T[ALL]: n=28", audit_txt)
+            self.assertIn("BG01_1T[ALL]: n=32", audit_txt)
             for arm, *_ in V4_ARMS:
                 self.assertIn(f"BG01_1T[{arm}]: n=2", audit_txt)
-            self.assertIn("BG04(p4=28/100.0% p8=14/50.0% p12=0/0.0% r5=14/50.0% r8=0/0.0% r10=14/50.0%)", audit_txt)
-            self.assertIn("BG06(stop10=14,spread=6.25bp,same_l5_e8=88800000000,exit_qwait=450.0ms)", audit_txt)
+            self.assertIn("BG04(p4=32/100.0% p8=16/50.0% p12=0/0.0% r5=16/50.0% r8=0/0.0% r10=16/50.0%)", audit_txt)
+            self.assertIn("BG06(stop10=16,spread=6.25bp,same_l5_e8=88800000000,exit_qwait=450.0ms)", audit_txt)
 
             tr_res = json.loads(_http_get(base, "/api/vault/M3CycleV2/trades?tier=Tier100&side=Long&sort_by=queue_wait_ms&sort_dir=asc")[2])
             self.assertGreater(len(tr_res["items"]), 0)

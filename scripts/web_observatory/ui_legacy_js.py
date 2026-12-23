@@ -8,10 +8,10 @@ function renderLegacyStatus(d) {
   LEG.status = d; LEG.tier = syncTierSelect("fTier", d, LEG.tier); LEG.arm = syncArmSelect("fArm", d, LEG.arm); renderTopbarCommon(d);
   const rawP = (d.portfolios || []).find((x) => x.arm === LEG.arm && x.tier === LEG.tier), p = rawP ? normPort(rawP) : null;
   const wOpUsd = p ? p.w_op_usd : (TIER_W0[LEG.tier] || 100);
-  const open = (d.open_positions || []).filter((x) => x.arm === LEG.arm && x.tier === LEG.tier && (!LEG.sym || x.symbol === LEG.sym)).map((x) => normPos(x, wOpUsd));
+  const mrUsd = p ? Number(p.manual_reserve_usd ?? 0) : 0;
+  const open = (d.open_positions || []).filter((x) => x.arm === LEG.arm && x.tier === LEG.tier && (!LEG.sym || x.symbol === LEG.sym)).map((x) => normPos(x, wOpUsd, mrUsd));
   if (p) {
     const isMan = p.is_manual || isManualArm(p.arm);
-    const mrUsd = Number(p.manual_reserve_usd ?? 0);
     const vlVal = isMan ? fmtUsd(p.vault_locked_usd + mrUsd, false, 4) : fmtUsd(p.vault_locked_usd);
     const vlLbl = isMan ? "Vault (VL + F1/5)" : "VaultLocked";
     const vlSub = isMan

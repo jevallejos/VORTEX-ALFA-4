@@ -241,10 +241,12 @@ pub trait ArmPolicy: Send + Sync {
             ArmId::M3CycleV2 => "M3_CycleV2",
             ArmId::M3TargetV3 => "M3_TargetV3",
             ArmId::M3Target01 => "M3_Target01",
+            ArmId::M3Manual => "M3_Manual",
             ArmId::M5HeavyRef => "M5_Heavy_Ref",
             ArmId::M5HeavyCycleV2 => "M5_Heavy_CycleV2",
             ArmId::M5HeavyTargetV3 => "M5_Heavy_TargetV3",
             ArmId::M5HeavyTarget01 => "M5_Heavy_Target01",
+            ArmId::M5Manual => "M5_Manual",
             ArmId::M4Ref => "M4_Ref",
             ArmId::M4FortressV3 => "M4_FortressV3",
             ArmId::M4TargetV3 => "M4_TargetV3",
@@ -255,16 +257,18 @@ pub trait ArmPolicy: Send + Sync {
     }
 }
 
-/// Registered active arms evaluated by `AblationRunner` (14 isolated arms in M3 -> M5 -> M4 order).
+/// Registered active arms evaluated by `AblationRunner` (16 isolated arms in M3 -> M5 -> M4 order).
 pub const ACTIVE_ARMS: [&'static dyn ArmPolicy; ArmId::COUNT] = [
     &m3_sprt_bounded::M3_POLICY,
     &m3_cycle_variants::M3_V2_POLICY,
     &target_cycle_variants::M3_TARGET_V3_POLICY,
     &target01_ref_variants::M3_TARGET_01_POLICY,
+    &manual_variant::M3_MANUAL_POLICY,
     &m5_heavy_variants::M5_HEAVY_REF_POLICY,
     &m5_heavy_variants::M5_HEAVY_V2_POLICY,
     &target_cycle_variants::M5_HEAVY_TARGET_V3_POLICY,
     &target01_ref_variants::M5_HEAVY_TARGET_01_POLICY,
+    &manual_variant::M5_MANUAL_POLICY,
     &m4_m2_steroids_18::M4_POLICY,
     &fortress_v3_variants::M4_FORTRESS_V3_POLICY,
     &target_cycle_variants::M4_TARGET_V3_POLICY,
@@ -285,10 +289,12 @@ pub fn policy_for(arm: ArmId) -> &'static dyn ArmPolicy {
         ArmId::M3CycleV2 => &m3_cycle_variants::M3_V2_POLICY,
         ArmId::M3TargetV3 => &target_cycle_variants::M3_TARGET_V3_POLICY,
         ArmId::M3Target01 => &target01_ref_variants::M3_TARGET_01_POLICY,
+        ArmId::M3Manual => &manual_variant::M3_MANUAL_POLICY,
         ArmId::M5HeavyRef => &m5_heavy_variants::M5_HEAVY_REF_POLICY,
         ArmId::M5HeavyCycleV2 => &m5_heavy_variants::M5_HEAVY_V2_POLICY,
         ArmId::M5HeavyTargetV3 => &target_cycle_variants::M5_HEAVY_TARGET_V3_POLICY,
         ArmId::M5HeavyTarget01 => &target01_ref_variants::M5_HEAVY_TARGET_01_POLICY,
+        ArmId::M5Manual => &manual_variant::M5_MANUAL_POLICY,
         ArmId::M4Ref => &m4_m2_steroids_18::M4_POLICY,
         ArmId::M4FortressV3 => &fortress_v3_variants::M4_FORTRESS_V3_POLICY,
         ArmId::M4TargetV3 => &target_cycle_variants::M4_TARGET_V3_POLICY,

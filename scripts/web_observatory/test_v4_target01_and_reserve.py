@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 4.3-G Web Observatory tests: 14x4 Target01, 14 tooltips 1:1 Rust, sticky /matrix, F1/5 lock UI."""
+"""Phase 4.3-G/I Web Observatory tests: 16x4 Target01, 16 tooltips 1:1 Rust, sticky /matrix, F1/5 lock UI."""
 from __future__ import annotations
 
 from http.server import ThreadingHTTPServer
@@ -41,7 +41,7 @@ def _get(url: str) -> bytes:
         return r.read()
 
 
-def _seed_14x4_f15_vault(vdir: Path) -> None:
+def _seed_16x4_f15_vault(vdir: Path) -> None:
     snaps, opens = [], []
     for arm, sub, _sh, _lbl, is_ref, _uv, cv in V4_ARMS:
         (vdir / sub).mkdir(parents=True, exist_ok=True)
@@ -72,8 +72,8 @@ def _seed_14x4_f15_vault(vdir: Path) -> None:
             if cv:
                 tb = target_bps_for(arm, tier) or 0
                 row["cycle_flush"] = {
-                    "variant": "Manual" if arm == "M4Manual" else ("TargetMtmAll" if "Target" in arm else "V2"),
-                    "cycle_state": "MANUAL" if arm == "M4Manual" else ("TARGET_ARMED" if "Target" in arm else "WATCHING"),
+                    "variant": "Manual" if "Manual" in arm else ("TargetMtmAll" if "Target" in arm else "V2"),
+                    "cycle_state": "MANUAL" if "Manual" in arm else ("TARGET_ARMED" if "Target" in arm else "WATCHING"),
                     "cycle_elapsed_h": 1.0, "cycle_op_gain_e8": 0, "liq_debt_e8": 0, "debt_paid_e8": 0,
                     "g_min_e8": 0, "red_positions_count": 0, "babies_spared": 0, "red_close_cost_e8": 0,
                     "ratio_pct": 0.0, "theta_pct": tb / 100.0 if tb else 11.0, "cycles_completed": 1 if is_t01 else 0,
@@ -115,9 +115,9 @@ def _seed_14x4_f15_vault(vdir: Path) -> None:
 
 
 class TestV4Target01AndReserve(unittest.TestCase):
-    def test_tooltips_14_of_14_rust_parity_and_constants(self) -> None:
-        self.assertEqual((M_CUM_V4, len(V4_ARMS), len(CAUSAL_DIFF_SPECS)), (342, 14, 25))
-        self.assertAlmostEqual(T_CRIT_V4, 4.1793, places=4)
+    def test_tooltips_16_of_16_rust_parity_and_constants(self) -> None:
+        self.assertEqual((M_CUM_V4, len(V4_ARMS), len(CAUSAL_DIFF_SPECS)), (344, 16, 29))
+        self.assertAlmostEqual(T_CRIT_V4, 4.1806, places=4)
         self.assertEqual([a for a, *_ in V4_ARMS][-1], "M4Manual")
         self.assertEqual(arm_badge_label("M3Target01"), "Target01 (+0.10%/+0.07%)")
         expected_defs = {
@@ -125,10 +125,12 @@ class TestV4Target01AndReserve(unittest.TestCase):
             "M3CycleV2": (True, True, False, False, False),
             "M3TargetV3": (True, True, False, False, False),
             "M3Target01": (False, False, False, False, True),
+            "M3Manual": (True, True, False, False, False),
             "M5HeavyRef": (False, False, False, False, True),
             "M5HeavyCycleV2": (True, True, False, False, False),
             "M5HeavyTargetV3": (True, True, False, False, False),
             "M5HeavyTarget01": (False, False, False, False, True),
+            "M5Manual": (True, True, False, False, False),
             "M4Ref": (False, False, False, False, True),
             "M4FortressV3": (True, True, True, False, False),
             "M4TargetV3": (True, True, True, True, False),
@@ -145,12 +147,16 @@ class TestV4Target01AndReserve(unittest.TestCase):
             if is_target01_arm(arm):
                 self.assertIn("Silenciado", str(meta["alerts"]))
                 self.assertEqual((target_bps_for(arm, "Tier100"), target_bps_for(arm, "Tier1000")), (10, 7))
+        for m_arm in ("M3Manual", "M5Manual"):
+            self.assertIn("Opcion A", str(ARM_TOOLTIP_META[m_arm]["desc"]))
+            self.assertIn("Fondo 1/5", str(ARM_TOOLTIP_META[m_arm]["desc"]))
+            self.assertIn("Silenciado", str(ARM_TOOLTIP_META[m_arm]["alerts"]))
         self.assertIn("Fondo 1/5", str(ARM_TOOLTIP_META["M4Manual"]["desc"]))
 
     def test_matrix_sticky_api_f15_reserve_ui_lock_and_tracemalloc(self) -> None:
         with tempfile.TemporaryDirectory(prefix="va43g_web_") as tmp:
             vdir = Path(tmp) / "vault"
-            _seed_14x4_f15_vault(vdir)
+            _seed_16x4_f15_vault(vdir)
             tracemalloc.start()
             try:
                 store = VaultObservatoryStore(vault_dir=vdir)
@@ -160,7 +166,7 @@ class TestV4Target01AndReserve(unittest.TestCase):
             finally:
                 tracemalloc.stop()
             self.assertLess(peak, 25 * 1024 * 1024)
-            self.assertEqual((st["m_cum_ref"], len(st["portfolios"]), len(st["differentials"])), (342, 56, 100))
+            self.assertEqual((st["m_cum_ref"], len(st["portfolios"]), len(st["differentials"])), (344, 64, 116))
             self.assertIn("F1/5=$2.5000(4/5)", aud_txt)
             for p in st["portfolios"]:
                 self.assertEqual(

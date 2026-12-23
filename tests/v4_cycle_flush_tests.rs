@@ -1109,12 +1109,12 @@ fn full_14_arms_14_vaults_56_portfolios_24_symbols_e2e() -> TestResult {
 
     let summary: AblationSummary = run.finish(0)?;
     check(
-        summary.m_cum_ref == 342
+        summary.m_cum_ref == 344
             && summary.specs_loaded == 24
-            && summary.portfolios.len() == 56
+            && summary.portfolios.len() == 64
             && summary.global_max_abs_drift_e8 == 0,
         &format!(
-            "24-sym 14x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
+            "24-sym 16x4 summary check failed: m_cum_ref={} specs={} portfolios={} drift={}",
             summary.m_cum_ref,
             summary.specs_loaded,
             summary.portfolios.len(),
@@ -1122,7 +1122,7 @@ fn full_14_arms_14_vaults_56_portfolios_24_symbols_e2e() -> TestResult {
         ),
     )?;
 
-    // All 25 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
+    // All 29 causal differentials populated across all 4 tiers with exact arithmetic reconciliation
     let diffs = [
         (
             "m3_v2_minus_m3_ref",
@@ -1155,6 +1155,18 @@ fn full_14_arms_14_vaults_56_portfolios_24_symbols_e2e() -> TestResult {
             &summary.m3_t01_minus_m3_v3,
         ),
         (
+            "m3_manual_minus_m3_ref",
+            ArmId::M3Manual,
+            ArmId::M3Ref,
+            &summary.m3_manual_minus_m3_ref,
+        ),
+        (
+            "m3_manual_minus_m3_v2",
+            ArmId::M3Manual,
+            ArmId::M3CycleV2,
+            &summary.m3_manual_minus_m3_v2,
+        ),
+        (
             "m5_heavy_v2_minus_m5_heavy_ref",
             ArmId::M5HeavyCycleV2,
             ArmId::M5HeavyRef,
@@ -1183,6 +1195,18 @@ fn full_14_arms_14_vaults_56_portfolios_24_symbols_e2e() -> TestResult {
             ArmId::M5HeavyTarget01,
             ArmId::M5HeavyTargetV3,
             &summary.m5_heavy_t01_minus_m5_heavy_v3,
+        ),
+        (
+            "m5_manual_minus_m5_heavy_ref",
+            ArmId::M5Manual,
+            ArmId::M5HeavyRef,
+            &summary.m5_manual_minus_m5_heavy_ref,
+        ),
+        (
+            "m5_manual_minus_m5_heavy_v2",
+            ArmId::M5Manual,
+            ArmId::M5HeavyCycleV2,
+            &summary.m5_manual_minus_m5_heavy_v2,
         ),
         (
             "m5_heavy_v2_minus_m3_v2",
@@ -1313,11 +1337,11 @@ fn full_14_arms_14_vaults_56_portfolios_24_symbols_e2e() -> TestResult {
     let sum_all: VaultSummaryAll = serde_json::from_str(&sum_all_raw)?;
     let latest: VaultLatestState = serde_json::from_str(&latest_raw)?;
     check(
-        sum_all.arm_vaults.len() == 14
+        sum_all.arm_vaults.len() == 16
             && sum_all.global_max_abs_drift_e8 == 0
-            && latest.snapshots.len() == 56
+            && latest.snapshots.len() == 64
             && latest.global_max_abs_drift_e8 == 0,
-        "14-vault summary_all / latest_state checks failed",
+        "16-vault summary_all / latest_state checks failed",
     )?;
 
     for arm in ArmId::ALL {

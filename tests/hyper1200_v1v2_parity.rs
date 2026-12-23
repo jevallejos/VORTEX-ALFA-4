@@ -46,10 +46,10 @@ impl Drop for TempDirGuard {
 }
 
 #[test]
-fn arm_policy_matrix_14_arms_hyper1200_parity() {
+fn arm_policy_matrix_16_arms_hyper1200_parity() {
     assert_eq!(HYPER1200_CAP_WOP_SCALED, 120_000);
-    assert_eq!(ACTIVE_ARMS.len(), 14);
-    assert_eq!(active_arm_registry().len(), 14);
+    assert_eq!(ACTIVE_ARMS.len(), 16);
+    assert_eq!(active_arm_registry().len(), 16);
 
     let ref_arms = [
         ArmId::M3Ref,
@@ -70,8 +70,10 @@ fn arm_policy_matrix_14_arms_hyper1200_parity() {
     let cycle_arms = [
         ArmId::M3CycleV2,
         ArmId::M3TargetV3,
+        ArmId::M3Manual,
         ArmId::M5HeavyCycleV2,
         ArmId::M5HeavyTargetV3,
+        ArmId::M5Manual,
         ArmId::M4FortressV3,
         ArmId::M4TargetV3,
         ArmId::M4TargetV4,
@@ -104,8 +106,10 @@ fn arm_policy_matrix_14_arms_hyper1200_parity() {
             }
             ArmId::M3CycleV2
             | ArmId::M3TargetV3
+            | ArmId::M3Manual
             | ArmId::M5HeavyCycleV2
             | ArmId::M5HeavyTargetV3
+            | ArmId::M5Manual
             | ArmId::M4FortressV3
             | ArmId::M4TargetV3
             | ArmId::M4TargetV4
@@ -119,7 +123,7 @@ fn arm_policy_matrix_14_arms_hyper1200_parity() {
         }
     }
     assert_eq!(seen_ref, 6);
-    assert_eq!(seen_cycle, 8);
+    assert_eq!(seen_cycle, 10);
 }
 
 #[test]

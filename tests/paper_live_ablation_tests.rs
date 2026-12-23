@@ -1168,12 +1168,12 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         "classification",
     )?;
     check(
-        summary.m_cum_ref == 342 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
+        summary.m_cum_ref == 344 && summary.malformed_lines == 2 && summary.specs_loaded == 3,
         "counts",
     )?;
     check(
-        summary.portfolios.len() == 56 && summary.global_max_abs_drift_e8 == 0,
-        "56 portfolios & zero drift",
+        summary.portfolios.len() == 64 && summary.global_max_abs_drift_e8 == 0,
+        "64 portfolios & zero drift",
     )?;
     check(
         summary.m3_v2_minus_m3_ref.len() == 4
@@ -1181,11 +1181,15 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             && summary.m3_v3_minus_m3_v2.len() == 4
             && summary.m3_t01_minus_m3_ref.len() == 4
             && summary.m3_t01_minus_m3_v3.len() == 4
+            && summary.m3_manual_minus_m3_ref.len() == 4
+            && summary.m3_manual_minus_m3_v2.len() == 4
             && summary.m5_heavy_v2_minus_m5_heavy_ref.len() == 4
             && summary.m5_heavy_v3_minus_m5_heavy_ref.len() == 4
             && summary.m5_heavy_v3_minus_m5_heavy_v2.len() == 4
             && summary.m5_heavy_t01_minus_m5_heavy_ref.len() == 4
             && summary.m5_heavy_t01_minus_m5_heavy_v3.len() == 4
+            && summary.m5_manual_minus_m5_heavy_ref.len() == 4
+            && summary.m5_manual_minus_m5_heavy_v2.len() == 4
             && summary.m5_heavy_v2_minus_m3_v2.len() == 4
             && summary.m5_heavy_v3_minus_m3_v3.len() == 4
             && summary.m5_heavy_ref_minus_m3_ref.len() == 4
@@ -1197,9 +1201,11 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             && summary.m4_v3_minus_m4_fortress_v3.len() == 4
             && summary.m4_v4_minus_m4_fortress_v3.len() == 4
             && summary.m4_v4_minus_m4_v3.len() == 4
+            && summary.m4_manual_minus_m4_ref.len() == 4
+            && summary.m4_manual_minus_m4_fortress_v3.len() == 4
             && summary.m4_ref_minus_m3_ref.len() == 4
             && summary.m4_fortress_v3_minus_m3_v2.len() == 4,
-        "23 legacy+t01 diff pairs x 4 tiers",
+        "29 causal diff pairs x 4 tiers",
     )?;
 
     let m5_2k = summary
@@ -1252,8 +1258,8 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
         .map(serde_json::from_str)
         .collect::<Result<Vec<_>, _>>()?;
     check(
-        !pulses.is_empty() && pulses[0].snapshots.len() == 56,
-        "pulses.jsonl non-empty with 56 snapshots",
+        !pulses.is_empty() && pulses[0].snapshots.len() == 64,
+        "pulses.jsonl non-empty with 64 snapshots",
     )?;
     Ok(())
 }

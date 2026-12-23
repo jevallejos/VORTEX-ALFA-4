@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: install_v4_tokio.sh [OPTIONS]
 
-Idempotent VORTEX-ALFA-4.3 CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual deployment installer for sniper-tokio-4 (24 Symbols, 14 Arms, 4 Tiers, 56 Portfolios, 14 Vaults + market_1m.jsonl, CycleV2+TargetV3/V4+Target01+M4Manual unified, VORTEX_MAX_SECS=0 continuous mode, single-shot disabled).
+Idempotent VORTEX-ALFA-4.3 CycleV2, TargetV3/V4, Target01, Fortress V3 & M3Manual, M5Manual & M4Manual deployment installer for sniper-tokio-4 (24 Symbols, 16 Arms, 4 Tiers, 64 Portfolios, 16 Vaults + market_1m.jsonl, CycleV2+TargetV3/V4+Target01+M3/M5/M4Manual unified, VORTEX_MAX_SECS=0 continuous mode, single-shot disabled).
 
 Options:
   --dry-run             Run read-only checks and print commands without mutating or calling sudo
@@ -284,13 +284,13 @@ fi
 cat <<EOF
 
 ========================================================================
-VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual, 24 Symbols, 14 Arms x 4 Tiers = 56 Portfolios, 14 Vaults + market_1m.jsonl) — Operator Runbook
+VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M3Manual, M5Manual & M4Manual, 24 Symbols, 16 Arms x 4 Tiers = 64 Portfolios, 16 Vaults + market_1m.jsonl) — Operator Runbook
 ========================================================================
 
 1. MANUAL LAUNCH (DISABLED SERVICE / CONTINUOUS VORTEX_MAX_SECS=0 RULE — DO NOT RUN 'systemctl enable'!):
    Keeping vortex-alfa4-168h.service disabled prevents auto-restart across
    host reboots; VORTEX_MAX_SECS=0 runs in continuous mode without a 7-day
-   cutoff under cgroup bounds MemoryHigh=768M / MemoryMax=1024M.
+   cutoff under cgroup bounds MemoryHigh=832M / MemoryMax=1024M.
    Before stopping, activate global MODE-DRAIN in the observatory web UI to
    freeze new entries while letting open positions close naturally.
    vortex-alfa4-tg.service runs Tier200 Telegram sin resumen (--tiers Tier200 --tp-tier Tier200 --heartbeat-secs 0, alerting M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4,M4Manual).
@@ -315,7 +315,7 @@ VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual, 24
 4. CLEAN EARLY STOP (PRESERVES EOF close_all_eof_mtm() & FLUSH):
    KillMode=mixed + KillSignal=SIGINT delivers SIGINT ONLY to the wrapper,
    which forwards SIGINT ONLY to live_feeder_bybit.py so vortex-alfa
-   consumes EOF, closes open positions MTM, and flushes all 14 vaults +
+   consumes EOF, closes open positions MTM, and flushes all 16 vaults +
    market_1m.jsonl + summary_all.json + v4_168h_summary.json before exiting:
 
    sudo systemctl stop vortex-alfa4-tg.service vortex-alfa4-web.service vortex-alfa4-168h.service

@@ -43,7 +43,7 @@ const _: () = assert!(size_of::<ManualCooldownTable>() == 1024);
 const _: () = assert!(size_of::<ManualCmdDedupRing>() == 2088);
 const _: () = assert!(MANUAL_CMD_RING_CAP == 256);
 const _: () = assert!(size_of::<Bg01Slot>() == 128);
-const _: () = assert!(size_of::<[Bg01ArmTray; 14]>() <= 286_720);
+const _: () = assert!(size_of::<[Bg01ArmTray; 16]>() <= 327_680);
 const _: () = assert!(size_of::<TargetCycleState>() == 128);
 const _: () = assert!(size_of::<FlightSample1s>() == 72);
 const _: () = assert!(size_of::<TradeTrajectory5>() <= 64);
@@ -243,14 +243,14 @@ fn verify_live_matrix(
     check(
         val["schema_version"] == 1
             && val["status"] == expected_status
-            && val["m_cum_ref"] == 342
+            && val["m_cum_ref"] == 344
             && val["global_max_abs_drift_e8"] == 0,
         "live_matrix header contract mismatch",
     )?;
     let t_crit = val["t_crit_ref"].as_f64().ok_or("t_crit_ref must be f64")?;
     check(
-        (t_crit - 4.1793).abs() < 1e-9,
-        "t_crit_ref must equal 4.1793",
+        (t_crit - 4.1806).abs() < 1e-9,
+        "t_crit_ref must equal 4.1806",
     )?;
     let seq = val["live_seq"].as_u64().ok_or("live_seq must be u64")?;
     check(seq > *prev_seq, "live_seq must be strictly monotonic")?;
@@ -260,8 +260,8 @@ fn verify_live_matrix(
         .as_array()
         .ok_or("portfolios must be array")?;
     check(
-        ports.len() == 56,
-        "live_matrix must contain exact 56 portfolios",
+        ports.len() == 64,
+        "live_matrix must contain exact 64 portfolios",
     )?;
     for (ai, &exp_arm) in ArmId::ALL.iter().enumerate() {
         for (ti, &exp_tier) in CapitalTier::ALL.iter().enumerate() {
@@ -512,8 +512,8 @@ fn test_2_live_matrix_reused_buffers_consecutive_1hz_flushes_and_shrink_parity()
         check(pulse.is_none(), "unexpected early 60s pulse")?;
         let (_, val) = verify_live_matrix(&live_path, &mut prev_seq, "RUNNING")?;
         check(
-            val["total_open_positions"] == 56,
-            "all 56 portfolios must hold 1 open position during 1Hz ticks",
+            val["total_open_positions"] == 64,
+            "all 64 portfolios must hold 1 open position during 1Hz ticks",
         )?;
         let ports = val["portfolios"].as_array().ok_or("ports")?;
         let p = ports
@@ -544,8 +544,8 @@ fn test_2_live_matrix_reused_buffers_consecutive_1hz_flushes_and_shrink_parity()
     ))?;
     let (_, after_shrink) = verify_live_matrix(&live_path, &mut prev_seq, "RUNNING")?;
     check(
-        after_shrink["total_open_positions"] == 52,
-        "ManualCycleFlush must shrink open positions 56 -> 52",
+        after_shrink["total_open_positions"] == 60,
+        "ManualCycleFlush must shrink open positions 64 -> 60",
     )?;
 
     let pulse = run.process_event(&ev_book(
@@ -725,7 +725,7 @@ fn test_3_f64_guards_fifo_book_reuse_and_repr_c_size_of_contracts() -> TestResul
             && size_of::<ManualCooldownTable>() == 1024
             && size_of::<ManualCmdDedupRing>() == 2088
             && size_of::<Bg01Slot>() == 128
-            && size_of::<[Bg01ArmTray; 14]>() <= 286_720
+            && size_of::<[Bg01ArmTray; 16]>() <= 327_680
             && size_of::<TargetCycleState>() == 128
             && size_of::<FlightSample1s>() == 72
             && size_of::<TradeTrajectory5>() <= 64

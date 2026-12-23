@@ -4,7 +4,9 @@ from __future__ import annotations
 from .ui_app_js import COMMON_JS
 from .ui_arm_tooltips import ARM_TOOLTIP_CSS, ARM_TOOLTIP_JS
 from .ui_matrix_css import MATRIX_CSS
+from .ui_matrix_open_panel import MATRIX_OPEN_PANEL_CSS, MATRIX_OPEN_PANEL_JS, render_matrix_open_panel_html
 from .ui_operator_controls import OPERATOR_CTRL_CSS, OPERATOR_CTRL_JS, render_operator_bar_html
+from .ui_table_sort import TABLE_SORT_CSS, TABLE_SORT_JS
 
 MATRIX_JS: str = r"""
 const MX = { auto: true, busy: false, status: null, sig: "", cells: Object.create(null) };
@@ -83,7 +85,7 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
     + `<span class="mx-pair"><span class="mx-k">Liq</span><span class="mx-v ${c.liquidations > 0 ? "mx-liq-bad" : ""}">${c.liquidations}</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Est</span><span class="mx-v ${cycCls}">${esc(cycTxt)}</span></span>`
     + `${cycCellHtml}${f15Html}${a24Html}${ddHtml}`;
-  return { cls: `mx-cell${c.liquidations > 0 ? " mx-has-liq" : ""}`, bg: mxBg(pct), topHtml, footHtml };
+  return { hasLiq: c.liquidations > 0, isMan, bg: mxBg(pct), topHtml, footHtml };
 }
 function rebuildMatrixSkeleton(d, arms, tiers, sig) {
   if (typeof hideArmTip === "function") hideArmTip();
@@ -106,15 +108,16 @@ function rebuildMatrixSkeleton(d, arms, tiers, sig) {
     prevFam = m.fam;
     const vCls = badgeClassForVariant(m.variant);
     const isMan = isManualArm(arm) || m.variant === "MANUAL";
+    const rowEdge = idx < 2 ? "top" : (idx >= arms.length - 2 ? "bottom" : "");
     const rowHd = `<th scope="row" class="mx-row-hd mx-row-hd-hover" data-arm="${esc(arm)}" tabindex="0"><div class="mx-arm-top"><span class="mx-arm-code">${esc(m.code)}</span><span class="mx-arm-canon">/ ${esc(arm)}</span></div><div class="mx-arm-tags"><span class="badge mx-tag ${vCls}">${esc(m.variant)}</span><span class="badge mx-tag b-univ">${esc(m.fam)} &bull; ${esc(m.univ)}</span><span class="badge mx-tag b-cyc-arm" data-arm-cyc="${esc(arm)}">Cyc: 0</span></div></th>`;
-    const cellsHtml = tiers.map((t) => `<td class="mx-cell" data-arm="${esc(arm)}" data-tier="${esc(t)}" tabindex="0" role="button" onclick="openDetail('${esc(arm)}','${esc(t)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail('${esc(arm)}','${esc(t)}');}"><div class="mx-cell-top"></div><div class="mx-foot"><span class="mx-foot-dyn"></span>${isMan ? `${renderManualStepperHtml(t, 0)} ${renderManualCycleBtn(arm, t)}` : ""}</div></td>`).join("");
+    const cellsHtml = tiers.map((t, colIdx) => `<td class="mx-cell${isMan ? " mx-cell-manual" : ""}" data-arm="${esc(arm)}" data-tier="${esc(t)}" data-col="${colIdx}" data-row-edge="${rowEdge}" tabindex="0" role="button" onclick="selectMatrixPortfolio('${esc(arm)}','${esc(t)}',event)" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();selectMatrixPortfolio('${esc(arm)}','${esc(t)}',event);}"><div class="mx-cell-top"></div><div class="mx-foot"><span class="mx-foot-dyn"></span>${isMan ? `${renderManualStepperHtml(arm, t, 0)} ${renderManualCycleBtn(arm, t)}` : ""}</div></td>`).join("");
     return `${grpHtml}<tr data-arm="${esc(arm)}"${sepCls}>${rowHd}${cellsHtml}</tr>`;
   }).join("");
   MX.cells = Object.create(null);
   body.querySelectorAll("td.mx-cell[data-arm][data-tier]").forEach((td) => {
     MX.cells[`${td.dataset.arm}|${td.dataset.tier}`] = {
       td, top: td.querySelector(".mx-cell-top"), foot: td.querySelector(".mx-foot-dyn"),
-      cls: "", bg: "", topHtml: "", footHtml: "",
+      hasLiq: false, isMan: td.classList.contains("mx-cell-manual"), bg: "", topHtml: "", footHtml: "",
     };
   });
   MX.sig = sig;
@@ -158,13 +161,15 @@ function renderMatrix(d) {
       const raw = portByKey[`${arm}|${t}`] || hmCellByKey[`${arm}|${t}`] || { arm, tier: t, w0_usd: TIER_W0[t] || 100 };
       const c = normPort(raw);
       const parts = buildMatrixCellParts(arm, t, c, isCyc || Boolean(c.cycle_variant));
-      if (isManualArm(arm) || Boolean(c.is_manual)) syncManualStepper(t, c.target_bps);
-      if (slot.cls !== parts.cls) { slot.td.className = parts.cls; slot.cls = parts.cls; }
-      if (slot.bg !== parts.bg) { slot.td.style.background = parts.bg; slot.bg = parts.bg; }
+      if (parts.isMan) syncManualStepper(arm, t, c.target_bps);
+      if (slot.hasLiq !== parts.hasLiq) { slot.td.classList.toggle("mx-has-liq", parts.hasLiq); slot.hasLiq = parts.hasLiq; }
+      if (slot.isMan !== parts.isMan) { slot.td.classList.toggle("mx-cell-manual", parts.isMan); slot.isMan = parts.isMan; }
+      if (slot.bg !== parts.bg) { slot.td.style.setProperty("--mx-bg", parts.bg); slot.bg = parts.bg; }
       if (slot.topHtml !== parts.topHtml) { slot.top.innerHTML = parts.topHtml; slot.topHtml = parts.topHtml; }
       if (slot.footHtml !== parts.footHtml) { slot.foot.innerHTML = parts.footHtml; slot.footHtml = parts.footHtml; }
     });
   });
+  if (typeof renderMatrixOpenPanel === "function") renderMatrixOpenPanel(d);
 }
 async function refreshMatrix() {
   if (MX.busy) return;
@@ -210,6 +215,8 @@ function initMatrix() {
   });
   if (typeof initArmTooltips === "function") initArmTooltips();
   if (typeof initOperatorControls === "function") initOperatorControls();
+  if (typeof initMatrixOpenPanel === "function") initMatrixOpenPanel();
+  if (window.vortexTableSort) vortexTableSort.initAll();
   refreshMatrix();
   setInterval(() => { if (MX.auto && !document.hidden) refreshMatrix(); }, 1000);
 }
@@ -224,17 +231,17 @@ def render_matrix_html() -> str:
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta name="color-scheme" content="dark">\n'
-        '<title>Matriz de Mando 14x4 // VORTEX-ALFA-4.3</title>\n'
-        f'<style>{MATRIX_CSS}\n{OPERATOR_CTRL_CSS}\n{ARM_TOOLTIP_CSS}</style>\n</head>\n<body>\n'
+        '<title>Matriz de Mando 16x4 // VORTEX-ALFA-4.3</title>\n'
+        f'<style>{MATRIX_CSS}\n{OPERATOR_CTRL_CSS}\n{ARM_TOOLTIP_CSS}\n{TABLE_SORT_CSS}\n{MATRIX_OPEN_PANEL_CSS}</style>\n</head>\n<body>\n'
         '<div class="mx-shell">\n'
         '  <header class="mx-top">\n'
         '    <div class="mx-brand">\n'
-        '      <h1>Matriz de Mando <span id="mxDim">14&times;4</span></h1>\n'
+        '      <h1>Matriz de Mando <span id="mxDim">16&times;4</span></h1>\n'
         '      <span id="mxClock" class="mx-clock">0d 00h 00m</span>\n'
         '      <span id="stBadge" class="badge b-warn">WAITING</span>\n'
         '      <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>\n'
         '      <span id="srcBadge" class="badge b-univ">60s Vault</span>\n'
-        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=342 | t_crit=4.1793</span>\n'
+        '      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=344 | t_crit=4.1806</span>\n'
         '      <span id="manualStatusMsg" class="badge b-lock"></span>\n'
         '      <span id="metaLine" class="mx-meta">Conectando a /api/matrix...</span>\n'
         '    </div>\n'
@@ -253,9 +260,10 @@ def render_matrix_html() -> str:
         '      <tbody id="mxBody"><tr><td class="mut" style="padding:12px">Cargando Matriz de Mando...</td></tr></tbody>\n'
         '    </table>\n'
         '  </main>\n'
+        f'  {render_matrix_open_panel_html()}\n'
         '  <div id="mxArmTip" class="mx-tip" role="tooltip" hidden></div>\n'
         '</div>\n'
-        f'<script>{COMMON_JS}\n{OPERATOR_CTRL_JS}\n{ARM_TOOLTIP_JS}\n{MATRIX_JS}\n</script>\n'
+        f'<script>{COMMON_JS}\n{OPERATOR_CTRL_JS}\n{TABLE_SORT_JS}\n{ARM_TOOLTIP_JS}\n{MATRIX_OPEN_PANEL_JS}\n{MATRIX_JS}\n</script>\n'
         '</body>\n</html>\n'
     )
 

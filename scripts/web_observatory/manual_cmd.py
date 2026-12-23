@@ -1,4 +1,4 @@
-"""Strict atomic manual-command queue writer for M4Manual Observatory controls."""
+"""Strict atomic manual-command queue writer for manual Observatory arms (M3Manual, M5Manual, M4Manual)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 MAX_MANUAL_BODY_BYTES = 4096
 MANUAL_ARM_NAME = "M4Manual"
+MANUAL_ARM_NAMES = frozenset({"M3Manual", "M5Manual", "M4Manual"})
 _SYM_RE = re.compile(r"^[A-Z0-9]{4,20}$")
 _TIER_RE = re.compile(r"^(?:Tier)?([1-9][0-9]{1,5})$")
 VALID_TIERS = frozenset({"Tier100", "Tier200", "Tier1000", "Tier2000"})
@@ -76,13 +77,13 @@ def _validate_tier(raw: Any) -> str:
 
 
 def _validate_arm(raw: Any) -> str:
-    if raw != MANUAL_ARM_NAME:
+    if not isinstance(raw, str) or raw not in MANUAL_ARM_NAMES:
         raise ManualCmdError(
             400,
             "arm_not_manual",
-            f"manual commands are strictly restricted to arm '{MANUAL_ARM_NAME}'",
+            "manual commands are strictly restricted to M3Manual, M5Manual, or M4Manual",
         )
-    return MANUAL_ARM_NAME
+    return raw
 
 
 def _validate_cmd_id(raw: Any) -> str:
@@ -103,7 +104,7 @@ def _validate_cmd_id(raw: Any) -> str:
 
 
 def validate_set_target_payload(payload: Any) -> dict[str, Any]:
-    """Validates SetManualTarget JSON for M4Manual (0 = OFF, 1..=590 bps)."""
+    """Validates SetManualTarget JSON for manual arms (0 = OFF, 1..=590 bps)."""
     if not isinstance(payload, dict):
         raise ManualCmdError(400, "invalid_json", "request body must be a JSON object")
     extra = set(payload.keys()) - _TARGET_ALLOWED_KEYS
@@ -127,7 +128,7 @@ def validate_set_target_payload(payload: Any) -> dict[str, Any]:
 
 
 def validate_global_drain_payload(payload: Any) -> dict[str, Any]:
-    """Validates global SetGlobalDrain JSON (enabled: strict bool across all 56 portfolios)."""
+    """Validates global SetGlobalDrain JSON (enabled: strict bool across all 64 portfolios)."""
     if not isinstance(payload, dict):
         raise ManualCmdError(400, "invalid_json", "request body must be a JSON object")
     extra = set(payload.keys()) - _DRAIN_ALLOWED_KEYS
@@ -249,7 +250,7 @@ def enqueue_set_target(
     vault_dir: Optional[Path] = None,
     cmd_id: Any = None,
 ) -> tuple[int, dict[str, Any]]:
-    """Validates and enqueues atomic SetManualTarget command for M4Manual."""
+    """Validates and enqueues atomic SetManualTarget command for manual arms."""
     if cmd_dir is None:
         raise ManualCmdError(503, "manual_disabled", "--manual-cmd-dir is not configured")
     payload: dict[str, Any] = {"arm": arm, "tier": tier, "target_bps": target_bps}

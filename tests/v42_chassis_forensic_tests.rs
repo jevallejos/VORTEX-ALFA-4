@@ -1492,7 +1492,7 @@ fn test_full_e2e_v43_chassis_14_arms_56_portfolios_zero_drift() -> TestResult {
 
     let sum: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
     check(
-        sum.m_cum_ref == 342 && sum.portfolios.len() == 56 && sum.global_max_abs_drift_e8 == 0,
+        sum.m_cum_ref == 344 && sum.portfolios.len() == 64 && sum.global_max_abs_drift_e8 == 0,
         &format!(
             "summary invariant failed: m_cum_ref={} port={} drift={}",
             sum.m_cum_ref,

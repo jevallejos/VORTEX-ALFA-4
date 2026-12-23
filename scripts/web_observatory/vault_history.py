@@ -155,18 +155,18 @@ def is_target01_any(arm: str) -> bool:
 
 
 def is_manual_any(arm: str) -> bool:
-    """Return True if active or historical arm is the M4Manual variant."""
+    """Return True if active or historical arm is a manual operator-controlled variant (M3Manual, M5Manual, M4Manual)."""
     return is_manual_arm(arm) if arm in ARM_META else ("Manual" in arm)
 
 
 def uses_storm_shield_any(arm: str) -> bool:
     """Return True if active or historical arm enforces StormShield A2.4."""
-    return uses_storm_shield_arm(arm) if arm in ARM_META else ("Fortress" in arm or "Manual" in arm)
+    return uses_storm_shield_arm(arm) if arm in ARM_META else ("Fortress" in arm or arm == "M4Manual")
 
 
 def uses_dir_drift_any(arm: str) -> bool:
     """Return True if active or historical arm enforces EXP_05_DIR_DRIFT."""
-    return uses_dir_drift_arm(arm) if arm in ARM_META else ("Manual" in arm)
+    return uses_dir_drift_arm(arm) if arm in ARM_META else (arm == "M4Manual")
 
 
 def target_bps_any(arm: str, tier: str) -> int | None:

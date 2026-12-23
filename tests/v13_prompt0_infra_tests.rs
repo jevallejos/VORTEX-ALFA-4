@@ -799,10 +799,10 @@ fn tiers_5_scales_zero_drift() -> TestResult {
     let _out = run_cli(args)?;
 
     let summary: AblationSummary = serde_json::from_str(&fs::read_to_string(&summary_p)?)?;
-    check(summary.m_cum_ref == 342, "summary.m_cum_ref must be 342")?;
+    check(summary.m_cum_ref == 344, "summary.m_cum_ref must be 344")?;
     check(
-        summary.portfolios.len() == 70,
-        "expected 14 arms x 5 tiers = 70 portfolios",
+        summary.portfolios.len() == 80,
+        "expected 16 arms x 5 tiers = 80 portfolios",
     )?;
     check(
         summary.global_max_abs_drift_e8 == 0,
@@ -941,10 +941,12 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         "M3_CycleV2".to_string(),
         "M3_TargetV3".to_string(),
         "M3_Target01".to_string(),
+        "M3_Manual".to_string(),
         "M5_Heavy_Ref".to_string(),
         "M5_Heavy_CycleV2".to_string(),
         "M5_Heavy_TargetV3".to_string(),
         "M5_Heavy_Target01".to_string(),
+        "M5_Manual".to_string(),
         "M4_Ref".to_string(),
         "M4_FortressV3".to_string(),
         "M4_TargetV3".to_string(),
@@ -973,6 +975,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     expected_arm_files.insert(ArmId::M3CycleV2, ("M3_CycleV2", "M3CycleV2"));
     expected_arm_files.insert(ArmId::M3TargetV3, ("M3_TargetV3", "M3TargetV3"));
     expected_arm_files.insert(ArmId::M3Target01, ("M3_Target01", "M3Target01"));
+    expected_arm_files.insert(ArmId::M3Manual, ("M3_Manual", "M3Manual"));
     expected_arm_files.insert(ArmId::M5HeavyRef, ("M5_Heavy_Ref", "M5HeavyRef"));
     expected_arm_files.insert(
         ArmId::M5HeavyCycleV2,
@@ -986,6 +989,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         ArmId::M5HeavyTarget01,
         ("M5_Heavy_Target01", "M5HeavyTarget01"),
     );
+    expected_arm_files.insert(ArmId::M5Manual, ("M5_Manual", "M5Manual"));
     expected_arm_files.insert(ArmId::M4Ref, ("M4_Ref", "M4Ref"));
     expected_arm_files.insert(ArmId::M4FortressV3, ("M4_FortressV3", "M4FortressV3"));
     expected_arm_files.insert(ArmId::M4TargetV3, ("M4_TargetV3", "M4TargetV3"));
@@ -1169,7 +1173,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     let latest: VaultLatestState =
         serde_json::from_str(&fs::read_to_string(vault_root.join("latest_state.json"))?)?;
     check(
-        latest.snapshots.len() == 70 && latest.global_max_abs_drift_e8 == 0,
+        latest.snapshots.len() == 80 && latest.global_max_abs_drift_e8 == 0,
         "latest_state",
     )?;
     let sum_all: VaultSummaryAll =
@@ -1188,9 +1192,9 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
     }
     check(mkt_cnt > 0, "market_1m.jsonl must be non-empty")?;
     check(
-        sum_all.arm_vaults.len() == 14
+        sum_all.arm_vaults.len() == 16
             && sum_all.global_max_abs_drift_e8 == 0
-            && sum_all.summary.portfolios.len() == 70
+            && sum_all.summary.portfolios.len() == 80
             && sum_all.summary.global_max_abs_drift_e8 == 0,
         "summary_all",
     )?;
@@ -1969,10 +1973,12 @@ fn dormant_v13_hooks_unit_and_integration() -> TestResult {
         "M3_CycleV2",
         "M3_TargetV3",
         "M3_Target01",
+        "M3_Manual",
         "M5_Heavy_Ref",
         "M5_Heavy_CycleV2",
         "M5_Heavy_TargetV3",
         "M5_Heavy_Target01",
+        "M5_Manual",
         "M4_Ref",
         "M4_FortressV3",
         "M4_TargetV3",

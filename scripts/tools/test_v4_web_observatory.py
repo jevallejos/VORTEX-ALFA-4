@@ -98,8 +98,8 @@ def _tier_w0_usd(tier: str) -> int:
     return {"Tier100": 100, "Tier200": 200, "Tier1000": 1000, "Tier2000": 2000}[tier]
 
 
-def _seed_rich_14_vault_fixture(vault_dir: Path) -> None:
-    """Populate realistic 14-vault x 4-tier V4.3 JSONL (with root market_1m.jsonl) + latest_state."""
+def _seed_rich_16_vault_fixture(vault_dir: Path) -> None:
+    """Populate realistic 16-vault x 4-tier V4.3 JSONL (with root market_1m.jsonl) + latest_state."""
     base_ns = 1_770_000_000_000_000_000
     snapshots: list[dict] = []
     open_positions: list[dict] = []
@@ -167,10 +167,10 @@ def _seed_rich_14_vault_fixture(vault_dir: Path) -> None:
                     "vault_locked_e8": vl_e8,
                 }
             elif cyc_var:
-                cf_var = "Manual" if arm == "M4Manual" else "V2"
+                cf_var = "Manual" if arm in ("M3Manual", "M5Manual", "M4Manual") else "V2"
                 cyc_obj = {
                     "variant": cf_var,
-                    "cycle_state": "MANUAL" if arm == "M4Manual" else ("WATCHING" if arm in ("M3CycleV2", "M4FortressV3") else "LOCKED_24H"),
+                    "cycle_state": "MANUAL" if arm in ("M3Manual", "M5Manual", "M4Manual") else ("WATCHING" if arm in ("M3CycleV2", "M4FortressV3") else "LOCKED_24H"),
                     "cycle_elapsed_h": 26.5 + arm_idx * 0.25,
                     "cycle_op_gain_e8": 450_000_000,
                     "liq_debt_e8": 50_000_000 if (arm == "M3CycleV2" and tier == "Tier100") else 0,
@@ -602,10 +602,10 @@ class TestV4WebObservatory(unittest.TestCase):
         self.assertTrue(args_v4.offline_klines)
         self.assertEqual(args_v4.port, 8794)
 
-    def test_live_14_vault_4_tier_http_endpoints_and_html_audit(self) -> None:
+    def test_live_16_vault_4_tier_http_endpoints_and_html_audit(self) -> None:
         with tempfile.TemporaryDirectory(prefix="va43_web_obs_") as tmp:
             vdir = Path(tmp) / "vault_v4"
-            _seed_rich_14_vault_fixture(vdir)
+            _seed_rich_16_vault_fixture(vdir)
 
             store = web.VaultObservatoryStore(vault_dir=vdir)
             kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True)
@@ -620,20 +620,20 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertEqual(json.loads(body), {"ok": True})
 
-                # 2. /api/status (14x4=56 portfolios, 25x4=100 diffs, M3->M5->M4 order, market_1m.jsonl, storm_shield)
+                # 2. /api/status (16x4=64 portfolios, 29x4=116 diffs, M3->M5->M4 order, market_1m.jsonl, storm_shield)
                 code, _ct, body = _http_get(base_url, "/api/status")
                 self.assertEqual(code, 200)
                 st = json.loads(body)
                 self.assertEqual(st["status"], "PULSE")
-                self.assertEqual(st["m_cum"], 342)
-                self.assertEqual(st["m_cum_ref"], 342)
-                self.assertAlmostEqual(st["t_crit"], 4.1793, places=4)
+                self.assertEqual(st["m_cum"], 344)
+                self.assertEqual(st["m_cum_ref"], 344)
+                self.assertAlmostEqual(st["t_crit"], 4.1806, places=4)
                 expected_order = [a for a, *_ in V4_ARMS]
                 self.assertEqual(st["active_arms"], expected_order)
                 self.assertEqual(st["active_tiers"], ["Tier100", "Tier200", "Tier1000", "Tier2000"])
-                self.assertEqual(st["matrix_dims"], {"arms": 14, "tiers": 4, "portfolios": 56})
+                self.assertEqual(st["matrix_dims"], {"arms": 16, "tiers": 4, "portfolios": 64})
                 self.assertEqual(st["global_max_abs_drift_e8"], 0)
-                self.assertEqual(len(st["portfolios"]), 56)
+                self.assertEqual(len(st["portfolios"]), 64)
                 self.assertEqual([r["arm"] for r in st["heatmap"]], expected_order)
                 self.assertNotIn("heatmap_9x3", st)
                 for row in st["heatmap"]:
@@ -642,27 +642,27 @@ class TestV4WebObservatory(unittest.TestCase):
                         self.assertIn("upnl_pct_cap", cell)
                         self.assertIn("storm_shield_vetoes", cell)
                 self.assertEqual(len(st["differentials"]), len(CAUSAL_DIFF_PAIRS) * 4)
-                self.assertEqual(len(st["differentials"]), 100)
+                self.assertEqual(len(st["differentials"]), 116)
 
                 goal = st["goal_100_to_150"]
                 self.assertEqual(goal["start_usd"], GOAL_START_USD)
                 self.assertEqual(goal["target_usd"], GOAL_TARGET_USD)
                 self.assertEqual(goal["tier"], "Tier100")
                 self.assertEqual([a["arm"] for a in goal["arms"]], expected_order)
-                self.assertEqual(len(goal["arms"]), 14)
+                self.assertEqual(len(goal["arms"]), 16)
                 m3_goal = next(a for a in goal["arms"] if a["arm"] == "M3CycleV2")
                 self.assertAlmostEqual(m3_goal["current_e_mtm_usd"], 150.0, places=4)
                 self.assertTrue(m3_goal["hit_150"])
 
                 self.assertGreaterEqual(st["feeder_health"]["events_count"], 1)
                 self.assertEqual(st["feeder_health"]["reconnects_count"], 1)
-                self.assertEqual(st["post_close_summary"]["total"], 56)
-                self.assertEqual(st["post_close_summary"]["completed"], 56)
+                self.assertEqual(st["post_close_summary"]["total"], 64)
+                self.assertEqual(st["post_close_summary"]["completed"], 64)
                 self.assertEqual(st["mid_e8_coverage"]["source"], "market_1m.jsonl")
                 self.assertEqual(st["mid_e8_coverage"]["market_1m_pulses"], 4)
                 self.assertEqual(st["mid_e8_coverage"]["coverage_pct"], 100.0)
                 self.assertEqual([v["arm"] for v in st["vaults_health"]], expected_order)
-                self.assertEqual(len(st["vaults_health"]), 14)
+                self.assertEqual(len(st["vaults_health"]), 16)
                 for vh in st["vaults_health"]:
                     for req_k in (
                         "post_close_count", "queue_abort_count", "slot_veto_count",
@@ -721,11 +721,11 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertEqual(code, 200)
                 aud = json.loads(body)
                 self.assertEqual(aud["classification"], "DIAGNOSTIC_ABLATION_ONLY")
-                self.assertEqual(aud["m_cum"], 342)
-                self.assertAlmostEqual(aud["t_crit"], 4.1793, places=4)
+                self.assertEqual(aud["m_cum"], 344)
+                self.assertAlmostEqual(aud["t_crit"], 4.1806, places=4)
                 self.assertEqual(aud["active_arms"], expected_order)
-                self.assertEqual(len(aud["differentials"]), 100)
-                self.assertEqual(len(aud["vaults_health"]), 14)
+                self.assertEqual(len(aud["differentials"]), 116)
+                self.assertEqual(len(aud["vaults_health"]), 16)
                 self.assertEqual(aud["mid_e8_coverage"]["source"], "market_1m.jsonl")
                 self.assertEqual(
                     set(aud["server_health"]["services"].keys()),
@@ -736,9 +736,9 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertEqual(code, 200)
                 aud_txt = body.decode("utf-8")
                 self.assertIn("=== VORTEX-ALFA-4.3 FORENSIC AUDIT (DIAGNOSTIC_ABLATION_ONLY) ===", aud_txt)
-                self.assertIn("M_cum=342 | t_crit=4.1793", aud_txt)
+                self.assertIn("M_cum=344 | t_crit=4.1806", aud_txt)
                 self.assertIn("vortex-alfa4-tg.service", aud_txt)
-                self.assertIn("MATRIZ 56 PORTAFOLIOS (14 BRAZOS x 4 TIERS)", aud_txt)
+                self.assertIn("MATRIZ 64 PORTAFOLIOS (16 BRAZOS x 4 TIERS)", aud_txt)
                 self.assertIn("VolCap=", aud_txt)
                 self.assertIn("StormShield=", aud_txt)
                 for arm, *_ in V4_ARMS:
@@ -880,7 +880,7 @@ class TestV4WebObservatory(unittest.TestCase):
                         'id="drainBanner"',
                         "MODE-DRAIN: OFF",
                         "UPTIME CONTINUO",
-                        "VORTEX-ALFA-4.3 | M_cum=342 | t_crit=4.1793",
+                        "VORTEX-ALFA-4.3 | M_cum=344 | t_crit=4.1806",
                         "upnlVsNetInfo",
                     ):
                         self.assertIn(req_tok, html, msg=f"missing {req_tok} in {route}")
@@ -895,9 +895,11 @@ class TestV4WebObservatory(unittest.TestCase):
                     m3r_pos = html.index('"M3Ref"')
                     m3v2_pos = html.index('"M3CycleV2"')
                     m3v3_pos = html.index('"M3TargetV3"')
+                    m3m_pos = html.index('"M3Manual"')
                     m5r_pos = html.index('"M5HeavyRef"')
                     m5v2_pos = html.index('"M5HeavyCycleV2"')
                     m5v3_pos = html.index('"M5HeavyTargetV3"')
+                    m5m_pos = html.index('"M5Manual"')
                     m4r_pos = html.index('"M4Ref"')
                     m4f3_pos = html.index('"M4FortressV3"')
                     m4v3_pos = html.index('"M4TargetV3"')
@@ -905,10 +907,12 @@ class TestV4WebObservatory(unittest.TestCase):
                     m4m_pos = html.index('"M4Manual"')
                     self.assertLess(m3r_pos, m3v2_pos)
                     self.assertLess(m3v2_pos, m3v3_pos)
-                    self.assertLess(m3v3_pos, m5r_pos)
+                    self.assertLess(m3v3_pos, m3m_pos)
+                    self.assertLess(m3m_pos, m5r_pos)
                     self.assertLess(m5r_pos, m5v2_pos)
                     self.assertLess(m5v2_pos, m5v3_pos)
-                    self.assertLess(m5v3_pos, m4r_pos)
+                    self.assertLess(m5v3_pos, m5m_pos)
+                    self.assertLess(m5m_pos, m4r_pos)
                     self.assertLess(m4r_pos, m4f3_pos)
                     self.assertLess(m4f3_pos, m4v3_pos)
                     self.assertLess(m4v3_pos, m4v4_pos)
@@ -931,10 +935,12 @@ class TestV4WebObservatory(unittest.TestCase):
                     # Verify M3 -> M5 -> M4 order in <select> options
                     self.assertLess(html.index('<option value="M3Ref"'), html.index('<option value="M3CycleV2"'))
                     self.assertLess(html.index('<option value="M3CycleV2"'), html.index('<option value="M3TargetV3"'))
-                    self.assertLess(html.index('<option value="M3TargetV3"'), html.index('<option value="M5HeavyRef"'))
+                    self.assertLess(html.index('<option value="M3TargetV3"'), html.index('<option value="M3Manual"'))
+                    self.assertLess(html.index('<option value="M3Manual"'), html.index('<option value="M5HeavyRef"'))
                     self.assertLess(html.index('<option value="M5HeavyRef"'), html.index('<option value="M5HeavyCycleV2"'))
                     self.assertLess(html.index('<option value="M5HeavyCycleV2"'), html.index('<option value="M5HeavyTargetV3"'))
-                    self.assertLess(html.index('<option value="M5HeavyTargetV3"'), html.index('<option value="M4Ref"'))
+                    self.assertLess(html.index('<option value="M5HeavyTargetV3"'), html.index('<option value="M5Manual"'))
+                    self.assertLess(html.index('<option value="M5Manual"'), html.index('<option value="M4Ref"'))
                     self.assertLess(html.index('<option value="M4Ref"'), html.index('<option value="M4FortressV3"'))
                     self.assertLess(html.index('<option value="M4FortressV3"'), html.index('<option value="M4TargetV3"'))
                     self.assertLess(html.index('<option value="M4TargetV3"'), html.index('<option value="M4TargetV4"'))
@@ -1509,7 +1515,7 @@ class TestV4WebObservatory(unittest.TestCase):
                             "arm_vaults": [],
                             "summary": {
                                 "classification": "DIAGNOSTIC_ABLATION_ONLY",
-                                "m_cum_ref": 342,
+                                "m_cum_ref": 344,
                                 "events_total": 44_000,
                                 "global_max_abs_drift_e8": 0,
                                 "portfolios": snaps,
@@ -1523,7 +1529,7 @@ class TestV4WebObservatory(unittest.TestCase):
                 self.assertEqual(spy_calls["n"], 2, msg="expected immediate cache invalidation when summary_all.json appeared")
                 fin_st = json.loads(b3)
                 self.assertEqual(fin_st["status"], "FINAL_SUMMARY")
-                self.assertEqual(len(fin_st["portfolios"]), 56)
+                self.assertEqual(len(fin_st["portfolios"]), 64)
             finally:
                 srv.shutdown()
                 srv.server_close()
@@ -1586,12 +1592,12 @@ class TestV4WebObservatory(unittest.TestCase):
                 st = json.loads(body)
                 self.assertEqual(st["status"], "FINAL_SUMMARY")
                 self.assertEqual(st["m_cum"], M_CUM_V4)
-                self.assertEqual(st["m_cum"], 342)
+                self.assertEqual(st["m_cum"], 344)
                 self.assertAlmostEqual(st["t_crit"], T_CRIT_V4, places=4)
                 self.assertEqual(st["global_max_abs_drift_e8"], 0)
-                self.assertEqual(len(st["portfolios"]), 56)
-                self.assertEqual(len(st["differentials"]), 100)
-                self.assertEqual(len(st["vaults_health"]), 14)
+                self.assertEqual(len(st["portfolios"]), 64)
+                self.assertEqual(len(st["differentials"]), 116)
+                self.assertEqual(len(st["vaults_health"]), 16)
                 self.assertGreater(st["feeder_health"]["events_count"], 0)
                 self.assertEqual(st["post_close_summary"]["total"], 0)
                 self.assertEqual(st["mid_e8_coverage"]["source"], "market_1m.jsonl")
@@ -1615,7 +1621,7 @@ class TestV4WebObservatory(unittest.TestCase):
             pilot = web.PilotStateStore(sum_p, out_p, None)
             p_snap = pilot.snapshot(force_health=True)
             self.assertEqual(p_snap["status"], "FINAL_SUMMARY")
-            self.assertEqual(p_snap["m_cum_ref"], 342)
+            self.assertEqual(p_snap["m_cum_ref"], 344)
             self.assertEqual(p_snap["global_max_abs_drift_e8"], 0)
             self.assertEqual(len(p_snap["portfolios"]), 12)
             self.assertEqual(len(p_snap["differentials"]), 8)
@@ -1981,7 +1987,7 @@ class TestV4WebObservatory(unittest.TestCase):
         """Verify UI-01 filter controls, Limpiar filtros, aria-sort headers, 0 CDNs, and 0 ALL/Todos on / and /legacy."""
         with tempfile.TemporaryDirectory(prefix="va43_ui01_html_") as tmp:
             vdir = Path(tmp) / "vault_html"
-            _seed_rich_14_vault_fixture(vdir)
+            _seed_rich_16_vault_fixture(vdir)
             store = web.VaultObservatoryStore(vault_dir=vdir)
             kcache = web.KlinesCache(vault_dir=vdir, store=store, offline=True)
             srv = ThreadingHTTPServer(("127.0.0.1", 0), web.make_observatory_handler(store, kcache))
@@ -2284,7 +2290,7 @@ class TestV4WebObservatory(unittest.TestCase):
         """Verify TargetMtmAll (+1%/+3%), CycleTargetFlush events/trades, EXP_05 dir_drift telemetry & tracemalloc < 25 MiB."""
         with tempfile.TemporaryDirectory(prefix="va43d_obs_") as tmp:
             vdir = Path(tmp) / "vault_v43d"
-            _seed_rich_14_vault_fixture(vdir)
+            _seed_rich_16_vault_fixture(vdir)
 
             # Inject EXP_05 dir_drift shield_veto_signal + CycleTargetFlush trade on M4_TargetV3 & M4_TargetV4
             base_ns = 1_770_000_000_000_000_000
@@ -2360,7 +2366,7 @@ class TestV4WebObservatory(unittest.TestCase):
                     st = json.loads(_http_get(base_url, "/api/status")[2])
                     by_key = {(p["arm"], p["tier"]): p for p in st["portfolios"]}
                     self.assertEqual(sum(1 for p in st["portfolios"] if p.get("is_target")), 28)
-                    self.assertEqual(sum(1 for p in st["portfolios"] if p.get("is_manual")), 4)
+                    self.assertEqual(sum(1 for p in st["portfolios"] if p.get("is_manual")), 12)
                     self.assertEqual(sum(1 for p in st["portfolios"] if p.get("uses_dir_drift")), 12)
                     for p in st["portfolios"]:
                         if p["arm"] in ("M3TargetV3", "M5HeavyTargetV3", "M4TargetV3"):
@@ -2381,7 +2387,7 @@ class TestV4WebObservatory(unittest.TestCase):
                             self.assertEqual(p["cycle_state"], "TARGET_ARMED")
                         else:
                             self.assertFalse(p["is_target"])
-                        self.assertEqual(p["is_manual"], p["arm"] == "M4Manual")
+                        self.assertEqual(p["is_manual"], p["arm"] in ("M3Manual", "M5Manual", "M4Manual"))
                         if p["arm"] in ("M4TargetV3", "M4TargetV4", "M4Manual"):
                             self.assertTrue(p["uses_dir_drift"])
                             self.assertEqual(p["dir_drift_vetoes"], 2)
@@ -2406,8 +2412,8 @@ class TestV4WebObservatory(unittest.TestCase):
                     dash_html = _http_get(base_url, "/")[2].decode("utf-8")
                     self.assertIn("TargetMtmAll", dash_html)
                     aud_txt = _http_get(base_url, "/api/audit?format=text")[2].decode("utf-8")
-                    self.assertIn("M_cum=342 | t_crit=4.1793", aud_txt)
-                    self.assertIn("MATRIZ 56 PORTAFOLIOS (14 BRAZOS x 4 TIERS)", aud_txt)
+                    self.assertIn("M_cum=344 | t_crit=4.1806", aud_txt)
+                    self.assertIn("MATRIZ 64 PORTAFOLIOS (16 BRAZOS x 4 TIERS)", aud_txt)
                 finally:
                     srv.shutdown()
                     srv.server_close()

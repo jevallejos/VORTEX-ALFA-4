@@ -103,7 +103,7 @@ pub fn build_open_positions(
         let sl_px_e8 = policy
             .telemetry_sl_bps(&p.sprt, sigma)
             .map(|r| bps_px_e8(p, r, sp, p.side != Side::Long));
-        let (cc_e8, r_cov, r_short) = if l.arm == ArmId::M4Manual {
+        let (cc_e8, r_cov, r_short) = if l.arm.is_manual() {
             let avail = l.manual_reserve_e8().max(0);
             let loss = (-upnl_e8).max(0);
             (

@@ -46,7 +46,7 @@ def render_dashboard_html() -> str:
     <div class="meta-row">
       <span id="stBadge" class="badge b-warn">WAITING</span>
       <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>
-      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=342 | t_crit=4.1793</span>
+      <span id="verBanner" class="badge b-info">VORTEX-ALFA-4.3 | M_cum=344 | t_crit=4.1806</span>
       <span id="manualStatusMsg" class="badge b-lock"></span>
       <span id="metaLine">Conectando a /api/status...</span>
     </div>
@@ -123,8 +123,8 @@ def render_dashboard_html() -> str:
       </div>
     </div>
     <div class="card-sec">
-      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">25</span> Pares V4.3)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M3 &rarr; M5 &rarr; M4)</span></div>
-      <div tabindex="0" role="region" aria-label="Diferenciales causales 25 pares" class="table-wrap">
+      <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">29</span> Pares V4.3)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M3 &rarr; M5 &rarr; M4)</span></div>
+      <div tabindex="0" role="region" aria-label="Diferenciales causales 29 pares" class="table-wrap">
         <table id="tblDiffs" data-sortable="1">
           <thead><tr>
             <th scope="col" class="l">Par Causal</th><th scope="col" class="l">Tier</th>

@@ -13,21 +13,22 @@ function getArmMetaUi(st, arm) {
       variant: m.arm_badge || (m.cycle_variant ? m.cycle_variant : "Ref"),
       isTarget: Boolean(m.is_target || arm.includes("Target")),
       isTarget01: Boolean(m.is_target01 || arm.includes("Target01")),
+      isManual: Boolean(m.is_manual || isManualArm(arm)),
       usesSS: Boolean(m.uses_storm_shield || m.is_fortress || arm.includes("Fortress")),
       usesDD: Boolean(m.uses_dir_drift),
     };
   }
   if (ARM_META_UI[arm]) return ARM_META_UI[arm];
-  const fam = arm.slice(0, 2), isT01 = arm.includes("Target01");
-  const v = isT01 ? "Target01 (+0.10%/+0.07%)"
+  const fam = arm.slice(0, 2), isT01 = arm.includes("Target01"), isMan = isManualArm(arm);
+  const v = isMan ? "MANUAL" : (isT01 ? "Target01 (+0.10%/+0.07%)"
     : (arm === "M4TargetV4" ? "Target V4 (+3.0%/+1.0%)"
       : (arm.includes("Target") ? "Target V3 (+1.0%)"
         : (arm.includes("Fortress") ? "V3 Fortress"
-          : (arm.includes("CycleV2") ? "V2+" : (arm.includes("Cycle") ? "V1+" : "Ref")))));
+          : (arm.includes("CycleV2") ? "V2+" : (arm.includes("Cycle") ? "V1+" : "Ref"))))));
   return {
     code: arm.replace(/Heavy|Cycle|Fortress|Target/g, (s) => (s === "Fortress" ? "F" : "")).slice(0, 5),
     fam, univ: fam === "M4" ? "U18" : (fam === "M5" ? "M5_17" : "M3_11"),
-    variant: v, isTarget: arm.includes("Target"), isTarget01: isT01, usesSS: arm.includes("Fortress"), usesDD: arm === "M4TargetV3" || arm === "M4TargetV4",
+    variant: v, isTarget: arm.includes("Target"), isTarget01: isT01, isManual: isMan, usesSS: arm.includes("Fortress"), usesDD: arm === "M4TargetV3" || arm === "M4TargetV4",
   };
 }
 function badgeClassForVariant(v) {
@@ -301,7 +302,7 @@ function renderTopbarCommon(d) {
   const dr = Number(d.global_max_abs_drift_e8 || 0), db = byId("driftBadge");
   if (db) { db.className = "badge " + (dr === 0 ? "b-ok" : "b-bad"); db.textContent = "DRIFT_E8: " + dr; }
   const vb = byId("verBanner");
-  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 342} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1793).toFixed(4)}`;
+  if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 344} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1806).toFixed(4)}`;
   const ml = byId("metaLine");
   if (ml) ml.textContent = `pulse #${d.pulse_seq ?? d.pulses ?? 0} | ${d.utc_now || "-"} | Eventos: ${Number(d.events_processed || 0).toLocaleString("en-US")} | Run: ${d.run_id || "-"} | ${d.classification || "DIAGNOSTIC_ABLATION_ONLY"}`;
   if (typeof renderOperatorBar === "function") renderOperatorBar(d);
@@ -351,10 +352,9 @@ function renderServerHealthHtml(sh, fh, d) {
   const wrn = (sh.warnings || []).slice(-3).map((x) => `<div class="warn">${esc(x)}</div>`).join("");
   return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${sv}</div><div class="sub">${esc([ram, dsk].filter(Boolean).join(" | "))}</div>${fhLine}${v43Line}${wrn}`;
 }
-function isManualArm(arm) {
-  const a = String(arm || "");
-  return a === "M4_Manual" || a === "M4Manual";
-}
+const _MANUAL_ARM_MAP = { M3Manual: "M3Manual", M3_Manual: "M3Manual", M5Manual: "M5Manual", M5_Manual: "M5Manual", M4Manual: "M4Manual", M4_Manual: "M4Manual" };
+function canonManualArm(arm) { return _MANUAL_ARM_MAP[String(arm || "").trim()] || ""; }
+function isManualArm(arm) { return Boolean(canonManualArm(arm)); }
 async function postManualCmd(url, body, msg) {
   if (!window.confirm(msg)) return;
   const bar = byId("manualStatusMsg");
@@ -371,14 +371,16 @@ async function postManualCmd(url, body, msg) {
 }
 function manualClosePos(arm, tier, symbol, side, ev, lossUsd, mrUsd) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
-  if (!isManualArm(arm)) return;
+  const cArm = canonManualArm(arm);
+  if (!cArm) return;
   const l = Number(lossUsd || 0), m = Number(mrUsd || 0);
   const fNote = l > 0 ? `\nReembolso F1/5: +${fmtUsd(l, false, 4)} (Saldo F1/5: ${fmtUsd(m, false, 4)} -> ${fmtUsd(Math.max(0, m - l), false, 4)})` : "";
-  return postManualCmd("/api/manual/close-position", { arm: "M4Manual", tier, symbol, side }, `Confirmar cierre 1-a-1 M4Manual (${tier})?\n${symbol} ${side} (Cooldown 30m)${fNote}`);
+  return postManualCmd("/api/manual/close-position", { arm: cArm, tier, symbol, side }, `Confirmar cierre 1-a-1 ${cArm} (${tier})?\n${symbol} ${side} (Cooldown 30m)${fNote}`);
 }
 function manualCloseCycle(arm, tier, ev) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
-  if (!isManualArm(arm)) return;
-  return postManualCmd("/api/manual/close-cycle", { arm: "M4Manual", tier }, `Confirmar cierre total de ciclo M4Manual (${tier})?\nLiquida 100% abiertas + NET_50_50.`);
+  const cArm = canonManualArm(arm);
+  if (!cArm) return;
+  return postManualCmd("/api/manual/close-cycle", { arm: cArm, tier }, `Confirmar cierre total de ciclo ${cArm} (${tier})?\nLiquida 100% abiertas + NET_50_50.`);
 }
 """

@@ -1,5 +1,5 @@
 [Unit]
-Description=VORTEX-ALFA-4.3 Continuous (VORTEX_MAX_SECS=0) CycleV2 Unified, TargetV3/V4, Target01, Fortress V3 & M4Manual Ablation Engine (24 Symbols, 14 Arms, 4 Tiers = 56 Portfolios, 14 Vaults + market_1m.jsonl, Single-Shot Disabled)
+Description=VORTEX-ALFA-4.3 Continuous (VORTEX_MAX_SECS=0) CycleV2 Unified, TargetV3/V4, Target01, Fortress V3 & M3Manual, M5Manual & M4Manual Ablation Engine (24 Symbols, 16 Arms, 4 Tiers = 64 Portfolios, 16 Vaults + market_1m.jsonl, Single-Shot Disabled)
 After=network-online.target
 Wants=network-online.target
 
@@ -16,7 +16,7 @@ Environment=VORTEX_LIVE_MATRIX_SECS=1
 ExecStart=/bin/bash /home/ubuntu/vortex-alfa-4/deploy/v4/run_v4_168h.sh
 Nice=15
 IOSchedulingClass=idle
-MemoryHigh=768M
+MemoryHigh=832M
 MemoryMax=1024M
 NoNewPrivileges=true
 PrivateTmp=true

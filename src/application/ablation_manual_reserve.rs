@@ -6,7 +6,7 @@ use crate::application::ablation_manual_state::{
 use crate::domain::signals::ablation_types::{de_i128, de_opt_i128, ArmId, CapitalTier};
 use crate::domain::types::{Side, SCALE_E8};
 
-/// Zero-alloc fixed-layout Fondo 1/5 reserve state exclusive to `M4Manual` (`64 B`).
+/// Zero-alloc fixed-layout Fondo 1/5 reserve state for manual arms (`M3Manual`, `M5Manual`, `M4Manual`) (`64 B`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManualReserveState {
@@ -17,6 +17,8 @@ pub struct ManualReserveState {
     pub manual_reserve_reimbursements: u64,
 }
 const _: () = assert!(std::mem::size_of::<ManualReserveState>() == 64);
+const _: () = assert!(std::mem::size_of::<[ManualReserveState; 4]>() == 256);
+const _: () = assert!(std::mem::size_of::<[[ManualReserveState; 4]; ArmId::MANUAL_COUNT]>() == 768);
 
 impl ManualReserveState {
     #[must_use]

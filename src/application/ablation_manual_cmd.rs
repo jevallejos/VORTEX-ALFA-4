@@ -16,7 +16,7 @@ use crate::application::ablation_v43_sensors::{
 };
 use crate::application::ablation_vault_summary::sweep_arm_and_log;
 use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_types::{CapitalTier, ExitReason};
+use crate::domain::signals::ablation_types::{ArmId, CapitalTier, ExitReason};
 use crate::domain::types::Side;
 
 impl AblationRunner {
@@ -117,11 +117,9 @@ impl AblationRunner {
         F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>,
     {
         let n_tiers = self.tiers.len().max(1);
-        let Some(full_idx) = self
-            .arms
-            .iter()
-            .position(|a| a.policy.is_manual_arm() && a.ledger.tier == cmd.tier)
-        else {
+        let Some(full_idx) = self.arms.iter().position(|a| {
+            a.policy.is_manual_arm() && a.ledger.arm == cmd.arm_id && a.ledger.tier == cmd.tier
+        }) else {
             let m = RejectMeta::for_tier(
                 cmd.cmd_id,
                 cmd.arm,
@@ -140,7 +138,7 @@ impl AblationRunner {
             } => self.exec_manual_pos_close(
                 idxs,
                 cmd.cmd_id,
-                cmd.tier,
+                (cmd.arm_id, cmd.tier),
                 (symbol, side, trade_id),
                 ts,
                 on_trade,
@@ -158,7 +156,7 @@ impl AblationRunner {
         &mut self,
         (full_idx, arm_idx): (usize, usize),
         cmd_id: String,
-        tier: CapitalTier,
+        (arm_id, tier): (ArmId, CapitalTier),
         (symbol, side, trade_id): (String, Side, Option<u64>),
         ts: (i64, i64),
         on_trade: &mut F,
@@ -169,13 +167,13 @@ impl AblationRunner {
         let Some(pos) = self.arms[full_idx].ledger.positions.get(&symbol).cloned() else {
             return self.emit_manual_reject(
                 ts.0,
-                RejectMeta::for_pos(cmd_id, tier, symbol, side, "position_not_found"),
+                RejectMeta::for_pos(cmd_id, arm_id, tier, symbol, side, "position_not_found"),
             );
         };
         if pos.side != side {
             return self.emit_manual_reject(
                 ts.0,
-                RejectMeta::for_pos(cmd_id, tier, symbol, side, "side_mismatch"),
+                RejectMeta::for_pos(cmd_id, arm_id, tier, symbol, side, "side_mismatch"),
             );
         }
         let (exit_px_e8, net_close_taker_e8) = self.arms[full_idx]
@@ -184,8 +182,14 @@ impl AblationRunner {
         let avail_res = self.arms[full_idx].ledger.manual_reserve_e8();
         let Ok(loss_e8) = check_close_covered(net_close_taker_e8, avail_res) else {
             let req = (-net_close_taker_e8).max(0);
-            let meta =
-                RejectMeta::for_pos(cmd_id, tier, symbol, side, "insufficient_manual_reserve");
+            let meta = RejectMeta::for_pos(
+                cmd_id,
+                arm_id,
+                tier,
+                symbol,
+                side,
+                "insufficient_manual_reserve",
+            );
             return self.emit_manual_reject_res(ts.0, meta, Some((req, avail_res)));
         };
         let arm = &mut self.arms[full_idx];
