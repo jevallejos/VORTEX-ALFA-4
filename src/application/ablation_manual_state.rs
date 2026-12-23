@@ -1,12 +1,9 @@
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 
-use crate::application::ablation_fifo::FifoDualClockEngine;
-use crate::application::ablation_fifo_types::WireAction;
 use crate::application::ablation_hooks::bbo_px;
 use crate::application::ablation_ledger::{PortfolioLedger, Res};
 use crate::application::ablation_ledger_ops::BookMap;
+pub(crate) use crate::application::ablation_manual_vault::collect_fifo_symbols;
 use crate::application::ablation_target_cycle::TargetCycleController;
 use crate::application::ablation_telemetry::LedgerClose;
 use crate::application::ablation_v43_sensors::{
@@ -17,6 +14,7 @@ use crate::domain::cycle_flush::{
     ratio_bps_ceil, ratio_pct_f64, CycleFlushEvent, CycleFlushTelemetry, CycleFlushVariant,
     CyclePhase, NS_PER_HOUR, NS_PER_SEC,
 };
+use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals::SignalEngine;
 use crate::domain::signals::ablation_types::{ArmId, CapitalTier, ExitReason};
 use crate::domain::types::Side;
@@ -183,10 +181,8 @@ impl ManualCycleController {
     }
     pub fn on_trade_closed(&mut self, net_pnl_e8: i128, reason: ExitReason) {
         if reason == ExitReason::IsolatedLiquidation {
-            self.state.liq_debt_e8 = self
-                .state
-                .liq_debt_e8
-                .saturating_add(net_pnl_e8.saturating_neg().max(0));
+            let loss = net_pnl_e8.saturating_neg().max(0);
+            self.state.liq_debt_e8 = self.state.liq_debt_e8.saturating_add(loss);
         } else if reason != ExitReason::ManualCycleFlush {
             self.state.cycle_realized_net_e8 =
                 self.state.cycle_realized_net_e8.saturating_add(net_pnl_e8);
@@ -205,62 +201,57 @@ impl ManualCycleController {
     {
         let ts_ns = ts.0;
         self.ensure_started(ts_ns);
-        let w_base = self.state.w0_e8.max(self.state.cycle_start_w_op_e8);
+        let st = &mut self.state;
+        let w_base = st.w0_e8.max(st.cycle_start_w_op_e8);
         let (e_real, _, _) = TargetCycleController::compute_realizable_equity_e8(ledger, books)?;
         let syms: Vec<String> = ledger.positions.keys().cloned().collect();
         let mut closed_cnt = 0usize;
         for sym in &syms {
-            let Some(pos) = ledger.positions.get(sym) else {
+            let Some((q, px)) = ledger
+                .positions
+                .get(sym)
+                .map(|p| (p.qty_e8, bbo_px(books, p)))
+            else {
                 continue;
             };
-            let (q, px) = (pos.qty_e8, bbo_px(books, pos));
             let rsn = ExitReason::ManualCycleFlush;
             if let Some(mut rec) = ledger.apply_exit_fill(sym, px, q, true, ts_ns, rsn)? {
-                rec.record.exit_snap =
-                    capture_exit_micro_snap(sig_eng.symbol_state(sym), rec.record.side, ts_ns);
+                let sym_st = sig_eng.symbol_state(sym);
+                rec.record.exit_snap = capture_exit_micro_snap(sym_st, rec.record.side, ts_ns);
                 rec.record.exit_queue_wait_ms = resolve_exit_queue_wait_ms(rsn, true, 0);
                 on_closed(ledger, rec)?;
                 closed_cnt += 1;
             }
         }
         if !ledger.positions.is_empty() || ledger.compute_unrealized_mtm_e8(books)? != 0 {
-            return Err(crate::domain::error::DomainError::InvalidStatParam(
-                "manual_cycle_unclosed",
-            ));
+            return Err(DomainError::InvalidStatParam("manual_cycle_unclosed"));
         }
         let w_post = ledger.wallet_e8;
         let net_gain = w_post.saturating_sub(w_base).max(0);
-        let debt_paid = net_gain.min(self.state.liq_debt_e8.max(0));
-        self.state.liq_debt_e8 = self.state.liq_debt_e8.saturating_sub(debt_paid);
-        self.state.cumulative_debt_paid_e8 =
-            self.state.cumulative_debt_paid_e8.saturating_add(debt_paid);
+        let debt_paid = net_gain.min(st.liq_debt_e8.max(0));
+        st.liq_debt_e8 = st.liq_debt_e8.saturating_sub(debt_paid);
+        st.cumulative_debt_paid_e8 = st.cumulative_debt_paid_e8.saturating_add(debt_paid);
         let half = net_gain.saturating_sub(debt_paid) / 2;
-        let max_above = w_post.saturating_sub(self.state.w0_e8).max(0);
-        let swept = [0, half.min(max_above)][usize::from(w_post > self.state.w0_e8)];
+        let max_above = w_post.saturating_sub(st.w0_e8).max(0);
+        let swept = [0, half.min(max_above)][usize::from(w_post > st.w0_e8)];
         ledger.apply_cycle_vault_transfer(swept)?;
-        self.state.vault_locked_e8 = self.state.vault_locked_e8.saturating_add(swept);
-        let w_sweep = ledger.wallet_e8;
-        let st0 =
-            [ts_ns, self.state.cycle_start_ts_ns][usize::from(self.state.cycle_start_ts_ns > 0)];
+        st.vault_locked_e8 = st.vault_locked_e8.saturating_add(swept);
+        let (w_sweep, net_post) = (ledger.wallet_e8, w_post.saturating_sub(w_base));
+        let st0 = [ts_ns, st.cycle_start_ts_ns][usize::from(st.cycle_start_ts_ns > 0)];
         let elapsed_secs = (ts_ns.saturating_sub(st0).max(0) as f64) / (NS_PER_SEC as f64);
-        self.state.cycles_completed = self.state.cycles_completed.saturating_add(1);
-        (
-            self.state.cycle_start_ts_ns,
-            self.state.cycle_realized_net_e8,
-            self.state.last_flush_ts_ns,
-        ) = (ts_ns, 0, ts_ns);
-        self.state.cycle_start_w_op_e8 = self.state.w0_e8.max(w_sweep);
-        let net_post = w_post.saturating_sub(w_base);
+        st.cycles_completed = st.cycles_completed.saturating_add(1);
+        (st.cycle_start_ts_ns, st.cycle_realized_net_e8) = (ts_ns, 0);
+        (st.last_flush_ts_ns, st.cycle_start_w_op_e8) = (ts_ns, st.w0_e8.max(w_sweep));
         let ev = CycleFlushEvent {
             ts_ns,
             variant: CycleFlushVariant::Manual,
-            cycle_num: self.state.cycles_completed,
+            cycle_num: st.cycles_completed,
             cycle_elapsed_secs: elapsed_secs,
             g_cycle_e8: e_real.saturating_sub(w_base),
             cycle_op_gain_e8: net_gain,
             actual_red_cost_e8: 0,
             net_post_e8: net_post,
-            liq_debt_e8: self.state.liq_debt_e8,
+            liq_debt_e8: st.liq_debt_e8,
             debt_paid_e8: debt_paid,
             vault_transfer_e8: swept,
             capital_retained_e8: net_post.saturating_sub(swept),
@@ -286,15 +277,15 @@ impl ManualCycleController {
     ) -> Res<CycleFlushTelemetry> {
         let (realizable_equity_e8, w_op_e8, _) =
             TargetCycleController::compute_realizable_equity_e8(ledger, books)?;
-        let w_base = self.state.w0_e8.max(self.state.cycle_start_w_op_e8);
-        let st0 = self.state.cycle_start_ts_ns;
+        let st = &self.state;
+        let (w_base, st0) = (st.w0_e8.max(st.cycle_start_w_op_e8), st.cycle_start_ts_ns);
         let cycle_start_ts_ns = [ts_ns.max(0), st0][usize::from(st0 > 0)];
         let elapsed_ns = ts_ns.saturating_sub(cycle_start_ts_ns).max(0);
-        let (mut reds_count, mut red_close_cost_e8) = (0usize, 0i128);
+        let (mut red_positions_count, mut red_close_cost_e8) = (0usize, 0i128);
         for p in ledger.positions.values() {
             let (_, u) = ledger.position_mtm_e8(p, books)?;
             if u < 0 {
-                reds_count += 1;
+                red_positions_count += 1;
                 red_close_cost_e8 = red_close_cost_e8.saturating_add(-u);
             }
         }
@@ -304,18 +295,18 @@ impl ManualCycleController {
             cycle_start_ts_ns,
             cycle_elapsed_secs: (elapsed_ns as f64) / (NS_PER_SEC as f64),
             cycle_elapsed_h: (elapsed_ns as f64) / (NS_PER_HOUR as f64),
-            cycle_op_gain_e8: self.state.cycle_realized_net_e8,
-            liq_debt_e8: self.state.liq_debt_e8,
-            debt_paid_e8: self.state.cumulative_debt_paid_e8,
+            cycle_op_gain_e8: st.cycle_realized_net_e8,
+            liq_debt_e8: st.liq_debt_e8,
+            debt_paid_e8: st.cumulative_debt_paid_e8,
             g_min_e8: 0,
-            red_positions_count: reds_count,
+            red_positions_count,
             babies_spared: 0,
             red_close_cost_e8,
-            ratio_bps: ratio_bps_ceil(red_close_cost_e8, self.state.cycle_realized_net_e8),
-            ratio_pct: ratio_pct_f64(red_close_cost_e8, self.state.cycle_realized_net_e8),
+            ratio_bps: ratio_bps_ceil(red_close_cost_e8, st.cycle_realized_net_e8),
+            ratio_pct: ratio_pct_f64(red_close_cost_e8, st.cycle_realized_net_e8),
             theta_bps: None,
             theta_pct: 0.0,
-            cycles_completed: self.state.cycles_completed,
+            cycles_completed: st.cycles_completed,
             limbo_secs: 0.0,
             limbo_hours: 0.0,
             vault_locked_e8: ledger.vault_locked_e8(),
@@ -326,17 +317,4 @@ impl ManualCycleController {
             realizable_equity_e8,
         })
     }
-}
-
-pub(crate) fn collect_fifo_symbols(fifo: &FifoDualClockEngine, syms: &[String]) -> Vec<String> {
-    let mut set: BTreeSet<String> = syms.iter().cloned().collect();
-    set.extend(fifo.resting_orders().map(|o| o.symbol.clone()));
-    for cmd in fifo.in_flight() {
-        match &cmd.action {
-            WireAction::Place(p) => _ = set.insert(p.symbol.clone()),
-            WireAction::TakerClose { symbol, .. } => _ = set.insert(symbol.clone()),
-            _ => {}
-        }
-    }
-    set.into_iter().collect()
 }

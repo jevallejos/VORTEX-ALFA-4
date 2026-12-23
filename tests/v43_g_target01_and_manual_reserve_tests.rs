@@ -478,7 +478,7 @@ fn test_1_matrix_14x4_mcum342_tcrit_25diffs_24syms_zero_drift() -> TestResult {
 }
 
 #[test]
-fn test_2_target01_pure_ref_defenses_010_007_taker_gate_no_vault_0pos_noloop() -> TestResult {
+fn test_2_target01_pure_ref_defenses_010_007_taker_gate_net50_50_0pos_noloop() -> TestResult {
     // (A) Exact 1:1 pure-Ref policy contracts for all 3 Target01 arms
     for (arm, label, vdir, syms) in [
         (

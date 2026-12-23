@@ -72,7 +72,7 @@ pub fn all_v43_tradeable_union() -> Vec<&'static str> {
 
 /// Returns `true` iff `symbol` is permitted by `allowed` and is never `ORACLE_SYMBOL`.
 #[must_use]
-pub fn is_symbol_allowed(symbol: &str, allowed: &[&str]) -> bool {
+pub(crate) fn is_symbol_allowed(symbol: &str, allowed: &[&str]) -> bool {
     symbol != ORACLE_SYMBOL && allowed.contains(&symbol)
 }
 

@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use crate::domain::signals::ablation_types::{ArmId, ArmMetricsSnapshot, CapitalTier};
 use crate::domain::types::SCALE_E8;
 
+fn fin(v: f64) -> f64 {
+    [0.0, v][usize::from(v.is_finite())]
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DifferentialMetrics {
     pub net_usd_diff: f64,
@@ -97,13 +101,19 @@ pub fn diff_pair(
     for t in tiers {
         let find = |id| snaps.iter().find(|s| s.arm == id && s.tier == t);
         if let (Some(a), Some(b)) = (find(arm_a), find(arm_b)) {
+            let liq_diff = i128::from(a.liquidations_count) - i128::from(b.liquidations_count);
             let d = DifferentialMetrics {
-                net_usd_diff: ((a.realized_net_e8 - b.realized_net_e8) as f64) / s8,
-                equity_mtm_usd_diff: ((a.equity_mtm_e8 - b.equity_mtm_e8) as f64) / s8,
-                mae_p95_diff_bps: a.mae_p95_bps - b.mae_p95_bps,
-                mae_p99_diff_bps: a.mae_p99_bps - b.mae_p99_bps,
-                liquidations_diff: (a.liquidations_count as i64) - (b.liquidations_count as i64),
-                win_rate_diff: a.win_rate - b.win_rate,
+                net_usd_diff: fin((a.realized_net_e8.saturating_sub(b.realized_net_e8) as f64) / s8),
+                equity_mtm_usd_diff: fin(
+                    (a.equity_mtm_e8.saturating_sub(b.equity_mtm_e8) as f64) / s8
+                ),
+                mae_p95_diff_bps: fin(a.mae_p95_bps - b.mae_p95_bps),
+                mae_p99_diff_bps: fin(a.mae_p99_bps - b.mae_p99_bps),
+                liquidations_diff: i64::try_from(
+                    liq_diff.clamp(i128::from(i64::MIN), i128::from(i64::MAX)),
+                )
+                .unwrap_or(0),
+                win_rate_diff: fin(a.win_rate - b.win_rate),
             };
             out.push((t, d));
         }

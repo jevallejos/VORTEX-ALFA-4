@@ -8,7 +8,7 @@ use crate::application::{
     ablation_manual_state::{ManualCooldownTable, ManualCycleController},
     ablation_metrics::*,
     ablation_operator_ctrl::sync_target_to_manual,
-    ablation_pruning::*,
+    ablation_policy_ops::finalize_trade_bundle,
     ablation_target_cycle::TargetCycleController,
     ablation_telemetry::*,
     ablation_trade_traj::*,
@@ -296,37 +296,4 @@ impl ArmRuntime {
         }
         Ok(Some((fc.saturating_sub(pf), fc)))
     }
-}
-
-fn finalize_trade_bundle(
-    mae: &mut RingQuantileBuffer,
-    hold: &mut RingQuantileBuffer,
-    pruning: &mut PruningTracker,
-    forensics: &mut ForensicTracker,
-    ledger: &PortfolioLedger,
-    rec: &mut LedgerClose,
-) -> ClosedTradeBundle {
-    mae.push(rec.mae_bps);
-    hold.push(rec.hold_secs);
-    let rule = pruning.resolve_close_rule(&rec.record.symbol, rec.reason);
-    if rule == PruneRule::BreakevenDecay {
-        rec.record.tp_diag.tp_target_bps = BREAKEVEN_TP_BPS as f32;
-        rec.record.tp_diag.tp_clamped_16 = 0;
-        finalize_tp_diag(
-            &mut rec.record.tp_diag,
-            rec.reason,
-            rec.record.side,
-            rec.record.entry_px_e8,
-            rec.record.exit_px_e8,
-        );
-    }
-    let tr = ledger.treasury_snapshot();
-    let mut b = forensics.finalize_close(rec, tr, rule);
-    (b.vault_locked_e8, b.effective_clip_e8) =
-        (ledger.vault_locked_e8(), ledger.effective_clip_e8());
-    b.compound_e8 = ledger
-        .w_op_e8()
-        .saturating_sub(ledger.initial_wallet_e8)
-        .max(0);
-    b
 }

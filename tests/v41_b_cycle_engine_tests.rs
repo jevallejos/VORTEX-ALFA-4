@@ -1333,7 +1333,7 @@ fn test_m3_cycle_v2_isolated_on_m3_11_and_zero_v3_symbols() -> TestResult {
 }
 
 #[test]
-fn test_uniform_tier_naming_24_portfolios_e2e_zero_drift() -> TestResult {
+fn test_uniform_tier_naming_56_portfolios_e2e_zero_drift() -> TestResult {
     check(
         DEFAULT_TIERS_CSV == "100,200,1000,2000",
         "DEFAULT_TIERS_CSV mismatch",

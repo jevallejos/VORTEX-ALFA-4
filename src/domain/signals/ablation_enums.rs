@@ -1,4 +1,10 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
+
+use crate::domain::error::DomainError;
+use crate::domain::signals::ablation_types::{CLIP_DEN, CLIP_NUM};
+use crate::domain::types::SCALE_E8;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ArmId {
@@ -134,6 +140,89 @@ impl VetoCounts {
             + self.dir_drift
             + self.btc_guard
             + self.slot_cap
+    }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub struct CapitalTier(i128);
+impl CapitalTier {
+    pub const ALL: [Self; 4] = [
+        Self::tier100(),
+        Self::tier200(),
+        Self::tier1000(),
+        Self::tier2000(),
+    ];
+    pub const fn tier100() -> Self {
+        Self(100 * SCALE_E8)
+    }
+    pub const fn tier200() -> Self {
+        Self(200 * SCALE_E8)
+    }
+    pub const fn tier1000() -> Self {
+        Self(1000 * SCALE_E8)
+    }
+    pub const fn tier2000() -> Self {
+        Self(2000 * SCALE_E8)
+    }
+    pub const fn from_usd(usd: u64) -> Self {
+        Self((usd as i128) * SCALE_E8)
+    }
+    pub const fn initial_wallet_e8(self) -> i128 {
+        self.0
+    }
+    pub const fn target_clip_e8(self) -> i128 {
+        self.0.saturating_mul(CLIP_NUM) / CLIP_DEN
+    }
+    pub fn label(self) -> String {
+        match self.0 {
+            v if v > 0 && v % SCALE_E8 == 0 => format!("Tier{}", v / SCALE_E8),
+            v => format!("TierE8_{v}"),
+        }
+    }
+    pub fn parse_tiers_csv(csv: &str) -> Result<Vec<Self>, DomainError> {
+        let mut out = Vec::new();
+        for tok in csv.split(',').map(str::trim) {
+            let err = || DomainError::Cli(format!("invalid tier '{tok}' (int >= 10)"));
+            let tier = Self::from_usd(
+                tok.parse::<u64>()
+                    .ok()
+                    .filter(|&u| u >= 10)
+                    .ok_or_else(err)?,
+            );
+            if out.contains(&tier) {
+                return Err(DomainError::Cli(format!("duplicate tier '{tok}'")));
+            }
+            out.push(tier);
+        }
+        if out.is_empty() || out.len() > 10 {
+            return Err(DomainError::Cli("--tiers accepts 1..=10 tiers".into()));
+        }
+        Ok(out)
+    }
+}
+impl fmt::Display for CapitalTier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label())
+    }
+}
+impl fmt::Debug for CapitalTier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+impl From<CapitalTier> for String {
+    fn from(t: CapitalTier) -> Self {
+        t.label()
+    }
+}
+impl TryFrom<String> for CapitalTier {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let raw = s.strip_prefix("Tier").unwrap_or(&s);
+        let u = raw.parse::<u64>().ok().filter(|&n| n >= 1);
+        u.map(Self::from_usd)
+            .ok_or_else(|| format!("invalid CapitalTier '{s}'"))
     }
 }
 

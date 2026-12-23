@@ -65,7 +65,7 @@ fn sum_l5_e8(levels: &[[i64; 2]]) -> i128 {
 
 /// Resolves L5 bid/ask notional in E8 units from explicit values or top-5 book levels.
 #[must_use]
-pub fn resolve_book_l5_e8(
+pub(crate) fn resolve_book_l5_e8(
     bids: &[[i64; 2]],
     asks: &[[i64; 2]],
     bid_l5_e8: i128,

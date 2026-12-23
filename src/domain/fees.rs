@@ -4,11 +4,11 @@ use crate::domain::error::DomainError;
 use crate::domain::types::{BookTop, Bps, NotionalE8, PriceE8, Side, BPS_PER_UNIT};
 
 /// Sub-bps integer scale: 1 bps = `FEE_BPS_SCALE` units (0.0001 bps resolution).
-pub const FEE_BPS_SCALE: i128 = 10_000;
+pub(crate) const FEE_BPS_SCALE: i128 = 10_000;
 
 /// Exact denominator for converting `(notional_e8 * fee_bps_scaled)` back to 1e8 units.
 /// Since `1 bps = 1e-4` and `fee_bps_scaled = fee_bps * 10_000`, `FEE_DENOM = 10_000 * 10_000 = 1e8`.
-pub const FEE_DENOM: i128 = 10_000 * FEE_BPS_SCALE;
+pub(crate) const FEE_DENOM: i128 = 10_000 * FEE_BPS_SCALE;
 
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FeeSchedule {
@@ -124,6 +124,9 @@ pub fn net_return_bps(
         return Err(DomainError::InvalidFeeBps);
     }
     let entry_f = entry_px.as_f64();
+    if !entry_f.is_finite() || entry_f <= 0.0 {
+        return Err(DomainError::InvalidPrice(entry_px.raw()));
+    }
     let exit_f = exit_px.as_f64();
     let gross_bps = side.sign_f64() * ((exit_f - entry_f) / entry_f) * BPS_PER_UNIT;
     let net_bps = gross_bps - fee_entry_bps.raw() - fee_exit_bps.raw() - funding_cost_bps.raw();

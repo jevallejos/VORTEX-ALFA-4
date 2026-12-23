@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -55,6 +55,18 @@ pub fn flush_writers(writers: &mut [BufWriter<File>]) -> Result<(), DomainError>
     Ok(())
 }
 
+/// Removes a temporary staging file, treating missing files as clean and logging other errors.
+pub(crate) fn cleanup_tmp_file(tmp: &Path) -> bool {
+    match fs::remove_file(tmp) {
+        Ok(()) => true,
+        Err(err) if err.kind() == ErrorKind::NotFound => true,
+        Err(err) => {
+            eprintln!("warn: cleanup tmp {} failed: {err}", tmp.display());
+            false
+        }
+    }
+}
+
 /// Atomically writes pretty-printed JSON using a `.tmp` sibling and bounded rename retries.
 pub fn write_json_pretty_atomic<T: Serialize>(path: &Path, val: &T) -> Result<(), DomainError> {
     let json = serde_json::to_string_pretty(val)
@@ -62,10 +74,15 @@ pub fn write_json_pretty_atomic<T: Serialize>(path: &Path, val: &T) -> Result<()
     let tmp = PathBuf::from(format!("{}.tmp", path.display()));
     let mut f = File::create(&tmp)
         .map_err(|e| DomainError::Io(format!("create {}: {e}", tmp.display())))?;
-    f.write_all(json.as_bytes())
+    if let Err(e) = f
+        .write_all(json.as_bytes())
         .and_then(|_| f.write_all(b"\n"))
         .and_then(|_| f.flush())
-        .map_err(|e| DomainError::Io(format!("write {}: {e}", tmp.display())))?;
+    {
+        drop(f);
+        cleanup_tmp_file(&tmp);
+        return Err(DomainError::Io(format!("write {}: {e}", tmp.display())));
+    }
     drop(f);
     for attempt in 0..10u64 {
         let Err(e) = fs::rename(&tmp, path) else {
@@ -79,7 +96,7 @@ pub fn write_json_pretty_atomic<T: Serialize>(path: &Path, val: &T) -> Result<()
             std::thread::sleep(std::time::Duration::from_millis((attempt + 1) * 2));
             continue;
         }
-        let _ = fs::remove_file(&tmp);
+        cleanup_tmp_file(&tmp);
         return Err(DomainError::Io(format!("rename {}: {e}", path.display())));
     }
     Ok(())

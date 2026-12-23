@@ -123,7 +123,11 @@ pub(crate) fn ingest_runner_event(
             counts[0] += 1;
             if let (Some(&[bp, bq]), Some(&[ap, aq])) = (bids.first(), asks.first()) {
                 if bp > 0 && ap >= bp && bq > 0 && aq > 0 {
-                    books.insert(symbol.clone(), (bp, ap));
+                    if let Some(slot) = books.get_mut(symbol.as_str()) {
+                        *slot = (bp, ap);
+                    } else {
+                        books.insert(symbol.clone(), (bp, ap));
+                    }
                 }
             }
         }
@@ -139,7 +143,11 @@ pub(crate) fn ingest_runner_event(
             if *bid_e8 > 0 && *ask_e8 >= *bid_e8 {
                 let sb = 2e4 * (*ask_e8 - *bid_e8) as f64 / (*ask_e8 + *bid_e8) as f64;
                 if sb.is_finite() {
-                    bin_spread.insert(symbol.clone(), sb);
+                    if let Some(slot) = bin_spread.get_mut(symbol.as_str()) {
+                        *slot = sb;
+                    } else {
+                        bin_spread.insert(symbol.clone(), sb);
+                    }
                 }
             }
         }

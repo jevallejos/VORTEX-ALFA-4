@@ -1363,7 +1363,7 @@ fn test_disk_weight_reduction_market_1m_vs_duplicated_regime() -> TestResult {
 }
 
 #[test]
-fn test_full_e2e_v43_chassis_6_arms_24_portfolios_zero_drift() -> TestResult {
+fn test_full_e2e_v43_chassis_14_arms_56_portfolios_zero_drift() -> TestResult {
     let dir = TempDirGuard::new("v43_full_e2e")?;
     let tape_p = dir.0.join("full_tape.ndjson");
     let pulses_p = dir.0.join("pulses.jsonl");

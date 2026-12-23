@@ -77,8 +77,8 @@ pub(crate) fn current_tp_px(
 }
 
 pub(crate) fn cancel_evict(fifo: &mut Fifo, sym: &str, ts: (i64, i64)) {
-    let _ = fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
-    let _ = fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
+    fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
+    fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
 }
 
 pub(crate) fn eval_pos_metrics(
@@ -113,7 +113,7 @@ pub(crate) fn send_stub_maker(
     ts: (i64, i64),
 ) {
     let px = lim_exit_px(p.side, mpx, None, mkt.0, mkt.1);
-    let _ = put_order(
+    put_order(
         fifo,
         &p.symbol,
         (opp(p.side), px, p.qty_e8),

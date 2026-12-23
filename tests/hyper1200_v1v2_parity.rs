@@ -46,7 +46,7 @@ impl Drop for TempDirGuard {
 }
 
 #[test]
-fn arm_policy_matrix_10_arms_hyper1200_parity() {
+fn arm_policy_matrix_14_arms_hyper1200_parity() {
     assert_eq!(HYPER1200_CAP_WOP_SCALED, 120_000);
     assert_eq!(ACTIVE_ARMS.len(), 14);
     assert_eq!(active_arm_registry().len(), 14);

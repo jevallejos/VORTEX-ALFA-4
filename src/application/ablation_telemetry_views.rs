@@ -38,14 +38,26 @@ pub struct OpenPositionView {
 
 #[must_use]
 pub fn calc_liq_px_e8(side: Side, entry_px_e8: i64) -> i64 {
+    if entry_px_e8 <= 0 {
+        return 1;
+    }
     let m = 1.0 + side.sign_f64() * (LIQUIDATION_ADVERSE_BPS / BPS_PER_UNIT);
     let raw = (entry_px_e8 as f64) * m;
+    if !raw.is_finite() {
+        return 1;
+    }
     raw.round().clamp(1.0, i64::MAX as f64) as i64
 }
 
 fn bps_px_e8(p: &OpenPosition, bps: f64, sp: Option<&InstrumentSpecE8>, up: bool) -> i128 {
-    let raw =
-        ((p.entry_px_e8 as f64) * (1.0 + p.side.sign_f64() * bps / BPS_PER_UNIT)).round() as i64;
+    if p.entry_px_e8 <= 0 || !bps.is_finite() {
+        return i128::from(p.entry_px_e8.max(1));
+    }
+    let raw_f = ((p.entry_px_e8 as f64) * (1.0 + p.side.sign_f64() * bps / BPS_PER_UNIT)).round();
+    if !raw_f.is_finite() {
+        return i128::from(p.entry_px_e8.max(1));
+    }
+    let raw = raw_f.clamp(1.0, i64::MAX as f64) as i64;
     i128::from(sp.map_or(raw, |s| s.quantize_price(raw, up)).max(1))
 }
 

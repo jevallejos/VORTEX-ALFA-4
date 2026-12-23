@@ -1517,7 +1517,7 @@ fn test_4_dir_drift_exp05_analytic_parity_and_runner_drain_only() -> TestResult 
 }
 
 #[test]
-fn test_5_bg01_10_arms_tier100_and_strict_size_of_invariants() -> TestResult {
+fn test_5_bg01_14_arms_tier100_and_strict_size_of_invariants() -> TestResult {
     check(
         size_of::<DirDriftSample>() == 16
             && size_of::<DirDriftDecision>() == 16

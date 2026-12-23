@@ -147,8 +147,8 @@ impl TargetCycleController {
         let syms: Vec<String> = ledger.positions.keys().cloned().collect();
         let fifo_syms = collect_fifo_symbols(fifo, &syms);
         for sym in &syms {
-            let _ = fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
-            let _ = fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
+            fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
+            fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
             let Some((exit_px, qty)) = ledger
                 .positions
                 .get(sym)
@@ -173,8 +173,8 @@ impl TargetCycleController {
             }
         }
         for sym in fifo_syms {
-            let _ = fifo.cancel_all_for_symbol(&sym, false, ts.0, ts.1);
-            let _ = fifo.cancel_all_for_symbol(&sym, true, ts.0, ts.1);
+            fifo.cancel_all_for_symbol(&sym, false, ts.0, ts.1);
+            fifo.cancel_all_for_symbol(&sym, true, ts.0, ts.1);
         }
         green_tp.clear();
         taker_sent.clear();

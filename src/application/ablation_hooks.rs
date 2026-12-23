@@ -1,12 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::application::ablation_cycle_flush::submit_taker_close;
 use crate::application::ablation_fifo::*;
 pub use crate::application::ablation_forensics::*;
 use crate::application::ablation_ledger::PortfolioLedger;
 use crate::application::ablation_telemetry::OpenPosition;
 use crate::domain::arms::{ArmPolicy, TpPlacementMode};
 use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_exits::can_amend_resting_order;
+use crate::domain::signals::ablation_exits::{can_amend_resting_order, ESCAPE_MAKER_TIMEOUT_NS};
 use crate::domain::signals::ablation_signals::SymbolMicroState;
 use crate::domain::signals::ablation_types::*;
 use crate::domain::types::{Side, BPS_PER_UNIT, SCALE_E8};
@@ -86,7 +87,7 @@ pub(crate) fn tp_set(
 fn cancel_and_tp(a: &dyn ArmPolicy, p: &OpenPosition, rt: Rt<'_>, cx: Cx<'_>, ex: Option<f64>) {
     let t = cx.3;
     rt.0.cancel_all_for_symbol(&p.symbol, false, t.0, t.1);
-    let _ = tp_set(a, p, (p.qty_e8, ex), rt, cx);
+    tp_set(a, p, (p.qty_e8, ex), rt, cx);
 }
 pub(crate) fn requote_tp_for_funding(a: &dyn ArmPolicy, p: &OpenPosition, rt: Rt<'_>, cx: Cx<'_>) {
     if let Some(m) = a.tp_placement_mode().filter(|_| a.funding_indexed_tp()) {
@@ -147,9 +148,9 @@ pub fn passes_min_entry_clip(free: i128, clip: i128, ratio: f64) -> bool {
 }
 pub(crate) fn cancel_ex(pol: &dyn ArmPolicy, fifo: &mut Fifo, sym: &str, ts: Ts) {
     if pol.cancel_resting_entry_on_close() {
-        let _ = fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
+        fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
     } else {
-        let _ = fifo.cancel_exits_for_symbol(sym, ts.0, ts.1);
+        fifo.cancel_exits_for_symbol(sym, ts.0, ts.1);
     }
 }
 pub(crate) fn lim_exit_px(psd: Side, base: i64, tp: Option<f64>, bbo: Bbo, sp: SpecOpt<'_>) -> i64 {
@@ -194,17 +195,21 @@ pub(crate) fn bbo_px(books: &BTreeMap<String, (i64, i64)>, p: &OpenPosition) -> 
     [ask, bid][usize::from(p.side == Side::Long)].max(1)
 }
 pub(crate) fn ret_bps(sd: Side, epx: i64, px: i64) -> f64 {
-    sd.sign_f64() * ((px as f64 - epx as f64) / epx as f64) * BPS_PER_UNIT
+    if epx <= 0 {
+        return 0.0;
+    }
+    let r = sd.sign_f64() * ((px as f64 - epx as f64) / epx as f64) * BPS_PER_UNIT;
+    [0.0, r][usize::from(r.is_finite())]
 }
 pub(crate) fn cancel_stale_entries_if_needed(fifo: &mut Fifo, sym: &str, bbo: Bbo, ts: Ts) {
     if let Some((bid, ask)) = bbo {
         let bh = |s: Side, px: i64| (s == Side::Long && px < bid) || (s == Side::Short && px > ask);
-        if fifo.resting_for_symbol(sym).into_iter().any(|o| {
+        if fifo.resting_orders().filter(|o| o.symbol == sym).any(|o| {
             o.intent == Entry
                 && bh(o.side, o.price_e8)
                 && can_amend_resting_order(o.placed_ns, ts.0)
         }) {
-            let _ = fifo.cancel_entries_for_symbol(sym, ts.0, ts.1);
+            fifo.cancel_entries_for_symbol(sym, ts.0, ts.1);
         }
     }
 }
@@ -218,15 +223,37 @@ pub(crate) fn abort_resting_queue_if_needed(
 ) -> Option<(QueueAbortReason, u64)> {
     let st = st.filter(|_| pol.uses_queue_abort())?;
     let (ofi, u, bt) = (st.ofi_l1(), st.u_bps(), st.binance_tfi_5s());
-    let reason = fifo.resting_for_symbol(s).into_iter().find_map(|o| {
-        (o.intent == Entry)
-            .then(|| pol.should_abort_queue(o.side, o.q_ahead_e8, o.q_init_e8, ofi, u, bt))
-            .flatten()
-    })?;
+    let reason = fifo
+        .resting_orders()
+        .filter(|o| o.symbol == s)
+        .find_map(|o| {
+            (o.intent == Entry)
+                .then(|| pol.should_abort_queue(o.side, o.q_ahead_e8, o.q_init_e8, ofi, u, bt))
+                .flatten()
+        })?;
     let cancelled = fifo.cancel_entries_for_symbol(s, ts.0, ts.1) as u64;
     if cancelled == 0 {
         return None;
     }
     ledger.queue_aborts_count += cancelled;
     Some((reason, cancelled))
+}
+pub(crate) type MktEnv<'a> = ((Bbo, SpecOpt<'a>), Ts);
+pub(crate) fn manage_escape_step(
+    pol: &dyn ArmPolicy,
+    rt: (&mut Fifo, &mut BTreeSet<String>),
+    sym: &str,
+    pm: (Side, i64, i64, i64),
+    rsn: ExitReason,
+    env: MktEnv<'_>,
+) {
+    let ((psd, px, q, et), (mkt, ts)) = (pm, env);
+    let csd = opp(psd);
+    if ts.0.saturating_sub(et) >= ESCAPE_MAKER_TIMEOUT_NS && !rt.1.contains(sym) {
+        cancel_ex(pol, rt.0, sym, ts);
+        submit_taker_close(rt.0, rt.1, sym, (csd, q, rsn), ts);
+    } else if !rt.0.has_exit_activity(sym) && !rt.1.contains(sym) {
+        let epx = lim_exit_px(psd, px, None, mkt.0, mkt.1);
+        put_order(rt.0, sym, (csd, epx, q), Some((rsn, 2)), ts);
+    }
 }

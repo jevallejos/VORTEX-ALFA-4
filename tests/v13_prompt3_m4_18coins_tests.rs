@@ -359,7 +359,7 @@ fn m4_universe_18_invariants() -> TestResult {
 }
 
 #[test]
-fn full_25_portfolios_5_isolated_vaults_zero_drift() -> TestResult {
+fn full_56_portfolios_14_isolated_vaults_zero_drift() -> TestResult {
     let dir = TempDirGuard::new("va3_p3_vaults25")?;
     let tape_p = dir.0.join("multi_union.ndjson");
     let v_dir = dir.0.join("vaults");

@@ -96,7 +96,7 @@ pub struct M2SteroidsConfig {
 impl M2SteroidsConfig {
     /// Canonical constructor parameterized by arm identity and base symbol mask.
     #[must_use]
-    pub const fn for_arm(id: ArmId, name: &'static str, symbol_mask: SymbolMask) -> Self {
+    pub(crate) const fn for_arm(id: ArmId, name: &'static str, symbol_mask: SymbolMask) -> Self {
         Self {
             id,
             name,
@@ -133,7 +133,7 @@ impl M2SteroidsConfig {
 
     /// M3 11-pair V4.3 Cycle-Flush V2 profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
     #[must_use]
-    pub const fn m3_11_cycle(id: ArmId, name: &'static str) -> Self {
+    pub(crate) const fn m3_11_cycle(id: ArmId, name: &'static str) -> Self {
         Self {
             uses_treasury: false,
             max_entry_sigma_60s_bps: Some(CYCLE_MAX_ENTRY_SIGMA_60S_BPS),
@@ -143,7 +143,7 @@ impl M2SteroidsConfig {
 
     /// M5_HEAVY 17-pair V4.3 Cycle-Flush V2 profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
     #[must_use]
-    pub const fn m5_heavy_17_cycle(id: ArmId, name: &'static str) -> Self {
+    pub(crate) const fn m5_heavy_17_cycle(id: ArmId, name: &'static str) -> Self {
         Self {
             uses_treasury: false,
             max_entry_sigma_60s_bps: Some(CYCLE_MAX_ENTRY_SIGMA_60S_BPS),
@@ -153,7 +153,7 @@ impl M2SteroidsConfig {
 
     /// 18-pair V4.3 Cycle-Flush V2 profile (`uses_treasury: false`, `uses_pruning: true` for L0/L1).
     #[must_use]
-    pub const fn universe_18_cycle(id: ArmId, name: &'static str) -> Self {
+    pub(crate) const fn universe_18_cycle(id: ArmId, name: &'static str) -> Self {
         Self {
             uses_treasury: false,
             max_entry_sigma_60s_bps: Some(CYCLE_MAX_ENTRY_SIGMA_60S_BPS),

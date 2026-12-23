@@ -42,15 +42,44 @@ impl FifoDualClockEngine {
         seq
     }
     pub fn on_book(&mut self, s: &str, r: i64, e: i64, b: &[[i64; 2]], a: &[[i64; 2]]) -> Fills {
+        let mut fills = Vec::new();
+        self.on_book_into(s, r, e, b, a, &mut fills);
+        fills
+    }
+    pub(crate) fn on_book_into(
+        &mut self,
+        s: &str,
+        r: i64,
+        e: i64,
+        b: &[[i64; 2]],
+        a: &[[i64; 2]],
+        fills: &mut Fills,
+    ) {
+        fills.clear();
         if let (Some(&[bp, bq]), Some(&[ap, aq])) = (b.first(), a.first()) {
             if bp > 0 && ap >= bp && bq > 0 && aq > 0 {
-                let sb = self.books.entry(s.to_owned()).or_default();
-                (sb.bid_e8, sb.ask_e8, sb.bid_qty_e8, sb.ask_qty_e8) = (bp, ap, bq, aq);
-                (sb.bids, sb.asks) = (b.to_vec(), a.to_vec());
+                if let Some(sb) = self.books.get_mut(s) {
+                    (sb.bid_e8, sb.ask_e8, sb.bid_qty_e8, sb.ask_qty_e8) = (bp, ap, bq, aq);
+                    sb.bids.clear();
+                    sb.bids.extend_from_slice(b);
+                    sb.asks.clear();
+                    sb.asks.extend_from_slice(a);
+                } else {
+                    self.books.insert(
+                        s.to_owned(),
+                        SymbolBookSnapshot {
+                            bid_e8: bp,
+                            ask_e8: ap,
+                            bid_qty_e8: bq,
+                            ask_qty_e8: aq,
+                            bids: b.to_vec(),
+                            asks: a.to_vec(),
+                        },
+                    );
+                }
             }
         }
-        let mut fills = Vec::new();
-        self.release_eligible(r, e, &mut fills);
+        self.release_eligible(r, e, fills);
         if let Some(b) = self.books.get(s) {
             for o in self.resting.values_mut().filter(|o| o.symbol == s) {
                 o.q_ahead_e8 = depths(b, o.side, o.price_e8)
@@ -58,13 +87,24 @@ impl FifoDualClockEngine {
                     .map_or(o.q_ahead_e8, |q| o.q_ahead_e8.min(q));
             }
         }
-        fills
     }
     pub fn on_trade(&mut self, s: &str, r: i64, e: i64, sd: Side, px: i64, q: i64) -> Fills {
-        let (mut fills, mut rem) = (Vec::new(), q.max(0));
-        self.release_eligible(r, e, &mut fills);
+        let mut fills = Vec::new();
+        self.on_trade_into(s, (r, e), (sd, px, q), &mut fills);
+        fills
+    }
+    pub(crate) fn on_trade_into(
+        &mut self,
+        s: &str,
+        (r, e): (i64, i64),
+        (sd, px, q): (Side, i64, i64),
+        fills: &mut Fills,
+    ) {
+        fills.clear();
+        let mut rem = q.max(0);
+        self.release_eligible(r, e, fills);
         if rem <= 0 || px <= 0 {
-            return fills;
+            return;
         }
         self.resting.retain(|&oid, o| {
             if o.symbol != s || rem <= 0 {
@@ -87,7 +127,6 @@ impl FifoDualClockEngine {
             }
             o.rem_qty_e8 > 0
         });
-        fills
     }
     fn release_eligible(&mut self, r: i64, e: i64, fills: &mut Fills) {
         for _ in 0..self.in_flight.len() {

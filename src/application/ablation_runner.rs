@@ -7,6 +7,7 @@ pub use crate::application::ablation_metrics::{
 pub use crate::application::ablation_telemetry::{ClosedTradeRecord, OpenPositionView};
 use crate::application::{
     ablation_dir_drift::{DirDriftDecision, DirDriftTracker},
+    ablation_fifo::FillReport,
     ablation_forensics::SpecRegistry,
     ablation_hooks::*,
     ablation_live_matrix::LiveMatrixWriter,
@@ -26,8 +27,8 @@ pub const M_CUM_REF: usize = 342;
 
 pub struct AblationRunner {
     rtt_ms: f64,
-    pulse_ns: i64,
-    next_pulse_ns: Option<i64>,
+    pub(super) pulse_ns: i64,
+    pub(super) next_pulse_ns: Option<i64>,
     pub(super) first_recv_ns: Option<i64>,
     pub(super) last_recv_ns: i64,
     last_bybit_clk: Option<Ts>,
@@ -37,13 +38,14 @@ pub struct AblationRunner {
     pub(super) specs: SpecMap,
     pub(super) spec_reg: SpecRegistry,
     pub(super) books: BboMap,
-    bin_spread_bps: BTreeMap<String, f64>,
+    pub(super) bin_spread_bps: BTreeMap<String, f64>,
     pub(super) sig_eng: SignalEngine,
     pub(super) storm_shield: StormShieldTracker,
     pub(super) dir_drift: DirDriftTracker,
     pub(super) policies: Vec<&'static dyn ArmPolicy>,
     pub(super) tiers: Vec<CapitalTier>,
     pub(super) arms: Vec<ArmRuntime>,
+    pub(super) fills_buf: Vec<FillReport>,
     pub(super) next_open_tid: Vec<u64>,
     pub(super) target_closed_buf: Vec<ClosedTradeBundle>,
     pub(super) closed_buf: Vec<ClosedTradeBundle>,
@@ -116,6 +118,7 @@ impl AblationRunner {
             policies,
             tiers: tier_list,
             arms,
+            fills_buf: Vec::with_capacity(16),
             pulse_seq,
             vaults: None,
             manual_cmds: None,
@@ -247,40 +250,6 @@ impl AblationRunner {
             }
         }
         Ok(None)
-    }
-
-    fn emit_pulse(&mut self, r: i64) -> Result<AblationPulse, DomainError> {
-        self.storm_shield.flush_closed_before(r);
-        self.dir_drift.flush_closed_before(r);
-        self.next_pulse_ns = Some(r.saturating_add(self.pulse_ns));
-        let n_tiers = self.tiers.len().max(1);
-        for (idx, a) in self.arms.iter_mut().enumerate() {
-            a.note_ts(r);
-            sweep_arm_and_log(self.vaults.as_mut(), a, idx / n_tiers, &self.books, r)?;
-        }
-        let (a, b, s, se) = (&self.arms, &self.books, &self.specs, &self.sig_eng);
-        let p = build_pulse_from_arms(a, b, s, se, (r, self.events_total))?;
-        self.pulse_seq = self.pulse_seq.saturating_add(1);
-        let tr = collect_treasury_snaps(&self.arms);
-        let snaps_15m = if self.vaults.is_some() && self.pulse_seq.is_multiple_of(15) {
-            Some(build_open_snaps_15m(
-                a,
-                &self.policies,
-                b,
-                self.pulse_seq,
-                r,
-            )?)
-        } else {
-            None
-        };
-        let meta = self.latest_state_meta(r, &p.snapshots);
-        if let Some(v) = self.vaults.as_mut() {
-            v.set_latest_meta(meta);
-            let env = (&self.sig_eng, &self.bin_spread_bps);
-            v.on_pulse(self.pulse_seq, &p, env.0, env.1, &tr, snaps_15m.as_deref())?;
-        }
-        self.flush_live_matrix_now(r, "PULSE")?;
-        Ok(p)
     }
 
     pub fn finish(self, malformed_lines: u64) -> Result<AblationSummary, DomainError> {

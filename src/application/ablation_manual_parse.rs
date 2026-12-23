@@ -15,6 +15,7 @@ pub struct ManualCommandProcessor {
     next_poll_ns: i64,
     pub acks_count: u64,
     pub rejected_count: u64,
+    pub io_cleanup_errors: u64,
 }
 
 impl ManualCommandProcessor {
@@ -27,6 +28,7 @@ impl ManualCommandProcessor {
             next_poll_ns: 0,
             acks_count: 0,
             rejected_count: 0,
+            io_cleanup_errors: 0,
         })
     }
 
@@ -36,6 +38,40 @@ impl ManualCommandProcessor {
         }
         self.next_poll_ns = ts_ns.saturating_add(MANUAL_POLL_INTERVAL_NS);
         true
+    }
+
+    pub(crate) fn list_cmd_files(&mut self) -> Vec<PathBuf> {
+        let rd = match fs::read_dir(&self.cmd_dir) {
+            Ok(r) => r,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    self.io_cleanup_errors = self.io_cleanup_errors.saturating_add(1);
+                    eprintln!("warn: read_dir {} failed: {e}", self.cmd_dir.display());
+                }
+                return Vec::new();
+            }
+        };
+        let mut files: Vec<PathBuf> = rd
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                p.is_file()
+                    && !n.starts_with('.')
+                    && p.extension().and_then(|s| s.to_str()) == Some("json")
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    pub(crate) fn remove_cmd_file(&mut self, path: &Path) {
+        if let Err(e) = fs::remove_file(path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                self.io_cleanup_errors = self.io_cleanup_errors.saturating_add(1);
+                eprintln!("warn: remove_file {} failed: {e}", path.display());
+            }
+        }
     }
 }
 
@@ -112,13 +148,8 @@ impl RejectMeta {
         }
     }
 
-    pub fn dup(
-        cmd_id: String,
-        requested_arm: String,
-        tier: Option<String>,
-        action: String,
-    ) -> Self {
-        Self::for_tier(cmd_id, requested_arm, tier, action, "duplicate_cmd_id")
+    pub fn dup(cmd_id: String, arm: String, tier: Option<String>, action: String) -> Self {
+        Self::for_tier(cmd_id, arm, tier, action, "duplicate_cmd_id")
     }
 
     pub fn for_pos(
@@ -234,58 +265,48 @@ pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedOperatorCmd, Box<
     let Some(tier) = tier_s.as_deref().and_then(parse_tier_str) else {
         return Err(mk("invalid_tier"));
     };
-    if matches!(action_raw.as_str(), "SetManualTarget" | "set_target") {
-        let Some(raw_bps) = obj.get("target_bps").and_then(Value::as_u64) else {
-            return Err(mk("invalid_target_bps"));
-        };
-        let Ok(target_bps) = u32::try_from(raw_bps) else {
-            return Err(mk("target_bps_out_of_range"));
-        };
-        if target_bps > MAX_MANUAL_TARGET_BPS {
-            return Err(mk("target_bps_out_of_range"));
+    let (action_label, action) = match action_raw.as_str() {
+        "SetManualTarget" | "set_target" => {
+            let Some(raw_bps) = obj.get("target_bps").and_then(Value::as_u64) else {
+                return Err(mk("invalid_target_bps"));
+            };
+            let Some(target_bps) = u32::try_from(raw_bps)
+                .ok()
+                .filter(|&b| b <= MAX_MANUAL_TARGET_BPS)
+            else {
+                return Err(mk("target_bps_out_of_range"));
+            };
+            (
+                "SetManualTarget",
+                ManualAction::SetManualTarget { target_bps },
+            )
         }
-        return Ok(ParsedOperatorCmd::Manual(ParsedManualCmd {
-            cmd_id,
-            dedup_key,
-            arm,
-            tier,
-            action_label: "SetManualTarget".into(),
-            action: ManualAction::SetManualTarget { target_bps },
-        }));
-    }
-    if matches!(action_raw.as_str(), "ManualCycleFlush" | "close_cycle") {
-        return Ok(ParsedOperatorCmd::Manual(ParsedManualCmd {
-            cmd_id,
-            dedup_key,
-            arm,
-            tier,
-            action_label: "ManualCycleFlush".into(),
-            action: ManualAction::CycleFlush,
-        }));
-    }
-    if matches!(
-        action_raw.as_str(),
-        "ManualPositionClose" | "close_position"
-    ) {
-        let Some(sym) = symbol.clone() else {
-            return Err(mk("missing_symbol"));
-        };
-        let Some(side) = side_raw.as_deref().and_then(parse_side_str) else {
-            return Err(mk("invalid_side"));
-        };
-        let trade_id = obj.get("trade_id").and_then(Value::as_u64);
-        return Ok(ParsedOperatorCmd::Manual(ParsedManualCmd {
-            cmd_id,
-            dedup_key,
-            arm,
-            tier,
-            action_label: "ManualPositionClose".into(),
-            action: ManualAction::PositionClose {
-                symbol: sym,
-                side,
-                trade_id,
-            },
-        }));
-    }
-    Err(mk("invalid_action"))
+        "ManualCycleFlush" | "close_cycle" => ("ManualCycleFlush", ManualAction::CycleFlush),
+        "ManualPositionClose" | "close_position" => {
+            let Some(sym) = symbol.clone() else {
+                return Err(mk("missing_symbol"));
+            };
+            let Some(side) = side_raw.as_deref().and_then(parse_side_str) else {
+                return Err(mk("invalid_side"));
+            };
+            let trade_id = obj.get("trade_id").and_then(Value::as_u64);
+            (
+                "ManualPositionClose",
+                ManualAction::PositionClose {
+                    symbol: sym,
+                    side,
+                    trade_id,
+                },
+            )
+        }
+        _ => return Err(mk("invalid_action")),
+    };
+    Ok(ParsedOperatorCmd::Manual(ParsedManualCmd {
+        cmd_id,
+        dedup_key,
+        arm,
+        tier,
+        action_label: action_label.into(),
+        action,
+    }))
 }

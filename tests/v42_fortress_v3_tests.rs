@@ -977,7 +977,7 @@ fn test_m_cum_342_t_crit_41793_and_25_causal_differentials() -> TestResult {
 }
 
 #[test]
-fn test_full_e2e_6_arms_24_portfolios_zero_drift() -> TestResult {
+fn test_full_e2e_14_arms_56_portfolios_zero_drift() -> TestResult {
     let dir = TempDirGuard::new("v43_f3_e2e_6x4")?;
     let tape_p = dir.0.join("tape.ndjson");
     let pulses_p = dir.0.join("pulses.jsonl");

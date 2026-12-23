@@ -2,12 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::signals::ablation_types::ExitReason;
 
-pub const NS_PER_SEC: i64 = 1_000_000_000;
-pub const NS_PER_MIN: i64 = 60 * NS_PER_SEC;
-pub const NS_PER_HOUR: i64 = 3_600 * NS_PER_SEC;
+pub(crate) const NS_PER_SEC: i64 = 1_000_000_000;
+pub(crate) const NS_PER_MIN: i64 = 60 * NS_PER_SEC;
+pub(crate) const NS_PER_HOUR: i64 = 3_600 * NS_PER_SEC;
 pub const LOCKED_24H_NS: i64 = 24 * NS_PER_HOUR;
 pub const THETA_CAP_BPS: i64 = 3_500;
-pub const THETA_V2_START_BPS: i64 = 1_000;
+pub(crate) const THETA_V2_START_BPS: i64 = 1_000;
 pub const BABY_IMMUNITY_MAX_AGE_NS: i64 = 30 * NS_PER_MIN;
 pub const BABY_IMMUNITY_MIN_UPNL_BPS: f64 = -250.0;
 

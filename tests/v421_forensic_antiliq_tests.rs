@@ -1866,7 +1866,7 @@ fn build_24_symbol_parity_stream() -> Vec<LiveEvent> {
 }
 
 #[test]
-fn e2e_44_portfolios_strategy_invariance_and_accounting_parity() -> TestResult {
+fn e2e_56_portfolios_strategy_invariance_and_accounting_parity() -> TestResult {
     let stream = build_24_symbol_parity_stream();
 
     // Run 1: No vaults

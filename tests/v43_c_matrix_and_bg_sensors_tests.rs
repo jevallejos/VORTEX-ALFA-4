@@ -611,7 +611,7 @@ fn point2_m5_heavy_1to1_parity_on_m3_11_and_exclusive_extra6_firing() -> TestRes
 }
 
 #[test]
-fn point3_bg01_tier100_all_10_arms_under_no_post_close_and_zero_other_tiers() -> TestResult {
+fn point3_bg01_tier100_all_14_arms_under_no_post_close_and_zero_other_tiers() -> TestResult {
     let dir = TempDirGuard::new("p3_bg01_all10")?;
     let mut run = AblationRunner::with_tiers(0.0, 60, &CapitalTier::ALL);
     run.enable_vaults_with_options(&dir.0, false)?;

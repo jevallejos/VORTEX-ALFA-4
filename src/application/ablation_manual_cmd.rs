@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -29,27 +29,13 @@ impl AblationRunner {
     where
         F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>,
     {
-        let Some(dir) = self
+        let Some(files) = self
             .manual_cmds
             .as_mut()
-            .and_then(|p| p.due(r).then(|| p.cmd_dir.clone()))
+            .and_then(|p| p.due(r).then(|| p.list_cmd_files()))
         else {
             return Ok(());
         };
-        let Ok(rd) = fs::read_dir(&dir) else {
-            return Ok(());
-        };
-        let mut files: Vec<PathBuf> = rd
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| {
-                let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                p.is_file()
-                    && !n.starts_with('.')
-                    && p.extension().and_then(|s| s.to_str()) == Some("json")
-            })
-            .collect();
-        files.sort();
         for path in files {
             self.process_one_manual_file(&path, (r, ex), on_trade)?;
         }
@@ -77,7 +63,9 @@ impl AblationRunner {
         F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>,
     {
         let raw = fs::read_to_string(path);
-        let _ = fs::remove_file(path);
+        if let Some(p) = self.manual_cmds.as_mut() {
+            p.remove_cmd_file(path);
+        }
         let Ok(body) = raw else {
             return self.emit_manual_reject(ts.0, RejectMeta::malformed("io_read_failed"));
         };

@@ -1,4 +1,8 @@
+use std::collections::BTreeSet;
 use std::path::Path;
+
+use crate::application::ablation_fifo::FifoDualClockEngine;
+use crate::application::ablation_fifo_types::WireAction;
 
 use crate::application::ablation_forensics::ForensicTracker;
 use crate::application::ablation_hooks::ClosedTradeBundle;
@@ -206,4 +210,21 @@ pub(crate) fn ack_cycle(
         cooldown_until_ns: None,
         cycles_completed: Some(cycle_num),
     }
+}
+
+pub(crate) fn collect_fifo_symbols(fifo: &FifoDualClockEngine, syms: &[String]) -> Vec<String> {
+    let mut set: BTreeSet<String> = syms.iter().cloned().collect();
+    set.extend(fifo.resting_orders().map(|o| o.symbol.clone()));
+    for cmd in fifo.in_flight() {
+        match &cmd.action {
+            WireAction::Place(p) => {
+                set.insert(p.symbol.clone());
+            }
+            WireAction::TakerClose { symbol, .. } => {
+                set.insert(symbol.clone());
+            }
+            _ => {}
+        }
+    }
+    set.into_iter().collect()
 }

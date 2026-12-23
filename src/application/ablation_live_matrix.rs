@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::{ErrorKind as EK, Write};
 use std::time::{Duration, UNIX_EPOCH};
 use std::{fs, path::*, thread};
@@ -30,19 +31,30 @@ fn ensure_parent(p: &Path) -> Res {
 #[derive(Default)]
 pub struct LiveMatrixWriter {
     path: PathBuf,
+    tmp_path: PathBuf,
     interval_ns: i64,
     next_flush_ns: Option<i64>,
     first_ts_ns: Option<i64>,
     seq: u64,
+    json_buf: Vec<u8>,
+    portfolios_buf: Vec<LiveMatrixPortfolio>,
+    run_id_buf: String,
+    pub cleanup_errors: u64,
 }
 
 impl LiveMatrixWriter {
     pub fn new(path: PathBuf, secs: u64) -> Res<Self> {
         ensure_parent(&path)?;
         let s = i64::try_from(secs.max(1)).unwrap_or(i64::MAX);
+        let tmp_path = tmp_path_for(&path);
         Ok(Self {
             path,
+            tmp_path,
             interval_ns: s.saturating_mul(1_000_000_000),
+            json_buf: Vec::with_capacity(32_768),
+            portfolios_buf: Vec::with_capacity(64),
+            run_id_buf: String::with_capacity(32),
+            cleanup_errors: 0,
             ..Self::default()
         })
     }
@@ -59,9 +71,9 @@ impl LiveMatrixWriter {
 }
 
 #[derive(Serialize)]
-struct LiveMatrixSnapshot {
+struct LiveMatrixSnapshot<'a> {
     schema_version: u32,
-    run_id: String,
+    run_id: &'a str,
     status: &'static str,
     classification: &'static str,
     m_cum_ref: usize,
@@ -80,7 +92,7 @@ struct LiveMatrixSnapshot {
     cycle_totals: CycleTotals,
     events_processed: u64,
     global_max_abs_drift_e8: i128,
-    portfolios: Vec<LiveMatrixPortfolio>,
+    portfolios: &'a [LiveMatrixPortfolio],
 }
 
 #[derive(Serialize)]
@@ -133,21 +145,21 @@ fn build_port(arm: &ArmRuntime, s: &ArmMetricsSnapshot) -> LiveMatrixPortfolio {
         .saturating_add(vl)
         .saturating_add(mr);
     let w_op = [w0, l.w_op_e8()][usize::from(l.w_op_e8() > 0)];
-    let mut nl = 0usize;
-    for p in l.positions.values() {
-        nl += usize::from(p.side == Side::Long);
-    }
+    let nl = l
+        .positions
+        .values()
+        .filter(|p| p.side == Side::Long)
+        .count();
     let ns = l.positions.len().saturating_sub(nl);
     let tb = if arm.policy.is_manual_arm() {
         arm.manual_auto_target_bps
     } else {
-        u32::try_from(
-            arm.policy
-                .target_cycle_bps_for_tier(s.tier)
-                .unwrap_or(0)
-                .max(0),
-        )
-        .unwrap_or(u32::MAX)
+        let raw = arm
+            .policy
+            .target_cycle_bps_for_tier(s.tier)
+            .unwrap_or(0)
+            .max(0);
+        u32::try_from(raw).unwrap_or(u32::MAX)
     };
     LiveMatrixPortfolio {
         arm: s.arm,
@@ -194,23 +206,28 @@ fn tmp_path_for(path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-fn write_compact_atomic(path: &Path, payload: &LiveMatrixSnapshot) -> Res {
+fn note_cleanup(tmp: &Path, cleanup_errors: &mut u64) {
+    if !crate::application::ablation_io::cleanup_tmp_file(tmp) {
+        *cleanup_errors = cleanup_errors.saturating_add(1);
+    }
+}
+
+fn write_bytes_atomic(path: &Path, tmp: &Path, bytes: &[u8], cleanup_errors: &mut u64) -> Res {
     ensure_parent(path)?;
-    let bytes = serde_json::to_vec(payload).map_err(|e| DE::Io(format!("json: {e}")))?;
-    let tmp = tmp_path_for(path);
-    if let Err(e) =
-        fs::File::create(&tmp).and_then(|mut f| f.write_all(&bytes).and_then(|()| f.flush()))
-    {
-        let _ = fs::remove_file(&tmp);
+    let mut f = fs::File::create(tmp).map_err(|e| DE::Io(format!("write tmp: {e}")))?;
+    if let Err(e) = f.write_all(bytes).and_then(|()| f.flush()) {
+        drop(f);
+        note_cleanup(tmp, cleanup_errors);
         return Err(DE::Io(format!("write tmp: {e}")));
     }
+    drop(f);
     let mut n = 0u8;
-    while let Err(e) = fs::rename(&tmp, path) {
+    while let Err(e) = fs::rename(tmp, path) {
         if n < 4 && matches!(e.kind(), EK::PermissionDenied | EK::AlreadyExists) {
             n += 1;
             thread::sleep(Duration::from_millis(2));
         } else {
-            let _ = fs::remove_file(&tmp);
+            note_cleanup(tmp, cleanup_errors);
             return Err(DE::Io(format!("rename: {e}")));
         }
     }
@@ -235,10 +252,10 @@ impl AblationRunner {
         let Some(lm) = self.live_matrix.as_mut() else {
             return Ok(());
         };
-        let mut ps = Vec::with_capacity(self.arms.len());
+        lm.portfolios_buf.clear();
         let (ev, gd) = if let Some(s) = sum {
             for (a, p) in self.arms.iter().zip(&s.portfolios) {
-                ps.push(build_port(a, p));
+                lm.portfolios_buf.push(build_port(a, p));
             }
             (s.events_total, s.global_max_abs_drift_e8)
         } else {
@@ -247,7 +264,7 @@ impl AblationRunner {
                 arm.note_ts(ts);
                 let s = arm.snapshot(&self.books, None)?;
                 gd = gd.max(s.max_abs_drift_e8);
-                ps.push(build_port(arm, &s));
+                lm.portfolios_buf.push(build_port(arm, &s));
             }
             (self.events_total, gd)
         };
@@ -261,16 +278,26 @@ impl AblationRunner {
         let dt = ts.saturating_sub(fns).max(0) as f64;
         let eh = fin([0.0, dt / 3.6e12][usize::from(fns > 0)]);
         let uptime_secs = compute_uptime_secs(first_opt, ts);
-        let total_open_positions: usize = ps.iter().map(|p| p.active_slots).sum();
-        let cycle_totals = compute_cycle_totals(ps.iter().map(|p| (p.arm, p.cycles_completed)));
+        let total_open_positions: usize = lm.portfolios_buf.iter().map(|p| p.active_slots).sum();
+        let ct_it = lm
+            .portfolios_buf
+            .iter()
+            .map(|p| (p.arm, p.cycles_completed));
+        let cycle_totals = compute_cycle_totals(ct_it);
         let ms = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
-        let rid = self.vaults.as_ref().map(|v| v.run_id_str().into());
-        let t_crit_ref = t_crit_holm(M_CUM_REF)
-            .map(|v| (v * 10_000.0).round() / 10_000.0)
-            .unwrap_or(4.1793);
+        let run_id = match self.vaults.as_ref() {
+            Some(v) => v.run_id_str(),
+            None => {
+                lm.run_id_buf.clear();
+                write!(lm.run_id_buf, "v4_run_{fns}").map_err(|e| DE::Io(format!("{e}")))?;
+                lm.run_id_buf.as_str()
+            }
+        };
+        let t_crit_ref =
+            t_crit_holm(M_CUM_REF).map_or(4.1793, |v| (v * 10_000.0).round() / 10_000.0);
         let snap = LiveMatrixSnapshot {
             schema_version: 1,
-            run_id: rid.unwrap_or_else(|| format!("v4_run_{fns}")),
+            run_id,
             status: st,
             classification: "DIAGNOSTIC_ABLATION_ONLY",
             m_cum_ref: M_CUM_REF,
@@ -289,8 +316,10 @@ impl AblationRunner {
             cycle_totals,
             events_processed: ev,
             global_max_abs_drift_e8: gd,
-            portfolios: ps,
+            portfolios: &lm.portfolios_buf,
         };
-        write_compact_atomic(&lm.path, &snap)
+        lm.json_buf.clear();
+        serde_json::to_writer(&mut lm.json_buf, &snap).map_err(|e| DE::Io(format!("json: {e}")))?;
+        write_bytes_atomic(&lm.path, &lm.tmp_path, &lm.json_buf, &mut lm.cleanup_errors)
     }
 }

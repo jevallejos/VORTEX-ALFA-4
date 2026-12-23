@@ -142,7 +142,7 @@ impl StormShieldTracker {
             let prev = self.cur_sigma_bps[sym_idx];
             self.cur_sigma_bps[sym_idx] = f32::NAN;
             if prev.is_finite() && prev >= 0.0 {
-                let _ = self.push_closed_minute(sym_idx, cur_b, f64::from(prev));
+                self.push_closed_minute(sym_idx, cur_b, f64::from(prev));
             }
         }
     }

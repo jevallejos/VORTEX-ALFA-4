@@ -1,14 +1,12 @@
 use crate::domain::arms::common_layers::{check_anti_loss_layers, is_imbalance_penalty_veto};
+pub use crate::domain::signals::ablation_hawkes::*;
+pub use crate::domain::signals::ablation_signals_bg05::SymbolBg05State;
 use crate::domain::signals::ablation_signals_bg05::{fin, l2_bbo, mid, pq, qr, tr, FlowQ};
-pub use crate::domain::signals::ablation_signals_bg05::{resolve_book_l5_e8, SymbolBg05State};
 use crate::domain::signals::ablation_types::{EntrySignal, LiveEvent, VetoLayer, ORACLE_SYMBOL};
 use crate::domain::types::{Side, BPS_PER_UNIT};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 pub const BASE_3F_THRESHOLD: f64 = 0.35;
-pub const BASELINE_TAU_SEC: f64 = 120.0;
-pub const HAWKES_BETA: f64 = 2.0;
-pub const HAWKES_ALPHA: f64 = 1.0;
 pub const HAWKES_CRIT_ETA: f64 = 0.65;
 pub const ORACLE_EWMA_TAU_SEC: f64 = 60.0;
 pub const MAX_SPREAD_BPS: f64 = 10.0;
@@ -17,47 +15,6 @@ const OFI_NS: i64 = 2_000_000_000;
 const TFI_NS: i64 = 5_000_000_000;
 const BTC_NS: i64 = 10_000_000_000;
 type VlRes = Result<(), VetoLayer>;
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub struct CausalHawkesState {
-    pub m_base: f64,
-    pub i_base: f64,
-    pub mu_hat: f64,
-    pub r_exc: f64,
-    pub r_signed: f64,
-    pub eta_t: f64,
-    pub deta_dt: f64,
-    pub last_trade_ns: Option<i64>,
-}
-impl CausalHawkesState {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn on_trade(&mut self, t: i64, side: Side) {
-        let dt = t.saturating_sub(self.last_trade_ns.unwrap_or(t)).max(0) as f64 * 1e-9;
-        let (db, de) = ((-dt / BASELINE_TAU_SEC).exp(), (-HAWKES_BETA * dt).exp());
-        self.m_base = self.m_base * db + 1.0;
-        self.i_base = self.i_base * db + BASELINE_TAU_SEC * (1.0 - db);
-        self.mu_hat = (self.m_base / self.i_base.max(1.0)).max(1e-6);
-        self.r_exc = self.r_exc * de + 1.0;
-        self.r_signed = self.r_signed * de + side.sign_f64();
-        let a = HAWKES_ALPHA * self.r_exc;
-        let eta = fin(a / (self.mu_hat + a)).clamp(0.0, 1.0);
-        self.deta_dt = fin((eta - self.eta_t) / if dt > 0.0 { dt } else { 1.0 });
-        self.eta_t = eta;
-        self.last_trade_ns = Some(self.last_trade_ns.map_or(t, |p| p.max(t)));
-    }
-    pub fn snapshot_at(&self, now: i64) -> (f64, f64, f64) {
-        let Some(l) = self.last_trade_ns.filter(|&l| now > l) else {
-            return (self.eta_t, self.deta_dt, self.r_signed);
-        };
-        let el = now.saturating_sub(l);
-        let dec = (-HAWKES_BETA * (el as f64 * 1e-9)).exp();
-        let a = HAWKES_ALPHA * self.r_exc * dec;
-        let eta = fin(a / (self.mu_hat.max(1e-6) + a)).clamp(0.0, 1.0);
-        let de = [self.deta_dt, -HAWKES_BETA * eta * (1.0 - eta)][usize::from(el >= 50_000_000)];
-        (eta, de, self.r_signed * dec)
-    }
-}
 #[derive(Clone, Debug, Default)]
 pub struct BtcGlobalOracleState {
     mids: VecDeque<(i64, f64)>,
@@ -129,7 +86,7 @@ impl SymbolMicroState {
             self.last_ewma_ns = Some(self.last_ewma_ns.map_or(ts, |p| p.max(ts)));
         }
     }
-    pub fn on_bybit_book(&mut self, ts: i64, bids: &[[i64; 2]], asks: &[[i64; 2]]) {
+    pub(crate) fn on_bybit_book(&mut self, ts: i64, bids: &[[i64; 2]], asks: &[[i64; 2]]) {
         for (i, w) in [(0, OFI_NS), (1, TFI_NS), (2, TFI_NS)] {
             pq(&mut self.flows[i], ts, w, 0.0, 0.0);
         }
@@ -167,7 +124,7 @@ impl SymbolMicroState {
             }
         }
     }
-    pub fn on_bybit_trade(&mut self, ts: i64, side: Side, qty: i64) {
+    pub(crate) fn on_bybit_trade(&mut self, ts: i64, side: Side, qty: i64) {
         pq(&mut self.flows[0], ts, OFI_NS, 0.0, 0.0);
         pq(&mut self.flows[2], ts, TFI_NS, 0.0, 0.0);
         tr(&mut self.flows[1], ts, side, qty);
@@ -197,13 +154,13 @@ impl SymbolMicroState {
     }
     pub fn spread_bps(&self) -> f64 {
         self.latest_bbo.map_or(0.0, |(b, a, _, _)| {
-            fin(2e4 * (a as f64 - b as f64) / (a as f64 + b as f64))
+            fin(2.0 * BPS_PER_UNIT * (a as f64 - b as f64) / (a as f64 + b as f64))
         })
     }
-    pub fn hawkes_rho_at(&self, now_ns: i64) -> f64 {
+    pub(crate) fn hawkes_rho_at(&self, now_ns: i64) -> f64 {
         self.hawkes.snapshot_at(now_ns).0
     }
-    pub fn ofi_10s_at(&self, now_ns: i64) -> f64 {
+    pub(crate) fn ofi_10s_at(&self, now_ns: i64) -> f64 {
         let ns = now_ns.div_euclid(1_000_000_000);
         let (n, d) = self
             .ofi_10s_buckets
@@ -214,12 +171,12 @@ impl SymbolMicroState {
             });
         fin(n / d).clamp(-1.0, 1.0)
     }
-    pub fn last_basis_bps(&self) -> f32 {
+    pub(crate) fn last_basis_bps(&self) -> f32 {
         let (m, i) = (self.last_mark_e8, self.last_index_e8);
         let b = ((m as f64 - i as f64) / (i.max(1) as f64)) * BPS_PER_UNIT;
         [0.0, b as f32][usize::from(m > 0 && i > 0 && b.is_finite() && (b as f32).is_finite())]
     }
-    pub fn on_funding(&mut self, mark_px_e8: i64, index_px_e8: i64) {
+    pub(crate) fn on_funding(&mut self, mark_px_e8: i64, index_px_e8: i64) {
         self.last_mark_e8 = [self.last_mark_e8, mark_px_e8][usize::from(mark_px_e8 > 0)];
         self.last_index_e8 = [self.last_index_e8, index_px_e8][usize::from(index_px_e8 > 0)];
     }
@@ -254,7 +211,11 @@ impl SignalEngine {
             return None;
         }
         (!sym.is_empty()).then_some(())?;
-        let st = self.states.entry(sym.to_owned()).or_default();
+        if !self.states.contains_key(sym) {
+            self.states
+                .insert(sym.to_owned(), SymbolMicroState::default());
+        }
+        let st = self.states.get_mut(sym)?;
         let emit = match ev {
             OracleBbo { bid_e8, ask_e8, .. } => (st.u_bin(ts, mid(*bid_e8, *ask_e8)), false).1,
             OracleTrade { side, qty_e8, .. } => {

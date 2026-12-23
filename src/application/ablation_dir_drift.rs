@@ -192,7 +192,7 @@ impl DirDriftTracker {
         if bucket > cur_b {
             let prev_mid = self.syms[sym_idx].cur_mid_e8;
             if cur_b != i64::MIN && prev_mid > 0 {
-                let _ = self.syms[sym_idx].push_closed(cur_b, prev_mid);
+                self.syms[sym_idx].push_closed(cur_b, prev_mid);
             }
             self.syms[sym_idx].cur_bucket = bucket;
         }
@@ -211,7 +211,7 @@ impl DirDriftTracker {
             let prev_mid = s.cur_mid_e8;
             s.cur_mid_e8 = 0;
             if prev_mid > 0 {
-                let _ = s.push_closed(s.cur_bucket, prev_mid);
+                s.push_closed(s.cur_bucket, prev_mid);
             }
         }
     }

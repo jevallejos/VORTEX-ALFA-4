@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::{
     ablation_cycle_flush::*, ablation_dir_drift::DirDriftDecision, ablation_hooks::*,
-    ablation_metrics::*, ablation_policy::*, ablation_pruning::*, ablation_shield_veto::*,
-    ablation_v43_sensors::*, ablation_vault::AblationVaultHub,
+    ablation_ledger::PortfolioLedger, ablation_metrics::*, ablation_policy::*, ablation_pruning::*,
+    ablation_shield_veto::*, ablation_telemetry::LedgerClose, ablation_v43_sensors::*,
+    ablation_vault::AblationVaultHub,
 };
 use crate::domain::arms::TpPlacementMode;
 use crate::domain::cycle_flush::CycleFlushEvent;
 use crate::domain::signals::ablation_signals::{SignalEngine, SymbolMicroState};
 use crate::domain::signals::ablation_types::*;
-use crate::domain::types::{Side, BPS_PER_UNIT};
+use crate::domain::types::Side;
 use ExitReason::SprtAbort;
 
 static EMPTY_SYMS: BTreeSet<String> = BTreeSet::new();
@@ -21,7 +22,7 @@ impl ArmRuntime {
             return;
         };
         let ep = p.entry_px_e8;
-        let ret = p.side.sign_f64() * ((px - ep) as f64 / ep as f64) * BPS_PER_UNIT;
+        let ret = ret_bps(p.side, ep, px);
         if ret.is_finite() {
             (p.sprt.mfe_bps, p.sprt.mae_bps) = (p.sprt.mfe_bps.max(ret), p.sprt.mae_bps.min(ret));
             self.forensics.on_price_ret(sym, ret);
@@ -54,7 +55,7 @@ impl ArmRuntime {
             }
             cancel_ex(self.policy, &mut self.fifo, sym, ts);
             let epx = lim_exit_px(psd, px, None, bbo, sp);
-            let _ = put_order(&mut self.fifo, sym, (csd, epx, q), Some((rsn, 2)), ts);
+            put_order(&mut self.fifo, sym, (csd, epx, q), Some((rsn, 2)), ts);
         }
     }
 
@@ -194,7 +195,7 @@ impl ArmRuntime {
             None => {}
             Some(Err(())) => l.skipped_min_notional_count += 1,
             Some(Ok((px, q, ord_not))) => {
-                let _ = put_order(&mut self.fifo, &s.symbol, (s.side, px, q), None, ts);
+                put_order(&mut self.fifo, &s.symbol, (s.side, px, q), None, ts);
                 let meta = ((nl as i64) - (ns as i64), open, ts.0, ord_not);
                 self.forensics.record_entry_micro(s, sp, sb, meta);
             }
@@ -239,4 +240,37 @@ pub(crate) fn dispatch_entry_signal(
         }
     }
     Ok(())
+}
+
+pub(crate) fn finalize_trade_bundle(
+    mae: &mut RingQuantileBuffer,
+    hold: &mut RingQuantileBuffer,
+    pruning: &mut PruningTracker,
+    forensics: &mut ForensicTracker,
+    ledger: &PortfolioLedger,
+    rec: &mut LedgerClose,
+) -> ClosedTradeBundle {
+    mae.push(rec.mae_bps);
+    hold.push(rec.hold_secs);
+    let rule = pruning.resolve_close_rule(&rec.record.symbol, rec.reason);
+    if rule == PruneRule::BreakevenDecay {
+        rec.record.tp_diag.tp_target_bps = BREAKEVEN_TP_BPS as f32;
+        rec.record.tp_diag.tp_clamped_16 = 0;
+        finalize_tp_diag(
+            &mut rec.record.tp_diag,
+            rec.reason,
+            rec.record.side,
+            rec.record.entry_px_e8,
+            rec.record.exit_px_e8,
+        );
+    }
+    let tr = ledger.treasury_snapshot();
+    let mut b = forensics.finalize_close(rec, tr, rule);
+    (b.vault_locked_e8, b.effective_clip_e8) =
+        (ledger.vault_locked_e8(), ledger.effective_clip_e8());
+    b.compound_e8 = ledger
+        .w_op_e8()
+        .saturating_sub(ledger.initial_wallet_e8)
+        .max(0);
+    b
 }

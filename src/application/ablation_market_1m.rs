@@ -1,64 +1,14 @@
 use std::{collections::BTreeMap, fs::File, io::BufWriter};
 
 pub use crate::application::ablation_market_1m_types::*;
+use crate::application::ablation_market_1m_types::{
+    calc_basis_bps, depth_e8, fin, pick_pos, slot_basis, slot_funding, upd_min, upd_side,
+};
 pub use crate::application::ablation_shield_veto::{classify_slot_veto, SlotVetoInfo};
 use crate::application::{ablation_io::write_jsonl_line, ablation_post_close::MAX_TRACKED_SYMS};
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals::SignalEngine;
-use crate::domain::types::{Side, SCALE_E8};
-
-fn fin(v: f64) -> f64 {
-    [0.0, v][usize::from(v.is_finite())]
-}
-fn depth_e8(px: i64, qty: i64) -> i128 {
-    i128::from(px).saturating_mul(i128::from(qty.max(0))) / SCALE_E8
-}
-fn calc_basis_bps(mark_e8: i128, index_e8: i128) -> Option<f32> {
-    if mark_e8 <= 0 || index_e8 <= 0 {
-        return None;
-    }
-    let b = ((mark_e8 - index_e8).abs() as f64 * 10_000.0 / index_e8 as f64) as f32;
-    b.is_finite().then_some(b)
-}
-fn upd_min(cur: &mut i128, flags: &mut u8, bit: u8, val: i128) -> bool {
-    if val <= 0 {
-        return false;
-    }
-    *cur = [val, (*cur).min(val)][usize::from((*flags & bit) != 0)];
-    *flags |= bit;
-    true
-}
-fn upd_side(s: &mut MarketBar1mSlot, bid: i128, ask: i128, lb: &mut i128, la: &mut i128) {
-    if upd_min(&mut s.min_bid_l1_e8, &mut s.flags, BIT_HAS_BID_L1, bid) {
-        *lb = bid;
-    }
-    if upd_min(&mut s.min_ask_l1_e8, &mut s.flags, BIT_HAS_ASK_L1, ask) {
-        *la = ask;
-    }
-}
-fn pick_pos(slot_v: i128, last_v: i128) -> Option<i128> {
-    (slot_v > 0)
-        .then_some(slot_v)
-        .or_else(|| (last_v > 0).then_some(last_v))
-}
-fn slot_basis(slot: &MarketBar1mSlot, last_m: i128, last_x: i128) -> Option<f32> {
-    if (slot.flags & BIT_HAS_BASIS) != 0 {
-        slot.max_abs_basis_1m_bps
-            .is_finite()
-            .then_some(slot.max_abs_basis_1m_bps)
-    } else {
-        calc_basis_bps(last_m, last_x)
-    }
-}
-fn slot_funding(slot: &MarketBar1mSlot, has_f: u8, last_f: i64) -> Option<i64> {
-    if (slot.flags & BIT_HAS_FUNDING) != 0 {
-        Some(slot.funding_rate_e8)
-    } else if has_f != 0 {
-        Some(last_f)
-    } else {
-        None
-    }
-}
+use crate::domain::types::Side;
 
 /// Zero-allocation per-symbol 1-minute market bar accumulator and pulse snapshot builder.
 #[derive(Clone, Debug)]

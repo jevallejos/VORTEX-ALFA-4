@@ -559,7 +559,7 @@ fn build_rich_24_symbol_parity_stream() -> Vec<LiveEvent> {
 }
 
 #[test]
-fn test_strategy_invariance_11x4_zero_drift_exact_parity() -> TestResult {
+fn test_strategy_invariance_14x4_zero_drift_exact_parity() -> TestResult {
     let stream = build_rich_24_symbol_parity_stream();
 
     // (a) Vault disabled

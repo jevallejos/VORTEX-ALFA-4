@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::ablation_fifo::{FifoDualClockEngine, WireAction};
-use crate::application::ablation_hooks::{cancel_ex, lim_exit_px, opp, put_order};
+pub(crate) use crate::application::ablation_hooks::manage_escape_step;
+use crate::application::ablation_hooks::opp;
 use crate::application::ablation_ledger::PortfolioLedger;
 use crate::application::ablation_policy::{BboMap, SpecMap, Ts};
 use crate::domain::cycle_flush::*;
 use crate::domain::error::DomainError;
-use crate::domain::signals::ablation_exits::ESCAPE_MAKER_TIMEOUT_NS;
 use crate::domain::signals::ablation_types::*;
 use crate::domain::types::Side;
 use ExitReason::{CycleFlushV2, CycleTargetFlush, IsolatedLiquidation};
@@ -36,11 +36,10 @@ pub(crate) struct CycleFlushController {
 type Fifo = FifoDualClockEngine;
 type Gtp = BTreeMap<String, (u64, f64)>;
 pub(crate) type FlushRt<'a> = (&'a mut Fifo, &'a mut BTreeSet<String>, &'a mut Gtp);
-pub(crate) type MktEnv<'a> = ((Option<(i64, i64)>, Option<&'a InstrumentSpecE8>), Ts);
 
 fn cancel_sym_all(fifo: &mut Fifo, gtp: &mut Gtp, sym: &str, ts: Ts) {
-    let _ = fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
-    let _ = fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
+    fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
+    fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
     gtp.remove(sym);
 }
 
@@ -60,7 +59,7 @@ pub(crate) fn submit_taker_close(
         reason,
         tranche_idx,
     };
-    let _ = fifo.submit(act, ts.0, ts.1);
+    fifo.submit(act, ts.0, ts.1);
 }
 
 impl CycleFlushController {
@@ -118,6 +117,29 @@ impl CycleFlushController {
         Ok(rb)
     }
 
+    fn scan_reds(
+        l: &PortfolioLedger,
+        books: &BboMap,
+        now_ns: i64,
+    ) -> Result<(usize, usize, usize, i128), DomainError> {
+        let (mut total, mut babies, mut mature, mut l_mat_e8) = (0usize, 0usize, 0usize, 0i128);
+        for p in l.positions.values() {
+            let (_, u) = l.position_mtm_e8(p, books)?;
+            if u < 0 {
+                total += 1;
+                let age_ns = now_ns.saturating_sub(p.entry_ts_ns).max(0);
+                let enot = InstrumentSpecE8::notional_e8(p.entry_px_e8, p.qty_e8);
+                if is_protected_baby_red(age_ns, u, enot) {
+                    babies += 1;
+                } else {
+                    mature += 1;
+                    l_mat_e8 = l_mat_e8.saturating_add(-u);
+                }
+            }
+        }
+        Ok((total, babies, mature, l_mat_e8))
+    }
+
     pub fn step(
         &mut self,
         ledger: &mut PortfolioLedger,
@@ -129,16 +151,13 @@ impl CycleFlushController {
         if self.flush_in_progress {
             return self.step_executing(ledger, &mut rt, ts);
         }
-        let rb = Self::collect_reds(ledger, books, ts.0)?;
-        let act = self.state.evaluate(
-            ts.0,
-            ledger.w_op_e8(),
-            rb.total_reds,
-            rb.mature_reds.len(),
-            rb.l_mat_e8,
-            false,
-        );
+        let (total_reds, _, mature_cnt, l_mat_e8) = Self::scan_reds(ledger, books, ts.0)?;
+        let w_op = ledger.w_op_e8();
+        let act = self
+            .state
+            .evaluate(ts.0, w_op, total_reds, mature_cnt, l_mat_e8, false);
         if act == CycleEvalAction::StartTakerExec {
+            let rb = Self::collect_reds(ledger, books, ts.0)?;
             return self.begin_flush(ledger, &mut rt, ts, rb);
         }
         Ok(None)
@@ -175,10 +194,11 @@ impl CycleFlushController {
         ts: Ts,
         rb: RedBookSummary,
     ) -> Result<Option<CycleFlushEvent>, DomainError> {
+        let (w_op, v_lk) = (ledger.w_op_e8(), ledger.vault_locked_e8());
         let tm = self.state.telemetry(
             ts.0,
-            ledger.w_op_e8(),
-            ledger.vault_locked_e8(),
+            w_op,
+            v_lk,
             rb.mature_reds.len(),
             rb.babies_spared,
             rb.l_mat_e8,
@@ -259,16 +279,11 @@ impl CycleFlushController {
         ts_ns: i64,
     ) -> Result<CycleFlushTelemetry, DomainError> {
         let ts = [self.state.last_eval_ts_ns.unwrap_or(0), ts_ns][usize::from(ts_ns > 0)];
-        let rb = Self::collect_reds(ledger, books, ts)?;
+        let (_, babies_spared, mature_cnt, l_mat_e8) = Self::scan_reds(ledger, books, ts)?;
         let (w, v) = (ledger.w_op_e8(), ledger.vault_locked_e8());
-        Ok(self.state.telemetry(
-            ts,
-            w,
-            v,
-            rb.mature_reds.len(),
-            rb.babies_spared,
-            rb.l_mat_e8,
-        ))
+        Ok(self
+            .state
+            .telemetry(ts, w, v, mature_cnt, babies_spared, l_mat_e8))
     }
 }
 
@@ -300,23 +315,4 @@ pub(crate) fn on_ledger_fill(
         }
     }
     Ok(fl)
-}
-
-pub(crate) fn manage_escape_step(
-    pol: &dyn crate::domain::arms::ArmPolicy,
-    rt: (&mut Fifo, &mut BTreeSet<String>),
-    sym: &str,
-    pm: (Side, i64, i64, i64),
-    rsn: ExitReason,
-    env: MktEnv<'_>,
-) {
-    let ((psd, px, q, et), (mkt, ts)) = (pm, env);
-    let csd = opp(psd);
-    if ts.0.saturating_sub(et) >= ESCAPE_MAKER_TIMEOUT_NS && !rt.1.contains(sym) {
-        cancel_ex(pol, rt.0, sym, ts);
-        submit_taker_close(rt.0, rt.1, sym, (csd, q, rsn), ts);
-    } else if !rt.0.has_exit_activity(sym) && !rt.1.contains(sym) {
-        let epx = lim_exit_px(psd, px, None, mkt.0, mkt.1);
-        let _ = put_order(rt.0, sym, (csd, epx, q), Some((rsn, 2)), ts);
-    }
 }

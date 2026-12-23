@@ -21,6 +21,10 @@ const RING_CAP: usize = 4096;
 const MARKOUT_CAP: usize = 2048;
 const MK_HORIZONS_NS: [i64; 3] = [1_000_000_000, 5_000_000_000, 15_000_000_000];
 
+fn fin(v: f64) -> f64 {
+    [0.0, v][usize::from(v.is_finite())]
+}
+
 /// Bounded O(1)-RAM quantile ring buffer for MAE and hold-time telemetry.
 #[derive(Clone, Debug, Default)]
 pub struct RingQuantileBuffer(VecDeque<f64>);
@@ -50,7 +54,7 @@ impl RingQuantileBuffer {
         let idx = q.clamp(0.0, 1.0) * ((sorted.len() - 1) as f64);
         let lo = idx.floor() as usize;
         let hi = (idx.ceil() as usize).min(sorted.len() - 1);
-        sorted[lo] + (idx - (lo as f64)) * (sorted[hi] - sorted[lo])
+        fin(sorted[lo] + (idx - (lo as f64)) * (sorted[hi] - sorted[lo]))
     }
 }
 
@@ -106,7 +110,7 @@ impl MarkoutTracker {
 
     #[must_use]
     pub fn mean_bps(&self, idx: usize) -> f64 {
-        [0.0, self.stats[idx.min(2)].1][usize::from(idx < 3 && self.stats[idx].0 > 0)]
+        fin([0.0, self.stats[idx.min(2)].1][usize::from(idx < 3 && self.stats[idx].0 > 0)])
     }
 }
 
@@ -135,10 +139,11 @@ pub fn build_arm_snapshot(
     let net = tw.checked_sub(l.initial_wallet_e8).ok_or_else(ov)?;
     let (tot, nl, ns) = l.slot_counts();
     let (e8, usd) = (SCALE_E8 as f64, |s: i128, n: u64, e8: f64| {
-        [0.0, (s as f64) / (n.max(1) as f64 * e8)][usize::from(n > 0)]
+        fin([0.0, (s as f64) / (n.max(1) as f64 * e8)][usize::from(n > 0)])
     });
     let wr =
-        [0.0, (l.wins as f64) / (l.trades_closed.max(1) as f64)][usize::from(l.trades_closed > 0)];
+        fin([0.0, (l.wins as f64) / (l.trades_closed.max(1) as f64)]
+            [usize::from(l.trades_closed > 0)]);
     let mr = [0, l.manual_reserve_e8()][usize::from(l.arm == ArmId::M4Manual)];
     let wm = [0, l.manual_win_mod5()][usize::from(l.arm == ArmId::M4Manual)];
     Ok(ArmMetricsSnapshot {

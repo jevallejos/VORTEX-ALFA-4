@@ -1,124 +1,53 @@
 use crate::application::{
     ablation_fifo::OrderIntent,
-    ablation_forensics::SpecRegistry,
-    ablation_hooks::*,
-    ablation_policy::*,
+    ablation_forensics::{ClosedTradeBundle, SpecRegistry},
+    ablation_metrics::AblationPulse,
+    ablation_policy::Ts,
     ablation_runner::AblationRunner,
     ablation_telemetry::ClosedTradeRecord,
     ablation_trade_traj::{update_pos_traj_on_book, update_pos_traj_on_mark},
-    ablation_v43_sensors::read_engine_rss_kib,
     ablation_vault::AblationVaultHub,
-    ablation_vault_summary::sweep_arm_and_log,
+    ablation_vault_summary::{
+        build_open_snaps_15m, build_pulse_from_arms, collect_treasury_snaps, sweep_arm_and_log,
+    },
 };
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals_bg05::resolve_book_l5_e8;
 use crate::domain::signals::ablation_types::LiveEvent;
 
 impl AblationRunner {
-    pub fn record_feeder_status(&mut self, ts: i64, st: &str, dt: &str) -> Result<(), DomainError> {
-        self.record_feeder_status_rss(ts, st, dt, 0)
-    }
-
-    pub fn record_feeder_status_rss(
-        &mut self,
-        ts: i64,
-        st: &str,
-        dt: &str,
-        feeder_rss_kib: u64,
-    ) -> Result<(), DomainError> {
-        if ts > 0 {
-            self.first_recv_ns.get_or_insert(ts);
+    pub(super) fn emit_pulse(&mut self, r: i64) -> Result<AblationPulse, DomainError> {
+        self.storm_shield.flush_closed_before(r);
+        self.dir_drift.flush_closed_before(r);
+        self.next_pulse_ns = Some(r.saturating_add(self.pulse_ns));
+        let n_tiers = self.tiers.len().max(1);
+        for (idx, a) in self.arms.iter_mut().enumerate() {
+            a.note_ts(r);
+            sweep_arm_and_log(self.vaults.as_mut(), a, idx / n_tiers, &self.books, r)?;
         }
-        self.last_recv_ns = self.last_recv_ns.max(ts);
-        let eng_rss = read_engine_rss_kib();
-        self.vaults.as_mut().map_or(Ok(()), |v| {
-            v.on_feeder_status_rss(ts, st, dt, eng_rss, feeder_rss_kib)
-        })
-    }
-
-    pub(super) fn step_manual_and_live_matrix<F>(
-        &mut self,
-        r: i64,
-        ex: i64,
-        on_trade: &mut F,
-    ) -> Result<(), DomainError>
-    where
-        F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>,
-    {
-        let acks_before = self.manual_cmds.as_ref().map_or(0, |p| p.acks_count);
-        self.step_manual_cmds(r, ex, on_trade)?;
-        let acked = self.manual_cmds.as_ref().map_or(0, |p| p.acks_count) > acks_before;
-        if acked || self.live_matrix.as_mut().is_some_and(|lm| lm.is_due(r)) {
-            self.flush_live_matrix_now(r, "RUNNING")?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn feed_vault_sensors(&mut self, ev: &LiveEvent, r: i64) {
-        let Some(v) = self.vaults.as_mut() else {
-            return;
-        };
-        let sym = ev.symbol();
-        let Some(si) = self.spec_reg.index_of(sym) else {
-            return;
-        };
-        let st = self.sig_eng.symbol_state(sym);
-        let (sg, rho) = st.map_or((0.0, 0.0), |s| (s.sigma_60s_bps(), s.hawkes_rho_at(r)));
-        match ev {
-            LiveEvent::BookL2 {
-                bids,
-                asks,
-                bid_l5_e8,
-                ask_l5_e8,
-                ..
-            } => {
-                if let (Some(&[bp, bq]), Some(&[ap, aq])) = (bids.first(), asks.first()) {
-                    v.on_book_l2_sensor_l5(
-                        si,
-                        r,
-                        ((bp, bq), (ap, aq), (*bid_l5_e8, *ask_l5_e8)),
-                        (sg, rho),
-                    );
-                }
-            }
-            LiveEvent::Trade {
-                side,
-                price_e8,
-                qty_e8,
-                ..
-            } => v.on_trade_sensor(si, r, *side, (*price_e8, *qty_e8), (sg, rho)),
-            LiveEvent::FundingTick {
-                funding_rate,
-                mark_price_e8,
-                index_price_e8,
-                ..
-            } => v.on_funding_sensor(si, r, *funding_rate, *mark_price_e8, *index_price_e8),
-            _ => {}
-        }
-    }
-
-    pub(super) fn observe_storm_shield(&mut self, ev: &LiveEvent, si: usize, ts_ns: i64) {
-        if matches!(ev, LiveEvent::BookL2 { .. } | LiveEvent::Trade { .. }) {
-            if let Some(st) = self.sig_eng.symbol_state(ev.symbol()) {
-                self.storm_shield
-                    .observe_tick(si, ts_ns, st.sigma_60s_bps());
-            }
+        let (a, b, s, se) = (&self.arms, &self.books, &self.specs, &self.sig_eng);
+        let p = build_pulse_from_arms(a, b, s, se, (r, self.events_total))?;
+        self.pulse_seq = self.pulse_seq.saturating_add(1);
+        let tr = collect_treasury_snaps(&self.arms);
+        let snaps_15m = if self.vaults.is_some() && self.pulse_seq.is_multiple_of(15) {
+            Some(build_open_snaps_15m(
+                a,
+                &self.policies,
+                b,
+                self.pulse_seq,
+                r,
+            )?)
         } else {
-            self.storm_shield.flush_symbol_before(si, ts_ns);
+            None
+        };
+        let meta = self.latest_state_meta(r, &p.snapshots);
+        if let Some(v) = self.vaults.as_mut() {
+            v.set_latest_meta(meta);
+            let env = (&self.sig_eng, &self.bin_spread_bps);
+            v.on_pulse(self.pulse_seq, &p, env.0, env.1, &tr, snaps_15m.as_deref())?;
         }
-    }
-
-    pub(super) fn observe_dir_drift(&mut self, ev: &LiveEvent, si: usize, ts_ns: i64) {
-        if let LiveEvent::BookL2 { bids, asks, .. } = ev {
-            if let (Some(&[bp, bq]), Some(&[ap, aq])) = (bids.first(), asks.first()) {
-                if bp > 0 && ap >= bp && bq > 0 && aq > 0 {
-                    let mid_e8 = ((i128::from(bp) + i128::from(ap)) >> 1) as i64;
-                    self.dir_drift.observe_tick(si, ts_ns, mid_e8);
-                    return;
-                }
-            }
-        }
-        self.dir_drift.flush_symbol_before(si, ts_ns);
+        self.flush_live_matrix_now(r, "PULSE")?;
+        Ok(p)
     }
 
     pub(super) fn log_closed<F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>>(
@@ -178,14 +107,16 @@ impl AblationRunner {
                 continue;
             }
             let arm_idx = idx / n_tiers;
-            let (mut fills, mut lpx, mut tpx) = (Vec::new(), None, mid);
+            self.fills_buf.clear();
+            let (mut lpx, mut tpx) = (None, mid);
             match ev {
                 LiveEvent::BookL2 { bids, asks, .. } => {
                     if let Some(m) = mid {
                         arm.markouts.update(si, m, ts.0);
                         lpx = Some(m);
                     }
-                    fills = arm.fifo.on_book(sym, ts.0, ts.1, bids, asks);
+                    arm.fifo
+                        .on_book_into(sym, ts.0, ts.1, bids, asks, &mut self.fills_buf);
                 }
                 LiveEvent::Trade {
                     side: sd,
@@ -193,7 +124,8 @@ impl AblationRunner {
                     qty_e8: q,
                     ..
                 } => {
-                    fills = arm.fifo.on_trade(sym, ts.0, ts.1, *sd, *px, *q);
+                    arm.fifo
+                        .on_trade_into(sym, ts, (*sd, *px, *q), &mut self.fills_buf);
                     tpx = tpx.or(Some(*px));
                 }
                 LiveEvent::FundingTick {
@@ -222,7 +154,7 @@ impl AblationRunner {
                     update_pos_traj_on_book(p, arm.forensics.target_notional_e8(sym), bbo, ts.0);
                 }
             } else if let Some(p) = arm.ledger.positions.get_mut(sym) {
-                for f in &fills {
+                for f in &self.fills_buf {
                     if matches!(f.intent, OrderIntent::Exit { .. }) {
                         update_pos_traj_on_mark(p, f.price_e8, f.fill_recv_ns);
                     }
@@ -233,7 +165,7 @@ impl AblationRunner {
             }
             let fmkt = (&self.specs, &self.books, &self.spec_reg, &self.sig_eng);
             arm.fills(
-                &fills,
+                &self.fills_buf,
                 fmkt,
                 (ts.1, &mut self.next_open_tid[arm_idx]),
                 &mut self.closed_buf,

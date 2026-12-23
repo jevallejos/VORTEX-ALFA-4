@@ -100,7 +100,7 @@ impl PortfolioLedger {
     }
     fn close_position(
         &mut self,
-        p: OpenPosition,
+        p: &OpenPosition,
         leg: (i64, i128, i128),
         end: (f64, i64, ExitReason),
     ) -> Res<Rec> {
@@ -116,7 +116,7 @@ impl PortfolioLedger {
         *cnt = cnt.saturating_add(1);
         *sum = c_add(*sum, total_net, lbl)?;
         let meta = (self.arm, self.tier, self.wallet_e8, self.drift_e8()?);
-        build_ledger_close(meta, &p, (xpx, gross, fee, net), (mae, ts, rsn))
+        build_ledger_close(meta, p, (xpx, gross, fee, net), (mae, ts, rsn))
     }
     pub fn apply_entry_fill(
         &mut self,
@@ -167,22 +167,40 @@ impl PortfolioLedger {
         rsn: ExitReason,
     ) -> Res<Option<Rec>> {
         let xpx = PriceE8::new(xpx)?.raw();
-        let Some(p) = (cq > 0).then(|| self.positions.get(s).cloned()).flatten() else {
+        let Some((side, entry_px_e8, qty_e8, mae_bps, margin_e8, entry_fees_e8, funding_cost_e8)) =
+            (cq > 0)
+                .then(|| {
+                    self.positions.get(s).map(|p| {
+                        (
+                            p.side,
+                            p.entry_px_e8,
+                            p.qty_e8,
+                            p.sprt.mae_bps,
+                            p.margin_e8,
+                            p.entry_fees_e8,
+                            p.funding_cost_e8,
+                        )
+                    })
+                })
+                .flatten()
+        else {
             return Ok(None);
         };
-        let actual = cq.min(p.qty_e8);
-        let gross = gross_e8(p.side, p.entry_px_e8, xpx, actual)?;
+        let actual = cq.min(qty_e8);
+        let gross = gross_e8(side, entry_px_e8, xpx, actual)?;
         let fee = self.calc_fee(xpx, actual, tk)?;
-        let xret = ret_bps(p.side, p.entry_px_e8, xpx);
-        let worst = [p.sprt.mae_bps, p.sprt.mae_bps.min(xret)][usize::from(xret.is_finite())];
-        if actual == p.qty_e8 {
-            self.positions.remove(s);
+        let xret = ret_bps(side, entry_px_e8, xpx);
+        let worst = [mae_bps, mae_bps.min(xret)][usize::from(xret.is_finite())];
+        if actual == qty_e8 {
+            let Some(p) = self.positions.remove(s) else {
+                return Ok(None);
+            };
             return self
-                .close_position(p, (xpx, gross, fee), (worst, ts, rsn))
+                .close_position(&p, (xpx, gross, fee), (worst, ts, rsn))
                 .map(Some);
         }
-        let sc = |v: i128| (v * i128::from(actual)) / i128::from(p.qty_e8);
-        let (rm, ref_e, rfn) = (sc(p.margin_e8), sc(p.entry_fees_e8), sc(p.funding_cost_e8));
+        let sc = |v: i128| (v * i128::from(actual)) / i128::from(qty_e8);
+        let (rm, ref_e, rfn) = (sc(margin_e8), sc(entry_fees_e8), sc(funding_cost_e8));
         let fill_net = self.apply_exit_accounting(gross, fee, ref_e, rfn)?;
         if let Some(pos) = self.positions.get_mut(s) {
             pos.qty_e8 -= actual;
@@ -232,7 +250,7 @@ impl PortfolioLedger {
         let gross = c_sub(fee, p.margin_e8, "liq_gross")?;
         self.liquidations_count = self.liquidations_count.saturating_add(1);
         let end = (p.sprt.mae_bps.min(rb), ts, ExitReason::IsolatedLiquidation);
-        let res = self.close_position(p, (mpx, gross, fee), end)?;
+        let res = self.close_position(&p, (mpx, gross, fee), end)?;
         if self.treasury.is_none() {
             let cap = self.wallet_e8.saturating_sub(self.initial_wallet_e8).max(0);
             self.cycle_meta.compound_e8 = self.cycle_meta.compound_e8.min(cap);

@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, path::Path};
 use serde::{Deserialize, Serialize};
 
 pub use crate::application::ablation_forensics::SymbolArmBreakdown;
+pub use crate::application::ablation_vault_accums::{TierFillRatioCurve, VaultTreasuryTierSummary};
 use crate::application::{
     ablation_forensics::SpecRegistry, ablation_hooks::ClosedTradeBundle,
     ablation_io::write_json_pretty_atomic, ablation_market_1m::OpenSnap15mRecord,
@@ -10,82 +11,10 @@ use crate::application::{
     ablation_telemetry::*, ablation_vault::AblationVaultHub, ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy};
-use crate::domain::cycle_flush::{CycleFlushTelemetry, CycleFlushVariant};
+use crate::domain::cycle_flush::CycleFlushVariant;
 use crate::domain::error::DomainError;
 use crate::domain::signals::{ablation_signals::SignalEngine, ablation_types::*};
 use crate::domain::treasury::TreasurySnapshot;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TierFillRatioCurve {
-    pub tier: CapitalTier,
-    pub trades: u64,
-    pub mean_fill_ratio: f64,
-    pub p10_fill_ratio: f64,
-    pub p50_fill_ratio: f64,
-    pub p90_fill_ratio: f64,
-    pub stub_fills_lt_15pct: u64,
-    pub full_fills_ge_99pct: u64,
-}
-
-impl TierFillRatioCurve {
-    pub fn from_acc(tier: CapitalTier, a: &FillRatioAccum) -> Self {
-        Self {
-            tier,
-            trades: a.trades,
-            mean_fill_ratio: a.mean(),
-            p10_fill_ratio: a.quantiles.quantile(0.10),
-            p50_fill_ratio: a.quantiles.quantile(0.50),
-            p90_fill_ratio: a.quantiles.quantile(0.90),
-            stub_fills_lt_15pct: a.stub_fills_lt_15pct,
-            full_fills_ge_99pct: a.full_fills_ge_99pct,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VaultTreasuryTierSummary {
-    pub tier: CapitalTier,
-    pub sinking_fund_e8: i128,
-    pub vault_pending_e8: i128,
-    pub vault_locked_e8: i128,
-    pub compound_e8: i128,
-    pub deficit_e8: i128,
-    pub effective_clip_e8: i128,
-    pub treasury_phase: String,
-    pub sweeps_count: u64,
-    pub prunes_anti_stub: u64,
-    pub prunes_breakeven_decay: u64,
-    pub prunes_emergency: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cycle_flush: Option<CycleFlushTelemetry>,
-}
-
-impl VaultTreasuryTierSummary {
-    pub fn from_snap(
-        s: &ArmMetricsSnapshot,
-        tr: Option<TreasurySnapshot>,
-        prunes: [u64; 3],
-    ) -> Self {
-        let t = tr.as_ref();
-        let (vl, comp, clip, phase, sweeps) =
-            extract_tier_vault_fields(s.tier, t, s.cycle_flush.as_ref());
-        Self {
-            tier: s.tier,
-            sinking_fund_e8: t.map_or(0, |x| x.sinking_fund_e8),
-            vault_pending_e8: t.map_or(0, |x| x.vault_pending_e8),
-            vault_locked_e8: vl,
-            compound_e8: comp,
-            deficit_e8: t.map_or(0, |x| x.deficit_e8),
-            effective_clip_e8: clip,
-            treasury_phase: phase,
-            sweeps_count: sweeps,
-            prunes_anti_stub: prunes[0],
-            prunes_breakeven_decay: prunes[1],
-            prunes_emergency: prunes[2],
-            cycle_flush: s.cycle_flush.clone(),
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VaultArmSummary {
