@@ -173,6 +173,14 @@ pub enum VaultEventRecord {
     PostTpFirstHit60s(PostTpFirstHit60sRecord),
     ManualCommandAck(ManualAckEvent),
     ManualCommandRejected(ManualRejectEvent),
+    GlobalDrainModeChanged {
+        ts_ns: i64,
+        arm: ArmId,
+        cmd_id: String,
+        enabled: bool,
+        total_open_positions: usize,
+        pending_entries_cancelled: usize,
+    },
 }
 
 impl VaultEventRecord {

@@ -75,32 +75,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .b-long { background: #064e3b; color: #6ee7b7; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; }
 .b-short { background: #7f1d1d; color: #fecaca; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; }
 .b-stub { background: #78350f; color: #fde68a; padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-left: 4px; }
-.time-panel {
-  background: var(--card); border: 1px solid var(--bd); border-radius: 10px; box-shadow: var(--shadow);
-  padding: 10px 14px 12px; margin-bottom: 12px;
-}
-.time-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-.time-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.time-title { font-size: 11.5px; font-weight: 700; color: #cbd5e1; letter-spacing: 0.6px; text-transform: uppercase; }
-.time-txt { font-size: 11.5px; color: var(--txt); font-variant-numeric: tabular-nums; }
-.time-track {
-  position: relative; height: 12px; background: #0f1b30; border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 999px; margin: 22px 0 4px;
-}
-.time-fill {
-  height: 100%; border-radius: 999px; background: linear-gradient(90deg, #0284c7, #10b981);
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.35); transition: width 0.3s ease;
-}
-.time-tick { position: absolute; top: -4px; bottom: -4px; width: 2px; background: rgba(226, 232, 240, 0.68); z-index: 3; cursor: help; }
-.time-tick-lbl {
-  position: absolute; top: -18px; transform: translateX(-50%); font-size: 10px; font-weight: 600;
-  color: var(--mut); white-space: nowrap; font-variant-numeric: tabular-nums;
-}
-.time-tick-end .time-tick-lbl { transform: translateX(-100%); }
-@media (max-width: 720px) {
-  .time-tick-49 .time-tick-lbl { transform: translateX(-75%); }
-  .time-tick-56 .time-tick-lbl { transform: translateX(-25%); }
-}
 .tablist {
   display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 4px; border-bottom: 1px solid var(--bd2);
   margin-bottom: 12px; scrollbar-width: thin; scroll-snap-type: inline proximity;
@@ -225,5 +199,5 @@ pre {
   margin: 0; padding: 10px; background: #050912; border: 1px solid var(--bd); border-radius: 6px;
   overflow: auto; max-height: 360px; font-size: 11px; line-height: 1.4; color: #cbd5e1;
 }
-@media (prefers-reduced-motion: reduce) { .bar-fill, .time-fill, .hm-cell { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .bar-fill, .hm-cell { transition: none; } }
 """

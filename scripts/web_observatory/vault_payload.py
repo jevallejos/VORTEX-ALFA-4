@@ -8,7 +8,7 @@ from typing import Any
 
 from . import (
     ARM_META, CAUSAL_DIFF_SPECS, CLASSIFICATION, M_CUM_V4, T_CRIT_V4,
-    V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS, format_tier_label, norm_tier_or_empty,
+    UNIVERSES, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS, compute_cycle_totals, format_tier_label, norm_tier_or_empty,
 )
 from .bg01_metrics import aggregate_bg01_1t
 from .goal_metrics import compute_goal_100_to_150, fmt_utc
@@ -197,6 +197,27 @@ def assemble_audit_payload(
     first_ts = min(first_cands) if first_cands else last_ts_ns
     last_ts_ns = last_ts_ns or max([_i((c.latest_regime or {}).get("ts_ns")) for c in arms.values()] + [mkt_last_ts, 0])
     elapsed_h = max(0.0, (last_ts_ns - first_ts) / 3.6e12) if (first_ts > 0 and last_ts_ns >= first_ts) else 0.0
+    uptime_secs = _i((latest or {}).get("uptime_secs"), int(max(0, (last_ts_ns - first_ts) // 1_000_000_000)) if (first_ts > 0 and last_ts_ns >= first_ts) else 0)
+    drain_on = bool((latest or {}).get("global_drain_mode")) if (latest and latest.get("global_drain_mode") is not None) else max(
+        ((c.last_drain_ts_ns, c.last_drain_enabled) for c in arms.values() if c.last_drain_ts_ns > 0),
+        default=(0, False),
+    )[1]
+    total_open = _i((latest or {}).get("total_open_positions"), len(open_pos))
+    cycle_totals = compute_cycle_totals(portfolios, (latest or {}).get("cycle_totals"))
+    all_syms = sorted({*bars_by_sym.keys(), *UNIVERSES["M5_HEAVY_17"], *UNIVERSES["UNIVERSE_18"]})
+    market_symbols = [
+        {
+            "symbol": sym,
+            "bars_count": len(qs := bars_by_sym.get(sym) or ()),
+            "last_mid": qs[-1].close_px if qs else 0.0,
+            "spread_max_1m_bps": qs[-1].spread_max_1m_bps if qs else 0.0,
+            "sigma_60s_bps": qs[-1].sigma_60s_bps if qs else 0.0,
+            "min_l1_depth_usd": qs[-1].min_l1_depth_usd if qs else 0.0,
+            "ticks_1m": qs[-1].ticks_1m if qs else 0,
+            "last_ts_ms": qs[-1].ts_ms if qs else 0,
+        }
+        for sym in all_syms
+    ]
     last_btc_u = _f(market_state["last_btc_u_bps"])
 
     vaults_health = [
@@ -245,8 +266,11 @@ def assemble_audit_payload(
         "manual_enabled": False,
         "utc_now": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "pulses": pulse_seq or max([c.regime_pulses for c in arms.values()] + [_i(market_state["pulses"]), leg_pulses]),
-        "pulse_seq": pulse_seq, "elapsed_h": round(elapsed_h, 2), "target_h": TARGET_HOURS,
-        "progress_pct": round(min(100.0, (elapsed_h / TARGET_HOURS) * 100.0), 1),
+        "pulse_seq": pulse_seq, "elapsed_h": round(elapsed_h, 2), "target_h": 0.0,
+        "progress_pct": 0.0,
+        "uptime_secs": uptime_secs, "unlimited_runtime": True,
+        "global_drain_mode": bool(drain_on), "total_open_positions": total_open,
+        "cycle_totals": cycle_totals, "market_symbols": market_symbols,
         "events_processed": ev_proc,
         "global_max_abs_drift_e8": max([global_drift] + [abs(p["max_abs_drift_e8"]) for p in portfolios]),
         "portfolios": portfolios, "differentials": diffs, "open_positions": open_pos,

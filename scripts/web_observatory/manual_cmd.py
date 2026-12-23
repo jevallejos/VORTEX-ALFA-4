@@ -16,8 +16,11 @@ _SYM_RE = re.compile(r"^[A-Z0-9]{4,20}$")
 _TIER_RE = re.compile(r"^(?:Tier)?([1-9][0-9]{1,5})$")
 VALID_TIERS = frozenset({"Tier100", "Tier200", "Tier1000", "Tier2000"})
 _SIDES = {"long": "Long", "short": "Short"}
+MAX_TARGET_BPS = 590
 _POS_ALLOWED_KEYS = frozenset({"arm", "tier", "symbol", "side", "trade_id", "cmd_id"})
 _CYC_ALLOWED_KEYS = frozenset({"arm", "tier", "cmd_id"})
+_TARGET_ALLOWED_KEYS = frozenset({"arm", "tier", "target_bps", "cmd_id"})
+_DRAIN_ALLOWED_KEYS = frozenset({"enabled", "cmd_id"})
 
 _ID_LOCK = threading.Lock()
 _LAST_MS = 0
@@ -98,8 +101,56 @@ def _validate_cmd_id(raw: Any) -> str:
     raise ManualCmdError(400, "invalid_cmd_id", "unsupported cmd_id type")
 
 
+def validate_set_target_payload(payload: Any) -> dict[str, Any]:
+    """Validates SetManualTarget JSON for M4Manual (0 = OFF, 1..=590 bps)."""
+    if not isinstance(payload, dict):
+        raise ManualCmdError(400, "invalid_json", "request body must be a JSON object")
+    extra = set(payload.keys()) - _TARGET_ALLOWED_KEYS
+    if extra:
+        raise ManualCmdError(400, "unexpected_fields", f"unexpected fields: {sorted(extra)}")
+    arm = _validate_arm(payload.get("arm"))
+    tier = _validate_tier(payload.get("tier"))
+    cmd_id = _validate_cmd_id(payload.get("cmd_id"))
+    raw_bps = payload.get("target_bps")
+    if isinstance(raw_bps, bool) or not isinstance(raw_bps, int) or raw_bps < 0 or raw_bps > MAX_TARGET_BPS:
+        raise ManualCmdError(400, "invalid_target_bps", f"target_bps must be integer in 0..={MAX_TARGET_BPS}")
+    return {
+        "cmd_id": cmd_id,
+        "op": "set_target",
+        "action": "SetManualTarget",
+        "arm": arm,
+        "tier": tier,
+        "target_bps": raw_bps,
+        "ts_ms": int(time.time() * 1000),
+    }
+
+
+def validate_global_drain_payload(payload: Any) -> dict[str, Any]:
+    """Validates global SetGlobalDrain JSON (enabled: strict bool across all 56 portfolios)."""
+    if not isinstance(payload, dict):
+        raise ManualCmdError(400, "invalid_json", "request body must be a JSON object")
+    extra = set(payload.keys()) - _DRAIN_ALLOWED_KEYS
+    if extra:
+        raise ManualCmdError(400, "unexpected_fields", f"unexpected fields: {sorted(extra)}")
+    cmd_id = _validate_cmd_id(payload.get("cmd_id"))
+    enabled = payload.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ManualCmdError(400, "invalid_enabled_bool", "enabled must be a strict JSON boolean (true or false)")
+    return {
+        "cmd_id": cmd_id,
+        "op": "set_global_drain",
+        "action": "SetGlobalDrain",
+        "enabled": enabled,
+        "ts_ms": int(time.time() * 1000),
+    }
+
+
 def validate_manual_payload(endpoint: str, payload: Any) -> dict[str, Any]:
-    """Validates request JSON for /api/manual/close-position or /api/manual/close-cycle."""
+    """Validates request JSON for /api/manual/* and /api/system/drain-mode."""
+    if endpoint == "/api/manual/set-target":
+        return validate_set_target_payload(payload)
+    if endpoint == "/api/system/drain-mode":
+        return validate_global_drain_payload(payload)
     if not isinstance(payload, dict):
         raise ManualCmdError(400, "invalid_json", "request body must be a JSON object")
     arm = _validate_arm(payload.get("arm"))
@@ -175,13 +226,63 @@ def write_manual_command_atomic(
     return final_path
 
 
+def enqueue_set_target(
+    cmd_dir: Optional[Path],
+    arm: Any,
+    tier: Any,
+    target_bps: Any,
+    vault_dir: Optional[Path] = None,
+    cmd_id: Any = None,
+) -> tuple[int, dict[str, Any]]:
+    """Validates and enqueues atomic SetManualTarget command for M4Manual."""
+    if cmd_dir is None:
+        raise ManualCmdError(503, "manual_disabled", "--manual-cmd-dir is not configured")
+    payload: dict[str, Any] = {"arm": arm, "tier": tier, "target_bps": target_bps}
+    if cmd_id is not None:
+        payload["cmd_id"] = cmd_id
+    cmd = validate_set_target_payload(payload)
+    write_manual_command_atomic(cmd_dir, vault_dir, cmd)
+    return 202, {
+        "ok": True,
+        "cmd_id": cmd["cmd_id"],
+        "op": "set_target",
+        "action": cmd["action"],
+        "arm": cmd["arm"],
+        "tier": cmd["tier"],
+        "target_bps": cmd["target_bps"],
+    }
+
+
+def enqueue_global_drain(
+    cmd_dir: Optional[Path],
+    enabled: Any,
+    vault_dir: Optional[Path] = None,
+    cmd_id: Any = None,
+) -> tuple[int, dict[str, Any]]:
+    """Validates and enqueues atomic global SetGlobalDrain MODE-DRAIN command."""
+    if cmd_dir is None:
+        raise ManualCmdError(503, "manual_disabled", "--manual-cmd-dir is not configured")
+    payload: dict[str, Any] = {"enabled": enabled}
+    if cmd_id is not None:
+        payload["cmd_id"] = cmd_id
+    cmd = validate_global_drain_payload(payload)
+    write_manual_command_atomic(cmd_dir, vault_dir, cmd)
+    return 202, {
+        "ok": True,
+        "cmd_id": cmd["cmd_id"],
+        "op": "set_global_drain",
+        "action": cmd["action"],
+        "enabled": cmd["enabled"],
+    }
+
+
 def enqueue_manual_command(
     endpoint: str,
     raw_body: bytes,
     manual_cmd_dir: Optional[Path],
     vault_dir: Optional[Path] = None,
 ) -> tuple[int, dict[str, Any]]:
-    """Validates HTTP request body and enqueues one atomic command for M4Manual."""
+    """Validates HTTP request body and enqueues one atomic command."""
     if manual_cmd_dir is None:
         raise ManualCmdError(503, "manual_disabled", "--manual-cmd-dir is not configured")
     if len(raw_body) > MAX_MANUAL_BODY_BYTES:
@@ -194,10 +295,15 @@ def enqueue_manual_command(
         raise ManualCmdError(400, "invalid_json", f"malformed JSON body: {exc}") from exc
     cmd = validate_manual_payload(endpoint, payload)
     write_manual_command_atomic(manual_cmd_dir, vault_dir, cmd)
-    return 202, {
-        "ok": True,
-        "cmd_id": cmd["cmd_id"],
-        "action": cmd["action"],
-        "arm": cmd["arm"],
-        "tier": cmd["tier"],
-    }
+    res: dict[str, Any] = {"ok": True, "cmd_id": cmd["cmd_id"], "action": cmd["action"]}
+    if "op" in cmd:
+        res["op"] = cmd["op"]
+    if "arm" in cmd:
+        res["arm"] = cmd["arm"]
+    if "tier" in cmd:
+        res["tier"] = cmd["tier"]
+    if "target_bps" in cmd:
+        res["target_bps"] = cmd["target_bps"]
+    if "enabled" in cmd:
+        res["enabled"] = cmd["enabled"]
+    return 202, res

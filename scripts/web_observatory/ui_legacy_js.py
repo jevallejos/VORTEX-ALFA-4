@@ -10,21 +10,31 @@ function renderLegacyStatus(d) {
   const wOpUsd = p ? p.w_op_usd : (TIER_W0[LEG.tier] || 100);
   const open = (d.open_positions || []).filter((x) => x.arm === LEG.arm && x.tier === LEG.tier && (!LEG.sym || x.symbol === LEG.sym)).map((x) => normPos(x, wOpUsd));
   if (p) {
-    const vlSub = p.cycle_variant ? `Ciclo ${esc(p.cycle_variant)}: ${esc(p.cycle_state)} (${p.cycles_completed} flushes)` : `Fase: ${esc(p.treasury_phase || "Payback")}`;
+    const isMan = p.is_manual || isManualArm(p.arm);
+    const mrUsd = Number(p.manual_reserve_usd ?? 0);
+    const vlVal = isMan ? fmtUsd(p.vault_locked_usd + mrUsd, false, 4) : fmtUsd(p.vault_locked_usd);
+    const vlLbl = isMan ? "Vault (VL + F1/5)" : "VaultLocked";
+    const vlSub = isMan
+      ? `VL: ${fmtUsd(p.vault_locked_usd, false, 4)} + F1/5: ${fmtUsd(mrUsd, false, 4)} (${p.cycles_completed} cyc)`
+      : (p.cycle_variant ? `Ciclo ${esc(p.cycle_variant)}: ${esc(p.cycle_state)} (${p.cycles_completed} flushes)` : `Fase: ${esc(p.treasury_phase || "Payback")}`);
     const uvn = upnlVsNetInfo(p);
     const cards = [
       ["OpWallet", fmtUsd(p.op_wallet_usd), "", `W_op: ${fmtUsd(p.w_op_usd)}`],
-      ["VaultLocked", fmtUsd(p.vault_locked_usd), "info", vlSub],
+      [vlLbl, isMan ? `<span class="f15-val">${vlVal}</span>` : vlVal, "info", vlSub],
       ["E_total_MTM", fmtUsd(p.e_total_mtm_usd), clsNum(p.e_mtm_pct_w0), `${fmtNum(p.e_mtm_pct_w0, 2, true)}% vs W_0`],
       ["uPnL ($ / % Cap)", fmtUsd(p.upnl_usd, true), clsNum(p.upnl_usd), `${fmtNum(p.upnl_pct_cap, 2, true)}% Cap | Slots: ${p.active_slots || open.length}/${MAX_TOTAL_SLOTS}`],
       ["Neto Realizado", fmtUsd(p.realized_net_usd, true), clsNum(p.realized_net_usd), `Fees: ${fmtUsd(p.fees_usd)} | Fund: ${fmtUsd(p.funding_usd, true)}`],
       ["uPnL / Neto", esc(uvn.txt), uvn.cls, esc(uvn.sub)],
       ["Trades / WR / Liq", `${p.trades_closed ?? 0} (${fmtNum(p.win_rate_pct, 1)}%)`, p.liquidations > 0 ? "neg" : "pos", `Liq: ${p.liquidations} | Drift: ${p.max_abs_drift_e8 ?? 0}`],
     ];
+    if (isMan) {
+      cards.push(["Fondo 1/5 (Asistido)", `<span class="f15-val">${fmtUsd(mrUsd, false, 4)}</span>`, "pos", `<span class="badge b-f15">${Number(p.manual_win_mod5 || 0)}/5 wins</span> | Auto: ${fmtTargetBps(p.target_bps || 0)}`]);
+    }
     byId("legKpis").innerHTML = cards.map(([l, v, c, s]) => `<div class="card"><div class="lbl">${l}</div><div class="val ${c}">${v}</div><div class="sub">${s}</div></div>`).join("");
   } else byId("legKpis").innerHTML = '<div class="card"><div class="lbl">Estado</div><div class="val mut">Esperando datos</div></div>';
   byId("openCnt").textContent = `${open.length}/${MAX_TOTAL_SLOTS}`;
   byId("openBody").innerHTML = renderOpenRows(open, "", "", false);
+  if (window.vortexTableSort) vortexTableSort.applySort("tblLegOpen");
 }
 async function refreshLegacyStatus() {
   try { const r = await fetch("/api/status", { cache: "no-store" }); if (r.ok) renderLegacyStatus(await r.json()); } catch (e) {}
@@ -77,6 +87,8 @@ function initLegacy() {
   onEvt("btnPrev", "click", () => { LEG.off = Math.max(0, LEG.off - LEG.size); refreshLegacyTrades(); });
   onEvt("btnNext", "click", () => { if (LEG.off + LEG.size < LEG.total) { LEG.off += LEG.size; refreshLegacyTrades(); } });
   refreshLegacyStatus(); refreshLegacyTrades();
+  if (typeof initOperatorControls === "function") initOperatorControls();
+  if (window.vortexTableSort) vortexTableSort.initAll();
   setInterval(refreshLegacyStatus, 5000); setInterval(refreshLegacyTrades, 10000);
 }
 initLegacy();

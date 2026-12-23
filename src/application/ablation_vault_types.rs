@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::application::ablation_hooks::ClosedTradeBundle;
 pub use crate::application::ablation_market_1m_types::build_open_snap_pos;
 use crate::application::ablation_metrics::extract_tier_vault_fields;
+use crate::application::ablation_operator_ctrl::CycleTotals;
 pub use crate::application::ablation_shield_veto::{classify_slot_veto, SlotVetoInfo};
 use crate::application::ablation_telemetry::OpenPositionView;
 use crate::application::ablation_v43_sensors::{
@@ -270,6 +271,16 @@ pub struct VaultLatestState {
     pub run_id: String,
     pub pulse_seq: u64,
     pub ts_ns: i64,
+    #[serde(default)]
+    pub uptime_secs: u64,
+    #[serde(default)]
+    pub unlimited_runtime: bool,
+    #[serde(default)]
+    pub global_drain_mode: bool,
+    #[serde(default)]
+    pub total_open_positions: usize,
+    #[serde(default)]
+    pub cycle_totals: CycleTotals,
     pub events_processed: u64,
     pub global_max_abs_drift_e8: i128,
     pub snapshots: Vec<ArmMetricsSnapshot>,

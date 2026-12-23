@@ -6,8 +6,8 @@ pub use crate::application::ablation_forensics::SymbolArmBreakdown;
 use crate::application::{
     ablation_forensics::SpecRegistry, ablation_hooks::ClosedTradeBundle,
     ablation_io::write_json_pretty_atomic, ablation_market_1m::OpenSnap15mRecord,
-    ablation_metrics::*, ablation_policy::*, ablation_telemetry::*,
-    ablation_vault::AblationVaultHub, ablation_vault_types::*,
+    ablation_metrics::*, ablation_operator_ctrl::LatestStateMeta, ablation_policy::*,
+    ablation_telemetry::*, ablation_vault::AblationVaultHub, ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy};
 use crate::domain::cycle_flush::{CycleFlushTelemetry, CycleFlushVariant};
@@ -309,12 +309,18 @@ pub(crate) fn write_latest_state(
     run_id: String,
     (pulse_seq, ts_ns): (u64, i64),
     (events_processed, global_max_abs_drift_e8): (u64, i128),
+    meta: &LatestStateMeta,
     (s, o): (&[ArmMetricsSnapshot], &[OpenPositionView]),
 ) -> Result<(), DomainError> {
     let st = VaultLatestState {
         run_id,
         pulse_seq,
         ts_ns,
+        uptime_secs: meta.uptime_secs,
+        unlimited_runtime: meta.unlimited_runtime,
+        global_drain_mode: meta.global_drain_mode,
+        total_open_positions: meta.total_open_positions,
+        cycle_totals: meta.cycle_totals.clone(),
         events_processed,
         global_max_abs_drift_e8,
         snapshots: s.to_vec(),

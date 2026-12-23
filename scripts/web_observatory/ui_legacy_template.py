@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from . import V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS
 from .ui_app_js import COMMON_JS, LEGACY_JS
+from .ui_operator_controls import OPERATOR_CTRL_CSS, OPERATOR_CTRL_JS, render_operator_bar_html
 from .ui_styles import COMMON_CSS
+from .ui_table_sort import TABLE_SORT_CSS, TABLE_SORT_JS
 
 _TIER_LBL_MAP = {t: f"{lbl} ({t})" for t, lbl, _ in V4_TIERS}
 _DEFAULT_TIERS: tuple[tuple[str, str], ...] = tuple((t, _TIER_LBL_MAP[t]) for t in V4_DEFAULT_TIERS)
@@ -25,41 +27,8 @@ def _head(title: str) -> str:
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta name="color-scheme" content="dark">\n'
         f"<title>{title}</title>\n"
-        f"<style>{COMMON_CSS}</style>\n</head>\n<body>\n"
+        f"<style>{COMMON_CSS}\n{OPERATOR_CTRL_CSS}\n{TABLE_SORT_CSS}</style>\n</head>\n<body>\n"
         '<a href="#mainContent" class="skip-link">Saltar al contenido</a>\n'
-    )
-
-
-def _time_progress_bar() -> str:
-    ticks = (
-        ("14.29%", "", "24h", "24h: Desbloqueo ciclos CycleV2 / V3 Fortress (10%)"),
-        ("29.17%", " time-tick-49", "49h", "49h: Techo 35% alcanzado (CycleV2 / V3 Fortress)"),
-        ("42.86%", "", "72h", "72h: Corte OOS intermedio 72 h"),
-        ("100%", " time-tick-end", "168h", "168h: Cierre automatico EOF"),
-    )
-    tick_html = "".join(
-        f'<span class="time-tick{cls}" style="left:{left}" title="{tip}">'
-        f'<span class="time-tick-lbl">{lbl}</span></span>'
-        for left, cls, lbl, tip in ticks
-    )
-    return (
-        '<section class="time-panel" aria-label="Avance temporal piloto 168 horas">\n'
-        '  <div class="time-head">\n'
-        '    <div class="time-title-row">\n'
-        '      <span class="time-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.3</span>\n'
-        '      <span id="timeMilestone" class="badge b-warn" role="status" aria-live="polite">'
-        'LOCKED_24H (esperando datos)</span>\n'
-        '    </div>\n'
-        '    <span id="timeBarTxt" class="time-txt">'
-        '0.00h / 168.0h (0.00%) | 0d 0h 0m | Restan 168.00h (7d 0h 0m) | Pulsos: 0</span>\n'
-        '  </div>\n'
-        '  <div id="timeBarTrack" class="time-track" role="progressbar" '
-        'aria-label="Avance temporal piloto 168 horas" aria-valuemin="0" '
-        'aria-valuemax="168" aria-valuenow="0" aria-valuetext="0.00h de 168.0h (0.00%)">\n'
-        '    <div id="timeBarFill" class="time-fill" style="width:0%"></div>\n'
-        f'    {tick_html}\n'
-        '  </div>\n'
-        '</section>\n'
     )
 
 
@@ -140,7 +109,7 @@ def render_legacy_html() -> str:
     <button type="button" id="btnToggleAudit">Ver Reporte</button>
   </div>
 </header>
-{_time_progress_bar()}{_audit_box()}
+{render_operator_bar_html()}{_audit_box()}
 <main id="mainContent">
   <div class="card-sec">
     <div class="filters">
@@ -154,7 +123,7 @@ def render_legacy_html() -> str:
   <div class="card-sec">
     <div class="sec-head"><h2>Posiciones Abiertas (<span id="openCnt">0/10</span>)</h2><span class="sub">uPnL ($) + % Cap + % Precio + % ROI 5x</span></div>
     <div tabindex="0" role="region" aria-label="Posiciones abiertas en vista clasica" class="table-wrap short">
-      <table>
+      <table id="tblLegOpen" data-sortable="1">
         <thead><tr>
           <th scope="col" class="l">Par</th><th scope="col" class="l">Lado</th><th scope="col">Qty</th>
           <th scope="col">Entry</th><th scope="col">Mark</th><th scope="col">TP</th><th scope="col">Liq</th>
@@ -170,7 +139,7 @@ def render_legacy_html() -> str:
   <div class="card-sec">
     <div class="sec-head"><h2>Trades Cerrados</h2><span id="trRange" class="sub">Mostrando 0 de 0 filtrados (de 0 totales)</span></div>
     <div tabindex="0" role="region" aria-label="Trades cerrados del baul seleccionado" class="table-wrap">
-      <table>
+      <table id="tblLegTrades" data-server-sort="1">
         <thead><tr id="legTrHead">{leg_headers}</tr></thead>
         <tbody id="trBody"></tbody>
       </table>
@@ -182,7 +151,7 @@ def render_legacy_html() -> str:
     </div>
   </div>
 </main>
-<script>{COMMON_JS}\n{LEGACY_JS}\n</script>
+<script>{COMMON_JS}\n{OPERATOR_CTRL_JS}\n{TABLE_SORT_JS}\n{LEGACY_JS}\n</script>
 </body>
 </html>
 """

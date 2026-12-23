@@ -6,23 +6,23 @@ from typing import Any
 E8, E8_F = 100_000_000, 100_000_000.0
 CLASSIFICATION, M_CUM_V4, T_CRIT_V4 = "DIAGNOSTIC_ABLATION_ONLY", 342, 4.1793
 GOAL_START_USD, GOAL_TARGET_USD = 100.0, 150.0
-TIER100_W0_E8, TARGET_150_E8 = 100 * E8, 150 * E8
+M4_MANUAL_MAX_TARGET_BPS = 590
 
 V4_ARMS: tuple[tuple[str, str, str, str, bool, str, str], ...] = (
     ("M3Ref", "M3_Ref", "M3R", "M3Ref - M3_11 Ref (2A+2B+OptA+)", True, "M3_11", ""),
     ("M3CycleV2", "M3_CycleV2", "M3V2", "M3CycleV2 - M3_11 Cycle V2 (10%->35% + H1200)", False, "M3_11", "V2"),
     ("M3TargetV3", "M3_TargetV3", "M3V3", "M3TargetV3 - M3_11 Target V3 (+1.0% TargetMtmAll)", False, "M3_11", "TargetMtmAll"),
-    ("M3Target01", "M3_Target01", "M3T1", "M3Target01 - M3_11 Target 01 Base Ref (+0.10%/+0.07% Sin Tesoreria)", False, "M3_11", "TargetMtmAll"),
+    ("M3Target01", "M3_Target01", "M3T1", "M3Target01 - M3_11 Target 01 Base Ref (+0.10%/+0.07% 50% Vault NET_50_50)", False, "M3_11", "TargetMtmAll"),
     ("M5HeavyRef", "M5_Heavy_Ref", "M5R", "M5HeavyRef - M5_Heavy_17 Ref (2A+2B+OptA+)", True, "M5_HEAVY_17", ""),
     ("M5HeavyCycleV2", "M5_Heavy_CycleV2", "M5V2", "M5HeavyCycleV2 - M5_Heavy_17 Cycle V2 (10%->35% + H1200)", False, "M5_HEAVY_17", "V2"),
     ("M5HeavyTargetV3", "M5_Heavy_TargetV3", "M5V3", "M5HeavyTargetV3 - M5_Heavy_17 Target V3 (+1.0% TargetMtmAll)", False, "M5_HEAVY_17", "TargetMtmAll"),
-    ("M5HeavyTarget01", "M5_Heavy_Target01", "M5T1", "M5HeavyTarget01 - M5_Heavy_17 Target 01 Base Ref (+0.10%/+0.07% Sin Tesoreria)", False, "M5_HEAVY_17", "TargetMtmAll"),
+    ("M5HeavyTarget01", "M5_Heavy_Target01", "M5T1", "M5HeavyTarget01 - M5_Heavy_17 Target 01 Base Ref (+0.10%/+0.07% 50% Vault NET_50_50)", False, "M5_HEAVY_17", "TargetMtmAll"),
     ("M4Ref", "M4_Ref", "M4R", "M4Ref - UNIVERSE_18 Ref (2A+2B+OptA+)", True, "UNIVERSE_18", ""),
     ("M4FortressV3", "M4_FortressV3", "M4F3", "M4FortressV3 - UNIVERSE_18 Fortress V3 (V2+H1200+A2.4 72/40)", False, "UNIVERSE_18", "V2+A2.4"),
     ("M4TargetV3", "M4_TargetV3", "M4V3", "M4TargetV3 - UNIVERSE_18 Target V3 (+1.0% TargetMtmAll + A2.4 + DirDrift)", False, "UNIVERSE_18", "TargetMtmAll+A2.4"),
     ("M4TargetV4", "M4_TargetV4", "M4V4", "M4TargetV4 - UNIVERSE_18 Target V4 (+3.0%/+1.0% TargetMtmAll + A2.4 + DirDrift)", False, "UNIVERSE_18", "TargetMtmAll+A2.4"),
-    ("M4Target01", "M4_Target01", "M4T1", "M4Target01 - UNIVERSE_18 Target 01 Base Ref (+0.10%/+0.07% Sin Tesoreria)", False, "UNIVERSE_18", "TargetMtmAll"),
-    ("M4Manual", "M4_Manual", "M4M", "M4Manual - UNIVERSE_18 Manual Close/Cycle (+A2.4 + DirDrift + Fondo 1/5)", False, "UNIVERSE_18", "Manual+A2.4"),
+    ("M4Target01", "M4_Target01", "M4T1", "M4Target01 - UNIVERSE_18 Target 01 Base Ref (+0.10%/+0.07% 50% Vault NET_50_50)", False, "UNIVERSE_18", "TargetMtmAll"),
+    ("M4Manual", "M4_Manual", "M4M", "M4Manual - UNIVERSE_18 Manual Close/Cycle + Stepper (+A2.4 + DirDrift + Fondo 1/5)", False, "UNIVERSE_18", "Manual+A2.4"),
 )
 FORTRESS_ARMS: frozenset[str] = frozenset({"M4FortressV3"})
 STORM_SHIELD_ARMS: frozenset[str] = frozenset({"M4FortressV3", "M4TargetV3", "M4TargetV4", "M4Manual"})
@@ -215,8 +215,37 @@ def is_target_arm(arm: str) -> bool:
 
 
 def is_target01_arm(arm: str) -> bool:
-    """Return True if arm is a Target01 base Ref variant (+0.10%/+0.07%, no treasury)."""
+    """Return True if arm is a Target01 base Ref variant (+0.10%/+0.07% + 50% Vault NET_50_50)."""
     return resolve_arm_strict(arm) in TARGET01_ARMS
+
+
+def compute_cycle_totals(portfolios: list[dict[str, Any]], raw_totals: Any = None) -> dict[str, Any]:
+    """Compute canonical closed-cycle totals globally, by group (M3/M5/M4), and by arm."""
+    arms_order = [a for a, *_ in V4_ARMS]
+    by_arm = {a: 0 for a in arms_order}
+    if isinstance(raw_totals, dict) and isinstance(raw_totals.get("by_arm"), dict):
+        for k, v in raw_totals["by_arm"].items():
+            try:
+                by_arm[str(k)] = max(0, int(v or 0))
+            except (TypeError, ValueError):
+                pass
+    elif portfolios:
+        for p in portfolios:
+            arm = str(p.get("arm") or "")
+            if arm:
+                try:
+                    by_arm[arm] = by_arm.get(arm, 0) + max(0, int(p.get("cycles_completed") or 0))
+                except (TypeError, ValueError):
+                    pass
+    by_group = {"M3": 0, "M5": 0, "M4": 0}
+    for arm, cnt in by_arm.items():
+        if arm.startswith("M3"):
+            by_group["M3"] += cnt
+        elif arm.startswith("M5"):
+            by_group["M5"] += cnt
+        else:
+            by_group["M4"] += cnt
+    return {"global": sum(by_arm.values()), "by_group": by_group, "by_arm": by_arm}
 
 
 def uses_storm_shield_arm(arm: str) -> bool:

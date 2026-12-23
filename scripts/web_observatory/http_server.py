@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import (
     ARM_META, E8, M_CUM_V4, TARGET_BPS_BY_ARM, T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS,
+    compute_cycle_totals,
 )
 from .klines_cache import KlinesCache
 from .live_matrix_reader import LiveMatrixReader, project_status_to_matrix
@@ -170,6 +171,11 @@ def _enrich_status(raw: dict[str, Any], store: Any = None) -> dict[str, Any]:
     out["active_arms"] = active_arms
     out["active_tiers"] = active_tiers
     out["matrix_dims"] = {"arms": len(active_arms), "tiers": len(active_tiers), "portfolios": len(active_arms) * len(active_tiers)}
+    out["uptime_secs"] = int(raw.get("uptime_secs") if raw.get("uptime_secs") is not None else round(float(raw.get("elapsed_h") or 0.0) * 3600.0))
+    out["unlimited_runtime"] = bool(raw.get("unlimited_runtime", True))
+    out["global_drain_mode"] = bool(raw.get("global_drain_mode", False))
+    out["total_open_positions"] = int(raw.get("total_open_positions") if raw.get("total_open_positions") is not None else sum(int(p.get("active_slots", 0)) for p in ports))
+    out["cycle_totals"] = compute_cycle_totals(ports, raw.get("cycle_totals"))
     out["m_cum"] = raw.get("m_cum_ref", M_CUM_V4)
     out["t_crit"] = raw.get("t_crit_ref", T_CRIT_V4)
     out["server_health"] = raw.get("health", {})
@@ -199,8 +205,14 @@ def _build_audit_json(raw: dict[str, Any]) -> dict[str, Any]:
         "summary_meta": {
             "mode": raw.get("mode"), "status": raw.get("status"), "run_id": raw.get("run_id"),
             "pulses": raw.get("pulses"), "pulse_seq": raw.get("pulse_seq"), "elapsed_h": raw.get("elapsed_h"),
-            "target_h": raw.get("target_h"), "progress_pct": raw.get("progress_pct"), "banner": raw.get("banner"),
+            "target_h": raw.get("target_h"), "progress_pct": raw.get("progress_pct"),
+            "uptime_secs": raw.get("uptime_secs"), "unlimited_runtime": raw.get("unlimited_runtime"),
+            "global_drain_mode": raw.get("global_drain_mode"), "total_open_positions": raw.get("total_open_positions"),
+            "cycle_totals": raw.get("cycle_totals"), "banner": raw.get("banner"),
         },
+        "uptime_secs": raw.get("uptime_secs"), "unlimited_runtime": raw.get("unlimited_runtime"),
+        "global_drain_mode": raw.get("global_drain_mode"), "total_open_positions": raw.get("total_open_positions"),
+        "cycle_totals": raw.get("cycle_totals"),
         "server_health": raw.get("health"), "health": raw.get("health"),
     }
 
@@ -375,7 +387,10 @@ def make_observatory_handler(
 
         def do_POST(self) -> None:
             path = urlparse(self.path).path
-            if path not in ("/api/manual/close-position", "/api/manual/close-cycle"):
+            if path not in (
+                "/api/manual/close-position", "/api/manual/close-cycle",
+                "/api/manual/set-target", "/api/system/drain-mode",
+            ):
                 self._send_json(404, {"error": "Not Found"})
                 return
             try:

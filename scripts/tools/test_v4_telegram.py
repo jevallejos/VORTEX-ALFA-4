@@ -2064,6 +2064,7 @@ class TestV4Telegram(unittest.TestCase):
         self.assertEqual(len(tg.REF_ARMS), 3)
         self.assertEqual(tg.REF_ARMS, frozenset({"M3Ref", "M5HeavyRef", "M4Ref"}))
         self.assertTrue(tp_arms.isdisjoint(tg.REF_ARMS))
+        self.assertIn("global_drain_mode_changed", tg._IGNORED_EVENT_TYPES)
 
 
 if __name__ == "__main__":

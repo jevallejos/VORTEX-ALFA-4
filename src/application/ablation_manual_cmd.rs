@@ -5,82 +5,21 @@ use serde_json::Value;
 
 pub use crate::application::ablation_manual_parse::ManualCommandProcessor;
 use crate::application::ablation_manual_parse::*;
-use crate::application::ablation_manual_reserve::{
-    check_close_covered, ManualAckEvent, ManualRejectEvent,
-};
+use crate::application::ablation_manual_reserve::check_close_covered;
 use crate::application::ablation_manual_state::*;
 use crate::application::ablation_manual_vault::{ack_cyc_ev, ack_pos_ev, finalize_manual_bundle};
+use crate::application::ablation_operator_ctrl::{sync_manual_to_target, sync_target_to_manual};
 use crate::application::ablation_runner::AblationRunner;
 use crate::application::ablation_telemetry::ClosedTradeRecord;
 use crate::application::ablation_v43_sensors::{
     capture_exit_micro_snap, resolve_exit_queue_wait_ms,
 };
-use crate::application::ablation_vault_summary::{build_pulse_from_arms, sweep_arm_and_log};
+use crate::application::ablation_vault_summary::sweep_arm_and_log;
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_types::{CapitalTier, ExitReason};
 use crate::domain::types::Side;
 
 impl AblationRunner {
-    fn emit_manual_reject(&mut self, ts_ns: i64, m: RejectMeta) -> Result<(), DomainError> {
-        self.emit_manual_reject_res(ts_ns, m, None)
-    }
-
-    fn emit_manual_reject_res(
-        &mut self,
-        ts_ns: i64,
-        m: RejectMeta,
-        reserve_bounds: Option<(i128, i128)>,
-    ) -> Result<(), DomainError> {
-        if let Some(p) = self.manual_cmds.as_mut() {
-            p.rejected_count = p.rejected_count.saturating_add(1);
-        }
-        let Some(ai) = self.policies.iter().position(|p| p.is_manual_arm()) else {
-            return Ok(());
-        };
-        let arm = self.policies[ai].spec().id;
-        let Some(v) = self.vaults.as_mut() else {
-            return Ok(());
-        };
-        let base = ManualCommandRejectedRecord {
-            ts_ns,
-            arm,
-            requested_arm: m.requested_arm,
-            tier: m.tier,
-            cmd_id: m.cmd_id,
-            action: m.action,
-            symbol: m.symbol,
-            side: m.side,
-            reason: m.reason.to_owned(),
-        };
-        let rec = ManualRejectEvent::from_reject(
-            base,
-            reserve_bounds.map(|b| b.0),
-            reserve_bounds.map(|b| b.1),
-        );
-        v.on_manual_command_rejected(ai, rec)
-    }
-
-    fn emit_manual_ack(&mut self, ai: usize, rec: ManualAckEvent) -> Result<(), DomainError> {
-        if let Some(p) = self.manual_cmds.as_mut() {
-            p.acks_count = p.acks_count.saturating_add(1);
-        }
-        let ts_ns = rec.ts_ns;
-        self.arms.iter_mut().for_each(|a| a.note_ts(ts_ns));
-        if let Some(v) = self.vaults.as_mut() {
-            v.on_manual_command_ack(ai, rec)?;
-            let ev_tot = self.events_total;
-            let pulse = build_pulse_from_arms(
-                &self.arms,
-                &self.books,
-                &self.specs,
-                &self.sig_eng,
-                (ts_ns, ev_tot),
-            )?;
-            v.flush_latest_state_immediate(self.pulse_seq, &pulse)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn step_manual_cmds<F>(
         &mut self,
         r: i64,
@@ -117,6 +56,17 @@ impl AblationRunner {
         Ok(())
     }
 
+    fn claim_dedup(&mut self, ts_ns: i64, key: u64, m: RejectMeta) -> Result<bool, DomainError> {
+        if let Some(p) = self.manual_cmds.as_mut() {
+            if p.dedup.contains(key) {
+                self.emit_manual_reject(ts_ns, m)?;
+                return Ok(false);
+            }
+            p.dedup.record(key);
+        }
+        Ok(true)
+    }
+
     fn process_one_manual_file<F>(
         &mut self,
         path: &Path,
@@ -134,27 +84,42 @@ impl AblationRunner {
         let Ok(val) = serde_json::from_str::<Value>(&body) else {
             return self.emit_manual_reject(ts.0, RejectMeta::malformed("malformed_json"));
         };
-        let cmd = match parse_command_value(&val) {
+        let parsed = match parse_command_value(&val) {
             Ok(c) => c,
             Err(m) => return self.emit_manual_reject(ts.0, *m),
         };
-        if let Some(p) = self.manual_cmds.as_mut() {
-            if p.dedup.contains(cmd.dedup_key) {
-                let m = RejectMeta::for_tier(
-                    cmd.cmd_id,
-                    cmd.arm,
-                    Some(cmd.tier.label()),
-                    cmd.action_label,
-                    "duplicate_cmd_id",
+        match parsed {
+            ParsedOperatorCmd::GlobalDrain {
+                cmd_id,
+                dedup_key,
+                enabled,
+            } => {
+                let m = RejectMeta::dup(
+                    cmd_id.clone(),
+                    "SYSTEM".into(),
+                    None,
+                    "SetGlobalDrain".into(),
                 );
-                return self.emit_manual_reject(ts.0, m);
+                if self.claim_dedup(ts.0, dedup_key, m)? {
+                    self.exec_set_global_drain(cmd_id, enabled, ts.0)?;
+                }
             }
-            p.dedup.record(cmd.dedup_key);
+            ParsedOperatorCmd::Manual(c) => {
+                let m = RejectMeta::dup(
+                    c.cmd_id.clone(),
+                    c.arm.clone(),
+                    Some(c.tier.label()),
+                    c.action_label.clone(),
+                );
+                if self.claim_dedup(ts.0, c.dedup_key, m)? {
+                    self.execute_parsed_manual_cmd(c, ts, on_trade)?;
+                }
+            }
         }
-        self.execute_parsed_manual_cmd(cmd, ts, on_trade)
+        Ok(())
     }
 
-    fn execute_parsed_manual_cmd<F>(
+    pub(crate) fn execute_parsed_manual_cmd<F>(
         &mut self,
         cmd: ParsedManualCmd,
         ts: (i64, i64),
@@ -194,6 +159,9 @@ impl AblationRunner {
             ),
             ManualAction::CycleFlush => {
                 self.exec_manual_cycle_flush(idxs, cmd.cmd_id, cmd.tier, ts, on_trade)
+            }
+            ManualAction::SetManualTarget { target_bps } => {
+                self.exec_set_manual_target(idxs, cmd.cmd_id, cmd.tier, target_bps, ts.0)
             }
         }
     }
@@ -293,11 +261,15 @@ impl AblationRunner {
     where
         F: FnMut(&ClosedTradeRecord) -> Result<(), DomainError>,
     {
-        let (arm, books, sig_eng) = (&mut self.arms[full_idx], &self.books, &self.sig_eng);
+        let arm = &mut self.arms[full_idx];
+        if let (Some(tc), Some(mc)) = (arm.target_cycle.as_ref(), arm.manual_cycle.as_mut()) {
+            sync_target_to_manual(tc, mc);
+        }
         let Some(mut mc) = arm.manual_cycle.take() else {
             return self.emit_manual_reject(ts.0, RejectMeta::malformed("manual_cycle_missing"));
         };
         self.closed_buf.clear();
+        let (books, sig_eng) = (&self.books, &self.sig_eng);
         let res = mc.close_all_and_flush(ts, &mut arm.ledger, books, sig_eng, |ledger, rec| {
             let b = finalize_manual_bundle(
                 &mut arm.mae,
@@ -310,6 +282,8 @@ impl AblationRunner {
             self.closed_buf.push(b);
             Ok(())
         });
+        arm.target_cycle = (arm.manual_auto_target_bps > 0)
+            .then(|| sync_manual_to_target(&mc, arm.manual_auto_target_bps));
         arm.manual_cycle = Some(mc);
         let (cf_ev, closed_syms) = res?;
         for sym in collect_fifo_symbols(&arm.fifo, &closed_syms) {

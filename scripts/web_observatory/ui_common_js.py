@@ -277,10 +277,11 @@ function renderOpenRows(open, selSym, clickFn, withMae) {
     let act = "-";
     if (isManualArm(p.arm)) {
       const cc = Number(p.close_cost_taker_usd || 0), mr = Number(p.manual_reserve_usd || 0), sf = Number(p.reserve_shortfall_usd || 0);
+      const sf4 = fmtUsd(sf, false, 4);
       if (!p.reserve_covered) {
-        act = `<button type="button" class="btn-manual" disabled title="Falta ${fmtUsd(sf, false, 2)} en F1/5">Cerrar (Falta ${fmtUsd(sf, false, 2)})</button>`;
+        act = `<button type="button" class="btn-manual" disabled title="Falta ${sf4} en F1/5">Cerrar (Falta ${sf4})</button>`;
       } else if (cc > 1e-9) {
-        act = `<span class="badge b-cov">CUBIERTO F1/5</span> <button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event,${cc.toFixed(4)},${mr.toFixed(4)})">Cerrar</button>`;
+        act = `<span class="badge b-f15">CUBIERTO F1/5</span> <button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event,${cc.toFixed(4)},${mr.toFixed(4)})">Cerrar</button>`;
       } else {
         act = `<button type="button" class="btn-manual" onclick="manualClosePos('${esc(p.arm)}','${esc(p.tier)}','${esc(p.symbol)}','${esc(p.side)}',event,0,${mr.toFixed(4)})">Cerrar</button>`;
       }
@@ -334,20 +335,7 @@ function renderTopbarCommon(d) {
   if (vb) vb.textContent = `VORTEX-ALFA-4.3 | M_cum=${d.m_cum ?? d.m_cum_ref ?? 342} | t_crit=${Number(d.t_crit ?? d.t_crit_ref ?? 4.1793).toFixed(4)}`;
   const ml = byId("metaLine");
   if (ml) ml.textContent = `pulse #${d.pulse_seq ?? d.pulses ?? 0} | ${d.utc_now || "-"} | Eventos: ${Number(d.events_processed || 0).toLocaleString("en-US")} | Run: ${d.run_id || "-"} | ${d.classification || "DIAGNOSTIC_ABLATION_ONLY"}`;
-  const el = Math.max(0, Number(d.elapsed_h || 0)), tgt = Math.max(1, Number(d.target_h || 168)), rem = Math.max(0, tgt - el), pct = Math.max(0, Math.min(100, (el / tgt) * 100)), pulses = Number(d.pulses ?? d.pulse_seq ?? 0);
-  let msTxt = `LOCKED_24H (faltan ${Math.max(0, 24 - el).toFixed(2)}h para ciclos)`, msCls = "b-warn";
-  if (st === "EOF" || st === "FINAL_SUMMARY" || el >= tgt) { msTxt = "COMPLETADO (EOF)"; msCls = "b-info"; }
-  else if (el < 24) { msTxt = `LOCKED_24H (faltan ${(24 - el).toFixed(2)}h para ciclos)`; msCls = "b-warn"; }
-  else if (el < 49) { msTxt = "RAMPA CYCLE-V2 ACTIVA (10% -> 35% + V3 Fortress)"; msCls = "b-ok"; }
-  else { msTxt = "TECHO 35% CYCLE-V2 / V3 FORTRESS"; msCls = "b-cyc"; }
-  const mb = byId("timeMilestone");
-  if (mb) { mb.className = `badge ${msCls}`; mb.textContent = msTxt; }
-  const tbTxt = byId("timeBarTxt");
-  if (tbTxt) tbTxt.textContent = `${el.toFixed(2)}h / ${tgt.toFixed(1)}h (${pct.toFixed(2)}%) | ${fmtDhm(el)} | Restan ${rem.toFixed(2)}h (${fmtDhm(rem)}) | Pulsos: ${pulses}`;
-  const tbFill = byId("timeBarFill");
-  if (tbFill) tbFill.style.width = `${pct.toFixed(2)}%`;
-  const tbTrack = byId("timeBarTrack");
-  if (tbTrack) { tbTrack.setAttribute("aria-valuemax", String(tgt)); tbTrack.setAttribute("aria-valuenow", el.toFixed(2)); tbTrack.setAttribute("aria-valuetext", `${el.toFixed(2)}h de ${tgt.toFixed(1)}h (${pct.toFixed(2)}%)`); }
+  if (typeof renderOperatorBar === "function") renderOperatorBar(d);
 }
 async function copyAuditText() {
   const btn = byId("btnAudit");

@@ -492,7 +492,7 @@ fn test_1_canonical_14x4_matrix_universes_mcum342_and_zero_purged_leakage() -> T
         } else if is_t01 {
             check(
                 !pol.uses_treasury_option_a_plus()
-                    && !pol.target_cycle_sweeps_vault()
+                    && pol.target_cycle_sweeps_vault()
                     && pol.uses_emergency_pruning_2a_2b()
                     && pol.stub_hyper_cap_wop_scaled().is_none()
                     && pol.max_entry_sigma_60s_bps().is_none(),
@@ -936,10 +936,10 @@ fn test_2b_e2e_target_v3_1pct_and_v4_tier_3pct_vs_1pct_with_vaults() -> TestResu
                     cfe.cycles_completed == 1
                         && snap.active_slots == 0
                         && snap.unrealized_pnl_e8 == 0
-                        && cfe.vault_locked_e8 == 0
+                        && cfe.vault_locked_e8 > 0
                         && snap.wallet_e8 > snap.tier.initial_wallet_e8(),
                     &format!(
-                        "{:?}@{:?}: expected Target01 +0.10%/+0.07% flush w/ 0 vault sweep",
+                        "{:?}@{:?}: expected Target01 +0.10%/+0.07% flush w/ 50% NET_50_50 vault sweep",
                         snap.arm, snap.tier
                     ),
                 )?;

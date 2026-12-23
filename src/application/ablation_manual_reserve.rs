@@ -74,6 +74,8 @@ pub struct ManualAckEvent {
     pub reserve_reimbursed_e8: i128,
     #[serde(default, deserialize_with = "de_i128")]
     pub manual_reserve_after_e8: i128,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_bps_after: Option<u32>,
 }
 
 impl ManualAckEvent {
@@ -99,6 +101,37 @@ impl ManualAckEvent {
             cycles_completed: base.cycles_completed,
             reserve_reimbursed_e8,
             manual_reserve_after_e8,
+            target_bps_after: None,
+        }
+    }
+
+    #[must_use]
+    pub fn for_target(
+        ts_ns: i64,
+        arm: ArmId,
+        tier: CapitalTier,
+        cmd_id: String,
+        cycles: u64,
+        reserve_after_e8: i128,
+        target_bps: u32,
+    ) -> Self {
+        Self {
+            ts_ns,
+            arm,
+            tier,
+            cmd_id,
+            action: "SetManualTarget".into(),
+            symbol: None,
+            side: None,
+            trade_id: None,
+            closed_count: 0,
+            exit_px_e8: None,
+            realized_net_e8: 0,
+            cooldown_until_ns: None,
+            cycles_completed: Some(cycles),
+            reserve_reimbursed_e8: 0,
+            manual_reserve_after_e8: reserve_after_e8,
+            target_bps_after: Some(target_bps),
         }
     }
 }

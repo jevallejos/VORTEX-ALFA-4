@@ -7,6 +7,7 @@ use crate::application::{
     ablation_ledger::*,
     ablation_manual_state::{ManualCooldownTable, ManualCycleController},
     ablation_metrics::*,
+    ablation_operator_ctrl::sync_target_to_manual,
     ablation_pruning::*,
     ablation_target_cycle::TargetCycleController,
     ablation_telemetry::*,
@@ -43,6 +44,7 @@ pub(crate) struct ArmRuntime {
     pub(crate) cycle_flush: Option<CycleFlushController>,
     pub(crate) target_cycle: Option<TargetCycleController>,
     pub(crate) manual_cycle: Option<ManualCycleController>,
+    pub(crate) manual_auto_target_bps: u32,
     pub(crate) manual_cooldown: ManualCooldownTable,
     pub(crate) last_ts_ns: i64,
 }
@@ -79,6 +81,7 @@ impl ArmRuntime {
             cycle_flush,
             target_cycle,
             manual_cycle,
+            manual_auto_target_bps: 0,
             manual_cooldown: ManualCooldownTable::new(),
             last_ts_ns: 0,
         }
@@ -168,6 +171,11 @@ impl ArmRuntime {
                 Ok(())
             },
         );
+        if matches!(&res, Ok(Some(_))) {
+            if let Some(mc) = self.manual_cycle.as_mut() {
+                sync_target_to_manual(&tc, mc);
+            }
+        }
         self.target_cycle = Some(tc);
         res
     }

@@ -26,6 +26,9 @@ impl AblationRunner {
         dt: &str,
         feeder_rss_kib: u64,
     ) -> Result<(), DomainError> {
+        if ts > 0 {
+            self.first_recv_ns.get_or_insert(ts);
+        }
         self.last_recv_ns = self.last_recv_ns.max(ts);
         let eng_rss = read_engine_rss_kib();
         self.vaults.as_mut().map_or(Ok(()), |v| {
@@ -224,6 +227,9 @@ impl AblationRunner {
                         update_pos_traj_on_mark(p, f.price_e8, f.fill_recv_ns);
                     }
                 }
+            }
+            if self.global_drain_mode {
+                arm.fifo.purge_pending_entries();
             }
             let fmkt = (&self.specs, &self.books, &self.spec_reg, &self.sig_eng);
             arm.fills(

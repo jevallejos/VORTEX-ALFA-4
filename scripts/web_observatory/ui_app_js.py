@@ -69,8 +69,8 @@ function renderTab1(d) {
     const bCls = badgeClassForVariant(p.arm_badge || (p.cycle_variant || "Ref"));
     const vb = `<span class="badge ${bCls}">${esc(p.arm_badge || (p.cycle_variant || "Ref"))}</span>`;
     const vc = Number(p.vol_cap_vetoes ?? (p.vetoes && p.vetoes.vol_cap) ?? 0), ss = Number(p.storm_shield_vetoes ?? (p.vetoes && p.vetoes.storm_shield) ?? 0), dd = Number(p.dir_drift_vetoes ?? (p.vetoes && p.vetoes.dir_drift) ?? 0), uvn = upnlVsNetInfo(p);
-    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${vb}</td><td>${fmtUsd(p.op_wallet_usd)}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${clsNum(p.upnl_usd)}">${fmtUsd(p.upnl_usd, true)} <span class="sub">(${fmtNum(p.upnl_pct_cap, 2, true)}% Cap)</span></td><td class="${clsNum(p.e_mtm_pct_w0)}">${fmtUsd(p.e_total_mtm_usd)} <span class="sub">(${fmtNum(p.e_mtm_pct_w0, 2, true)}%)</span></td><td class="${clsNum(p.realized_net_usd)}">${fmtUsd(p.realized_net_usd, true)}</td><td class="${uvn.cls}" title="${esc(uvn.title)}">${esc(uvn.txt)}</td><td>${p.trades_closed ?? 0}</td><td>${fmtNum(p.win_rate_pct, 1)}%</td><td class="${p.liquidations > 0 ? "neg" : "pos"}">${p.liquidations}</td><td>${p.active_slots} (${p.active_longs}L/${p.active_shorts}S)</td><td class="${vc > 0 ? "warn" : "mut"}">${vc}</td><td class="${ss > 0 ? "warn" : "mut"}">${ss}</td><td class="${dd > 0 ? "warn" : "mut"}">${dd}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
-  }).join("") : '<tr><td colspan="16" class="l mut">Sin datos de portafolios aun.</td></tr>';
+    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${vb}</td><td>${fmtUsd(p.op_wallet_usd)}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${clsNum(p.upnl_usd)}">${fmtUsd(p.upnl_usd, true)} <span class="sub">(${fmtNum(p.upnl_pct_cap, 2, true)}% Cap)</span></td><td class="${clsNum(p.e_mtm_pct_w0)}">${fmtUsd(p.e_total_mtm_usd)} <span class="sub">(${fmtNum(p.e_mtm_pct_w0, 2, true)}%)</span></td><td class="${clsNum(p.realized_net_usd)}">${fmtUsd(p.realized_net_usd, true)}</td><td class="${uvn.cls}" title="${esc(uvn.title)}">${esc(uvn.txt)}</td><td>${p.trades_closed ?? 0}</td><td>${p.cycles_completed ?? 0}</td><td>${fmtNum(p.win_rate_pct, 1)}%</td><td class="${p.liquidations > 0 ? "neg" : "pos"}">${p.liquidations}</td><td>${p.active_slots} (${p.active_longs}L/${p.active_shorts}S)</td><td class="${vc > 0 ? "warn" : "mut"}">${vc}</td><td class="${ss > 0 ? "warn" : "mut"}">${ss}</td><td class="${dd > 0 ? "warn" : "mut"}">${dd}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
+  }).join("") : '<tr><td colspan="17" class="l mut">Sin datos de portafolios aun.</td></tr>';
   byId("cycleBody").innerHTML = ports.length ? ports.map((p) => {
     const c = Boolean(p.cycle_variant), t = Boolean(p.is_target), mn = Boolean(p.is_manual || isManualArm(p.arm));
     const curGainUsd = t ? (p.realizable_equity_usd - p.cycle_start_w_op_usd) : p.cycle_op_gain_usd;
@@ -81,14 +81,17 @@ function renderTab1(d) {
     const ds = c ? `<span class="${p.liq_debt_usd > 0 ? "neg" : ""}">${fmtUsd(p.liq_debt_usd, false, 2)}</span> <span class="sub">/ ${fmtUsd(p.debt_paid_usd, false, 2)}</span>` : "-";
     const rs = c ? (t ? `${p.closed_positions ?? 0} cerradas` : `${p.red_positions_count} (${fmtUsd(p.red_close_cost_usd, false, 2)}) / ${p.babies_spared}`) : "-";
     const curPct = (t && p.cycle_start_w_op_usd > 0) ? ((curGainUsd / p.cycle_start_w_op_usd) * 100.0) : p.ratio_pct;
-    const f15Lbl = `F1/5: ${fmtUsd(p.manual_reserve_usd ?? 0, false, 2)} (${p.manual_win_mod5 || 0}/5)`;
-    const rt = c ? (mn ? `Manual 1-a-1 | ${f15Lbl}` : (t ? `${fmtNum(curPct, 2, true)}% / +${fmtNum(p.target_pct || 1.0, tDec)}%` : `${fmtNum(p.ratio_pct, 2)}% vs ${fmtNum(p.theta_pct, 2)}%`)) : "-";
+    const mr4 = fmtUsd(p.manual_reserve_usd ?? 0, false, 4);
+    const f15Lbl = `<span class="b-f15">F1/5 ${mr4} (${p.manual_win_mod5 || 0}/5)</span>`;
+    const rt = c ? (mn ? `${fmtTargetBps(p.target_bps || 0)} | ${f15Lbl}` : (t ? `${fmtNum(curPct, 2, true)}% / +${fmtNum(p.target_pct || 1.0, tDec)}%` : `${fmtNum(p.ratio_pct, 2)}% vs ${fmtNum(p.theta_pct, 2)}%`)) : "-";
     const manBtn = mn ? ` <button type="button" class="btn-manual" onclick="event.stopPropagation();manualCloseCycle('${esc(p.arm)}','${esc(p.tier)}',event)">Cerrar Ciclo</button>` : "";
-    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${cycStateBadge(p.cycle_state)}${manBtn}</td><td>${c ? fmtNum(p.cycle_elapsed_h, 2) + "h" : "-"}</td><td>${gs}</td><td>${ds}</td><td>${rs}</td><td>${rt}</td><td>${p.cycles_completed}</td><td>${c ? fmtNum(p.limbo_hours, 2) + "h" : "-"}</td><td>${fmtUsd(p.vault_locked_usd)}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
+    const vlCell = mn ? `<span class="f15-val" title="VL + F1/5">${fmtUsd(p.vault_locked_usd + (p.manual_reserve_usd ?? 0), false, 4)}</span>` : fmtUsd(p.vault_locked_usd);
+    return `<tr class="clickable ${p.arm === ST.arm ? "row-sel" : ""}" onclick="pickArm('${esc(p.arm)}')"><th scope="row">${esc(p.short || p.arm)} <span class="mut">${esc(p.arm)}</span></th><td class="l">${cycStateBadge(p.cycle_state)}${manBtn}</td><td>${c ? fmtNum(p.cycle_elapsed_h, 2) + "h" : "-"}</td><td>${gs}</td><td>${ds}</td><td>${rs}</td><td>${rt}</td><td>${p.cycles_completed}</td><td>${c ? fmtNum(p.limbo_hours, 2) + "h" : "-"}</td><td>${vlCell}</td><td class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</td></tr>`;
   }).join("") : '<tr><td colspan="11" class="l mut">Sin telemetria de ciclos aun.</td></tr>';
   const diffs = computeDifferentials(d, ST.tier);
   if (byId("t1DiffCnt")) byId("t1DiffCnt").textContent = String(diffs.length);
-  byId("diffCards").innerHTML = diffs.map((x) => `<div class="card"><div class="lbl">${esc(x.pair)} (${esc(ST.tier)})</div><div class="val ${clsNum(x.d_e_mtm_usd)}">${fmtUsd(x.d_e_mtm_usd, true)}</div><div class="sub">dNet: <span class="${clsNum(x.d_net_usd)}">${fmtUsd(x.d_net_usd, true)}</span> | dFees: ${fmtUsd(x.d_fees_usd, true)}</div><div class="sub">dWR: <span class="${clsNum(x.d_wr_pct)}">${fmtNum(x.d_wr_pct, 1, true)}%</span> | dLiq: ${x.d_liq > 0 ? "+" : ""}${x.d_liq}</div></div>`).join("");
+  if (byId("diffsBody")) byId("diffsBody").innerHTML = diffs.length ? diffs.map((x) => `<tr><th scope="row">${esc(x.pair)}</th><td class="l">${esc(x.tier || ST.tier)}</td><td class="${clsNum(x.d_e_mtm_usd)}">${fmtUsd(x.d_e_mtm_usd, true)}</td><td class="${clsNum(x.d_net_usd)}">${fmtUsd(x.d_net_usd, true)}</td><td class="${clsNum(x.d_vault_locked_usd)}">${fmtUsd(x.d_vault_locked_usd ?? 0, true)}</td><td>${fmtUsd(x.d_fees_usd, true)}</td><td>${fmtNum(x.d_mae95_bps ?? 0, 1, true)}</td><td class="${clsNum(x.d_wr_pct)}">${fmtNum(x.d_wr_pct, 1, true)}%</td><td>${x.d_liq > 0 ? "+" : ""}${x.d_liq}</td></tr>`).join("") : '<tr><td colspan="9" class="l mut">Sin diferenciales.</td></tr>';
+  if (window.vortexTableSort) { vortexTableSort.applySort("tblArms"); vortexTableSort.applySort("tblCycles"); vortexTableSort.applySort("tblDiffs"); }
   byId("goalStrip").innerHTML = ((d.goal_100_to_150 && d.goal_100_to_150.arms) || []).map((a) => `<div class="card" style="cursor:pointer" onclick="activateTab('tab5',true)"><div class="lbl">${esc(a.short || a.arm)} &bull; Meta $100 &rarr; $150</div><div class="val ${a.hit_150 ? "pos" : "info"}">${fmtUsd(a.current_e_mtm_usd, false, 2)} <span class="sub">(${fmtNum(a.progress_pct, 1)}%)</span></div><div class="sub">${a.hit_150 ? "META ALCANZADA" : "Falta " + fmtUsd(a.remaining_usd, false, 2)}</div></div>`).join("");
 }
 function renderTab2(d) {
@@ -109,10 +112,16 @@ function renderTab2(d) {
     : `${ST.kSym || "-"} (${ST.kIv}) | Sin posicion abierta en ${ST.arm} (${ST.tier})`;
   byId("openCnt").textContent = `${open.length}/${MAX_TOTAL_SLOTS}`;
   if (byId("manualCycleBar")) {
-    byId("manualCycleBar").innerHTML = isManualArm(ST.arm)
-      ? `<span class="badge b-cov">F1/5: ${fmtUsd(mrUsd, false, 2)} (${mwMod5}/5)</span> <button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(ST.arm)}','${esc(ST.tier)}',event)">Cerrar Ciclo</button>` : "";
+    if (isManualArm(ST.arm)) {
+      const tBps = rawP ? Number(rawP.target_bps || 0) : 0;
+      byId("manualCycleBar").innerHTML = `<span class="badge b-f15 f15-val">F1/5: ${fmtUsd(mrUsd, false, 4)} (${mwMod5}/5)</span> ${renderManualStepperHtml(ST.tier, tBps)} <button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(ST.arm)}','${esc(ST.tier)}',event)">Cerrar Ciclo</button>`;
+      syncManualStepper(ST.tier, tBps);
+    } else {
+      byId("manualCycleBar").innerHTML = "";
+    }
   }
   byId("openBody").innerHTML = renderOpenRows(open, ST.kSym, "pickSymbol", true);
+  if (window.vortexTableSort) vortexTableSort.applySort("tblOpen");
 }
 function renderTab3(d) {
   const rawP = (d.portfolios || []).find((x) => x.arm === ST.arm && x.tier === ST.tier), box = byId("treasuryBox");
@@ -120,12 +129,15 @@ function renderTab3(d) {
   const p = normPort(rawP), vc = Number(p.vol_cap_vetoes ?? (p.vetoes && p.vetoes.vol_cap) ?? 0), ss = Number(p.storm_shield_vetoes ?? (p.vetoes && p.vetoes.storm_shield) ?? 0), dd = Number(p.dir_drift_vetoes ?? (p.vetoes && p.vetoes.dir_drift) ?? 0);
   if (p.is_manual || isManualArm(p.arm) || String(p.cycle_variant || "").toLowerCase() === "manual") {
     const gainUsd = p.realizable_equity_usd - p.cycle_start_w_op_usd;
-    const manAction = `<button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(p.arm)}','${esc(p.tier)}',event)">Cerrar Ciclo</button>`;
-    const f15Txt = `F1/5: ${fmtUsd(p.manual_reserve_usd ?? 0, false, 2)} (${p.manual_win_mod5 || 0}/5)`;
+    const mrUsd = Number(p.manual_reserve_usd ?? 0), tBps = Number(p.target_bps || 0);
+    const vlF15 = Number(p.vault_locked_usd || 0) + mrUsd;
+    const manAction = `${renderManualStepperHtml(p.tier, tBps)} <button type="button" class="btn-manual" onclick="manualCloseCycle('${esc(p.arm)}','${esc(p.tier)}',event)">Cerrar Ciclo</button>`;
+    const f15Txt = `F1/5: ${fmtUsd(mrUsd, false, 4)} (${p.manual_win_mod5 || 0}/5)`;
     box.innerHTML = `<div class="grid-3">
-      <div class="card"><div class="lbl">Control Manual (${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val">${cycStateBadge(p.cycle_state || "MANUAL")} ${manAction}</div><div class="sub" style="margin-top:6px">Ciclo: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Flushes manuales: <b>${p.cycles_completed}</b> | <b class="pos">${esc(f15Txt)}</b></div><div class="sub">VolCap: <b>${vc}</b> | A2.4: <b>${ss}</b> | DirDrift: <b>${dd}</b></div></div>
-      <div class="card"><div class="lbl">Equity Realizable vs Base &amp; Fondo 1/5</div><div class="val ${clsNum(gainUsd)}">${fmtUsd(p.realizable_equity_usd, false, 2)} <span class="sub">(${fmtUsd(gainUsd, true, 2)})</span></div><div class="sub">W_start: ${fmtUsd(p.cycle_start_w_op_usd)} &rarr; EqRealiz: ${fmtUsd(p.realizable_equity_usd)} | ${esc(f15Txt)}</div><div class="sub">Reglas: 1/5 wins &rarr; F1/5 | Reembolso 100% 1-a-1 | Cooldown 30m</div></div>
-      <div class="card"><div class="lbl">LiqDebt, VaultLocked &amp; Drift</div><div class="val pos">${fmtUsd(p.vault_locked_usd)}</div><div class="sub">LiqDebt: <b class="${p.liq_debt_usd > 0 ? "neg" : "pos"}">${fmtUsd(p.liq_debt_usd)}</b> | DebtPaid: <b class="pos">${fmtUsd(p.debt_paid_usd)}</b></div><div class="sub">W_op: ${fmtUsd(p.w_op_usd)} | Drift E8: <span class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</span></div></div></div>`;
+      <div class="card"><div class="lbl">Control Manual (${esc(p.arm)} &bull; ${esc(p.tier)})</div><div class="val" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">${cycStateBadge(p.cycle_state || "MANUAL")} ${manAction}</div><div class="sub" style="margin-top:6px">Ciclo: <b>${fmtNum(p.cycle_elapsed_h, 2)}h</b> | Ciclos: <b>${p.cycles_completed}</b> | <span class="badge b-f15">${esc(f15Txt)}</span></div><div class="sub">VolCap: <b>${vc}</b> | A2.4: <b>${ss}</b> | DirDrift: <b>${dd}</b></div></div>
+      <div class="card"><div class="lbl">Equity Realizable vs Base &amp; Fondo 1/5</div><div class="val ${clsNum(gainUsd)}">${fmtUsd(p.realizable_equity_usd, false, 4)} <span class="sub">(${fmtUsd(gainUsd, true, 4)})</span></div><div class="sub">W_start: ${fmtUsd(p.cycle_start_w_op_usd, false, 4)} &rarr; EqRealiz: ${fmtUsd(p.realizable_equity_usd, false, 4)} | <b class="f15-val">${esc(f15Txt)}</b></div><div class="sub">Stepper: OFF / +0.01%..+5.90% NET_50_50 (F1/5 intacto)</div></div>
+      <div class="card"><div class="lbl">VaultLocked + F1/5, LiqDebt &amp; Drift</div><div class="val f15-val">${fmtUsd(vlF15, false, 4)}</div><div class="sub">VaultLocked: <b>${fmtUsd(p.vault_locked_usd, false, 4)}</b> | F1/5: <b class="f15-val">${fmtUsd(mrUsd, false, 4)}</b></div><div class="sub">LiqDebt: <b class="${p.liq_debt_usd > 0 ? "neg" : "pos"}">${fmtUsd(p.liq_debt_usd)}</b> | DebtPaid: <b class="pos">${fmtUsd(p.debt_paid_usd)}</b> | Drift: <span class="${(p.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${p.max_abs_drift_e8 ?? 0}</span></div></div></div>`;
+    syncManualStepper(p.tier, tBps);
     return;
   }
   if (p.is_target) {
@@ -211,6 +223,7 @@ function renderEventsTable(rows) {
     }
     return `<tr><td class="l">${esc(fmtChile(ev.ts_ns))}</td><td class="l"><b>${esc(t)}</b></td><td class="l">${esc(ev.symbol || "-")}</td><td class="l">${esc(det)}</td><td>${dlt}</td><td class="l">${esc(post)}</td></tr>`;
   }).join("") : '<tr><td colspan="6" class="l mut">Sin eventos en el baul para este filtro.</td></tr>';
+  if (window.vortexTableSort) vortexTableSort.applySort("tblEvents");
 }
 function renderTab5(d) {
   const g = d.goal_100_to_150 || { start_usd: 100, target_usd: 150, target_pct: 50.0, arms: [] };
@@ -231,13 +244,18 @@ function renderTab5(d) {
       + `<div class="card"><div class="lbl">BG-01 [1T] / BG-04 / BG-06 &amp; Flight BB</div><div class="val info">${esc(pc.completed ?? 0)} / ${esc(pc.total ?? 0)} <span class="sub">| BG01_1T=${esc(b1t.total ?? bg.total ?? 0)}</span></div><div class="sub">10_20: +B=${esc(r10.plus_b ?? bg.plus20 ?? 0)}(${fmtNum(r10.plus_b_pct ?? 0, 1)}%) / -A=${esc(r10.minus_a ?? bg.minus10 ?? 0)}(${fmtNum(r10.minus_a_pct ?? 0, 1)}%) / to=${esc(r10.timeout ?? bg.timeout ?? 0)}</div><div class="sub">BG04: ${esc(b4Txt)}</div><div class="sub">BG06: stop10=${esc(bg6.stop10_hit_count ?? 0)} | spr=${bg6.stop10_hit_spread_bps_avg != null ? fmtNum(bg6.stop10_hit_spread_bps_avg, 2) + "bp" : "-"} | eq=${bg6.exit_queue_wait_ms_avg != null ? fmtNum(bg6.exit_queue_wait_ms_avg, 1) + "ms" : "-"} | fbb=${esc(fbb.total ?? 0)}</div></div>`
       + `<div class="card"><div class="lbl">Cobertura mid_e8 &amp; L5_BV01 (${esc(mc.source || "market_1m.jsonl")})</div><div class="val ${Number(mc.coverage_pct || 0) >= 95 ? "pos" : "warn"}">${fmtNum(mc.coverage_pct ?? 0, 2)}% <span class="sub">| L5=${esc(l5p)}/${esc(l5t)}</span></div><div class="sub">Slots con mid_e8: ${esc(mc.present ?? 0)} / ${esc(mc.total ?? 0)} | Pulsos: ${esc(mc.market_1m_pulses ?? 0)} (${esc(mc.market_1m_mb ?? 0)} MB)</div><div class="sub">Simbolos con historial RAM: ${esc(mc.symbols_with_history ?? 0)} | L5_BV01=${fmtNum(mc.l5_bv01_pct ?? (l5t > 0 ? (100 * l5p / l5t) : 0), 1)}%</div></div>`;
   }
-  byId("vaultsGrid").innerHTML = (au.vaults_health || d.vaults_health || []).map((v) => {
-    const pres = v.present ?? v.dir_exists, fm = v.files_mb || {}, hasSum = v.has_summary ?? (Number(fm.summary_json || 0) > 0);
-    const trS = v.trades_bytes != null ? fmtBytes(v.trades_bytes) : `${fm.trades_jsonl ?? 0}MB (${v.trades_count ?? 0})`;
-    const evS = v.events_bytes != null ? fmtBytes(v.events_bytes) : `${fm.events_jsonl ?? 0}MB (${v.events_count ?? 0})`;
-    const rgS = v.regime_bytes != null ? fmtBytes(v.regime_bytes) : `${fm.regime_1m_jsonl ?? 0}MB (${v.regime_pulses ?? 0})`;
-    return `<div class="card"><div class="lbl">${esc(v.short || v.arm)} &bull; ${esc(v.vault_dir || "-")}</div><div style="margin-bottom:4px"><span class="badge ${pres ? "b-ok" : "b-bad"}">${pres ? "PRESENT" : "MISSING"}</span> <span class="badge ${hasSum ? "b-ok" : "b-warn"}">${hasSum ? "SUMMARY OK" : "LIVE"}</span> <span class="badge ${(v.max_abs_drift_e8 || 0) === 0 ? "b-ok" : "b-bad"}">Drift:${v.max_abs_drift_e8 ?? 0}</span></div><div class="sub">trades:${trS} | events:${evS} | regime:${rgS}</div><div class="sub">pc:${v.post_close_count ?? 0} | qa:${v.queue_abort_count ?? 0} | sv:${v.slot_veto_count ?? 0} | ss:${v.storm_shield_vetoes ?? 0} | dd:${v.dir_drift_vetoes ?? 0} | bg01:${v.bg01_post_tp_count ?? 0}</div></div>`;
-  }).join("");
+  const vhs = au.vaults_health || d.vaults_health || [];
+  if (byId("vaultsBody")) {
+    byId("vaultsBody").innerHTML = vhs.length ? vhs.map((v) => {
+      const pres = v.present ?? v.dir_exists, fm = v.files_mb || {};
+      return `<tr><th scope="row">${esc(v.short || v.arm)} <span class="mut">${esc(v.arm)}</span></th><td class="l">${pres ? "OK" : "MISS"}</td><td class="${(v.max_abs_drift_e8 || 0) === 0 ? "pos" : "neg"}">${v.max_abs_drift_e8 ?? 0}</td><td>${v.trades_count ?? 0}</td><td>${v.events_count ?? 0}</td><td>${v.queue_abort_count ?? 0}</td><td>${v.slot_veto_count ?? 0}</td><td>${v.storm_shield_vetoes ?? 0}</td><td>${v.dir_drift_vetoes ?? 0}</td><td>${v.flight_bb_count ?? 0}</td><td>${v.bg01_post_tp_count ?? 0}</td><td>${fmtNum(Number(fm.trades_jsonl ?? 0) + Number(fm.events_jsonl ?? 0), 2)}</td></tr>`;
+    }).join("") : '<tr><td colspan="12" class="l mut">Sin baules.</td></tr>';
+  }
+  const mkt = au.market_symbols || d.market_symbols || [];
+  if (byId("marketBody")) {
+    byId("marketBody").innerHTML = mkt.length ? mkt.map((m) => `<tr><th scope="row">${esc(m.symbol)}</th><td>${m.bars_count ?? 0}</td><td>${fmtPx(m.last_mid)}</td><td>${fmtNum(m.spread_max_1m_bps, 2)}</td><td>${fmtNum(m.sigma_60s_bps, 2)}</td><td>${fmtUsd(m.min_l1_depth_usd, false, 0)}</td><td>${m.ticks_1m ?? 0}</td></tr>`).join("") : '<tr><td colspan="7" class="l mut">Sin datos de mercado 1m aun.</td></tr>';
+  }
+  if (window.vortexTableSort) { vortexTableSort.applySort("tblVaults"); vortexTableSort.applySort("tblMarket"); }
   byId("srvHealthBox").innerHTML = renderServerHealthHtml(au.server_health || d.server_health || d.health || au.health, fh, au.l5_bv01_total != null ? au : d);
 }
 async function loadKlines() {
@@ -290,6 +308,7 @@ async function loadFifo() {
     ST.fifo = await r.json(); drawFifoCapacityChart(byId("fifoCanvas"), ST.fifo);
     const rows = Array.isArray(ST.fifo) ? ST.fifo : (ST.fifo.tiers || ST.fifo.tiers_capacity || ST.fifo.rows || []);
     byId("fifoBody").innerHTML = rows.length ? rows.map((x) => `<tr><th scope="row">${esc(x.tier_label || x.tier)}</th><td>${fmtUsd(x.w0_usd ?? TIER_W0[x.tier], false, 0)}</td><td>${x.trades_closed ?? 0}</td><td>${fmtNum(x.mean_fill_pct ?? (x.mean_fill_ratio != null ? x.mean_fill_ratio * 100 : 0), 1)}%</td><td>${fmtNum(x.stub_pct_lt15 ?? x.stub_fills_lt15_pct ?? 0, 1)}%</td><td class="${clsNum(x.avg_bps_tp ?? x.avg_net_bps)}">${fmtNum(x.avg_bps_tp ?? x.avg_net_bps, 2, true)}</td><td class="${clsNum(x.net_usd)}">${fmtUsd(x.net_usd, true)}</td></tr>`).join("") : '<tr><td colspan="7" class="l mut">Sin datos FIFO aun.</td></tr>';
+    if (window.vortexTableSort) vortexTableSort.applySort("tblFifo");
   } catch (e) {}
 }
 async function loadAuditJson() {
@@ -363,7 +382,10 @@ function initApp() {
     else if (ST.tab === "tab4" && ST.fifo) drawFifoCapacityChart(byId("fifoCanvas"), ST.fifo);
     else if (ST.tab === "tab5" && ST.status) drawGoalSeriesChart(byId("goalCanvas"), ST.status.goal_100_to_150);
   });
-  refreshStatus(); setInterval(() => { if (ST.auto) refreshStatus(); }, 5000);
+  refreshStatus();
+  if (typeof initOperatorControls === "function") initOperatorControls();
+  if (window.vortexTableSort) vortexTableSort.initAll();
+  setInterval(() => { if (ST.auto) refreshStatus(); }, 5000);
 }
 initApp();
 """

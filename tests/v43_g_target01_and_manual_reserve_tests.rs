@@ -512,7 +512,7 @@ fn test_2_target01_pure_ref_defenses_010_007_taker_gate_no_vault_0pos_noloop() -
                 && p.cycle_flush_variant().is_none()
                 && p.uses_emergency_pruning_2a_2b()
                 && !p.uses_treasury_option_a_plus()
-                && !p.target_cycle_sweeps_vault()
+                && p.target_cycle_sweeps_vault()
                 && p.target_cycle_bps_for_tier(CapitalTier::tier100()) == Some(10)
                 && p.target_cycle_bps_for_tier(CapitalTier::tier200()) == Some(10)
                 && p.target_cycle_bps_for_tier(CapitalTier::tier1000()) == Some(7)
@@ -521,14 +521,14 @@ fn test_2_target01_pure_ref_defenses_010_007_taker_gate_no_vault_0pos_noloop() -
         )?;
     }
 
-    // (B) TargetCycleController with sweep_to_vault = false: taker-fee gate, 0 vault sweep, 100% compounded
+    // (B) TargetCycleController with sweep_to_vault = true (NET_50_50): taker-fee gate + 50% vault sweep
     for (tier, target_bps) in [
         (CapitalTier::tier200(), 10_i64),
         (CapitalTier::tier1000(), 7),
     ] {
         let w0 = tier.initial_wallet_e8();
         let mut ledger = PortfolioLedger::new(ArmId::M4Target01, tier);
-        let mut ctrl = TargetCycleController::new(w0, target_bps, SEC).with_sweep_to_vault(false);
+        let mut ctrl = TargetCycleController::new(w0, target_bps, SEC).with_sweep_to_vault(true);
         let mut books: BTreeMap<String, (i64, i64)> = BTreeMap::new();
         let mut fifo = FifoDualClockEngine::new(0.0);
         let mut green_tp = BTreeMap::new();
@@ -588,18 +588,17 @@ fn test_2_target01_pure_ref_defenses_010_007_taker_gate_no_vault_0pos_noloop() -
             )?
             .ok_or("Target01 expected CycleFlushEvent above taker threshold")?;
         check(
-            ev.vault_transfer_e8 == 0
-                && ev.debt_paid_e8 == 0
-                && ev.vault_locked_after_e8 == 0
+            ev.vault_transfer_e8 > 0
+                && ev.vault_locked_after_e8 == ev.vault_transfer_e8
                 && ev.drift_e8 == 0
-                && ledger.vault_locked_e8() == 0
-                && ctrl.state.vault_locked_e8 == 0
+                && ledger.vault_locked_e8() == ev.vault_transfer_e8
+                && ctrl.state.vault_locked_e8 == ev.vault_transfer_e8
                 && ctrl.state.cycles_completed == 1
-                && ledger.wallet_e8 >= target_e8
-                && ev.capital_retained_e8 == ev.net_post_e8
+                && (ledger.wallet_e8 + ledger.vault_locked_e8()) >= target_e8
+                && ev.capital_retained_e8 == ev.net_post_e8.saturating_sub(ev.vault_transfer_e8)
                 && ctrl.state.cycle_start_w_op_e8 == ledger.wallet_e8
                 && ledger.drift_e8()? == 0,
-            "Target01 must retain 100% compounded in OpWallet with VaultLocked == 0",
+            "Target01 must sweep 50% NET_50_50 to VaultLocked while keeping drift_e8 == 0",
         )?;
 
         // Must not re-trigger on repeat flat ticks
@@ -665,10 +664,10 @@ fn test_2_target01_pure_ref_defenses_010_007_taker_gate_no_vault_0pos_noloop() -
             if s.tier == CapitalTier::tier1000() || s.tier == CapitalTier::tier2000() {
                 check(
                     cf.cycles_completed == 1
-                        && cf.vault_locked_e8 == 0
+                        && cf.vault_locked_e8 > 0
                         && s.active_slots == 0
-                        && s.wallet_e8 > s.tier.initial_wallet_e8(),
-                    &format!("{:?}@{:?}: expected +0.07% flush", s.arm, s.tier),
+                        && (s.wallet_e8 + cf.vault_locked_e8) > s.tier.initial_wallet_e8(),
+                    &format!("{:?}@{:?}: expected +0.07% NET_50_50 flush", s.arm, s.tier),
                 )?;
             } else {
                 check(
@@ -682,7 +681,7 @@ fn test_2_target01_pure_ref_defenses_010_007_taker_gate_no_vault_0pos_noloop() -
         }
     }
 
-    // Push further to +55 bps -> Tier100 & Tier200 (+0.10%) also flush with 0 vault sweep & 0 loops
+    // Push further to +55 bps -> Tier100 & Tier200 (+0.10%) also flush with NET_50_50 vault sweep
     t += 5 * SEC;
     let bid_014 = 100 * E8 + 55_000_000;
     run.process_event(&ev_book(
@@ -703,10 +702,13 @@ fn test_2_target01_pure_ref_defenses_010_007_taker_gate_no_vault_0pos_noloop() -
             let cf = p.cycle_flush.as_ref().ok_or("missing final Target01 cf")?;
             check(
                 cf.cycles_completed == 1
-                    && cf.vault_locked_e8 == 0
-                    && p.wallet_e8 > p.tier.initial_wallet_e8()
+                    && cf.vault_locked_e8 > 0
+                    && (p.wallet_e8 + cf.vault_locked_e8) > p.tier.initial_wallet_e8()
                     && p.max_abs_drift_e8 == 0,
-                &format!("{:?}@{:?} final Target01 invariant failed", p.arm, p.tier),
+                &format!(
+                    "{:?}@{:?} final Target01 NET_50_50 invariant failed",
+                    p.arm, p.tier
+                ),
             )?;
         }
     }
@@ -783,10 +785,10 @@ fn test_2_target01_pure_ref_defenses_010_007_taker_gate_no_vault_0pos_noloop() -
         cfs.len() == 1
             && cfs[0]["reds_closed"] == 0
             && cfs[0]["taker_fills"] == 0
-            && cfs[0]["vault_transfer_e8"] == 0
-            && cfs[0]["vault_locked_after_e8"] == 0
+            && cfs[0]["vault_transfer_e8"].as_i64().unwrap_or(0) > 0
+            && cfs[0]["vault_locked_after_e8"] == cfs[0]["vault_transfer_e8"]
             && cfs[0]["drift_e8"] == 0,
-        "Target01 0-pos CycleFlush event invariants failed",
+        "Target01 0-pos CycleFlush NET_50_50 event invariants failed",
     )?;
     Ok(())
 }

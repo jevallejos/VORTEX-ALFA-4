@@ -5,8 +5,11 @@ use std::{fs, path::*, thread};
 use serde::Serialize;
 
 use crate::application::{
-    ablation_manual_reserve::manual_reserve_usd_f64, ablation_metrics::*,
-    ablation_policy::ArmRuntime, ablation_runner::*,
+    ablation_manual_reserve::manual_reserve_usd_f64,
+    ablation_metrics::*,
+    ablation_operator_ctrl::{compute_cycle_totals, compute_uptime_secs, CycleTotals},
+    ablation_policy::ArmRuntime,
+    ablation_runner::*,
 };
 use crate::domain::{
     error::DomainError as DE, signals::ablation_types::*, stats::t_crit_holm, types::*,
@@ -70,6 +73,11 @@ struct LiveMatrixSnapshot {
     elapsed_h: f64,
     target_h: f64,
     progress_pct: f64,
+    uptime_secs: u64,
+    unlimited_runtime: bool,
+    global_drain_mode: bool,
+    total_open_positions: usize,
+    cycle_totals: CycleTotals,
     events_processed: u64,
     global_max_abs_drift_e8: i128,
     portfolios: Vec<LiveMatrixPortfolio>,
@@ -110,6 +118,7 @@ struct LiveMatrixPortfolio {
     storm_shield_vetoes: u64,
     dir_drift_vetoes: u64,
     target_bps: u32,
+    cycles_completed: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cycle_flush: Option<crate::domain::cycle_flush::CycleFlushTelemetry>,
 }
@@ -129,7 +138,17 @@ fn build_port(arm: &ArmRuntime, s: &ArmMetricsSnapshot) -> LiveMatrixPortfolio {
         nl += usize::from(p.side == Side::Long);
     }
     let ns = l.positions.len().saturating_sub(nl);
-    let tb = arm.policy.target_cycle_bps_for_tier(s.tier).unwrap_or(0);
+    let tb = if arm.policy.is_manual_arm() {
+        arm.manual_auto_target_bps
+    } else {
+        u32::try_from(
+            arm.policy
+                .target_cycle_bps_for_tier(s.tier)
+                .unwrap_or(0)
+                .max(0),
+        )
+        .unwrap_or(u32::MAX)
+    };
     LiveMatrixPortfolio {
         arm: s.arm,
         tier: s.tier,
@@ -163,7 +182,8 @@ fn build_port(arm: &ArmRuntime, s: &ArmMetricsSnapshot) -> LiveMatrixPortfolio {
         vol_cap_vetoes: s.veto_breakdown.vol_cap,
         storm_shield_vetoes: s.veto_breakdown.storm_shield,
         dir_drift_vetoes: s.veto_breakdown.dir_drift,
-        target_bps: u32::try_from(tb.max(0)).unwrap_or(u32::MAX),
+        target_bps: tb,
+        cycles_completed: s.cycles_completed,
         cycle_flush: s.cycle_flush.clone(),
     }
 }
@@ -235,10 +255,14 @@ impl AblationRunner {
             lm.first_ts_ns.get_or_insert(ts);
             lm.next_flush_ns = Some(ts.saturating_add(lm.interval_ns));
         }
-        let fns = lm.first_ts_ns.unwrap_or(0);
+        let first_opt = self.first_recv_ns.or(lm.first_ts_ns);
+        let fns = first_opt.unwrap_or(0);
         lm.seq = lm.seq.saturating_add(1);
         let dt = ts.saturating_sub(fns).max(0) as f64;
         let eh = fin([0.0, dt / 3.6e12][usize::from(fns > 0)]);
+        let uptime_secs = compute_uptime_secs(first_opt, ts);
+        let total_open_positions: usize = ps.iter().map(|p| p.active_slots).sum();
+        let cycle_totals = compute_cycle_totals(ps.iter().map(|p| (p.arm, p.cycles_completed)));
         let ms = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
         let rid = self.vaults.as_ref().map(|v| v.run_id_str().into());
         let t_crit_ref = t_crit_holm(M_CUM_REF)
@@ -256,8 +280,13 @@ impl AblationRunner {
             ts_ns: ts,
             wall_ts_ms: i64::try_from(ms).unwrap_or(i64::MAX),
             elapsed_h: eh,
-            target_h: 168.0,
-            progress_pct: fin(((eh / 168.0) * 100.0).clamp(0.0, 100.0)),
+            target_h: 0.0,
+            progress_pct: 0.0,
+            uptime_secs,
+            unlimited_runtime: true,
+            global_drain_mode: self.global_drain_mode,
+            total_open_positions,
+            cycle_totals,
             events_processed: ev,
             global_max_abs_drift_e8: gd,
             portfolios: ps,

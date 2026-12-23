@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::application::{
     ablation_bg01_tracker::*, ablation_flight_recorder::FlightRecorder,
     ablation_hooks::ClosedTradeBundle, ablation_io::*, ablation_market_1m::*,
-    ablation_markout_queue::TradeMarkoutQueue, ablation_metrics::*, ablation_post_close::*,
+    ablation_markout_queue::TradeMarkoutQueue, ablation_metrics::*,
+    ablation_operator_ctrl::LatestStateMeta, ablation_post_close::*,
     ablation_shield_veto::ShieldVetoDedup, ablation_vault_types::*,
 };
 use crate::domain::arms::{universes::build_mask_for_list, ArmPolicy, SymbolMask};
@@ -38,9 +39,10 @@ pub struct AblationVaultHub {
     post_close: Option<PostCloseTracker>,
     bg01: Bg01Tracker,
     pub(super) market_1m: MarketBar1mTracker,
-    market_writer: BufWriter<File>,
+    pub(super) market_writer: BufWriter<File>,
     pub(super) flight_recorder: FlightRecorder,
     pub(super) shield_dedup: ShieldVetoDedup,
+    pub(super) latest_meta: LatestStateMeta,
 }
 
 const BAD_IDX: DomainError = DomainError::InvalidStatParam("vault_arm_idx");
@@ -96,6 +98,7 @@ impl AblationVaultHub {
             market_writer,
             flight_recorder: FlightRecorder::new(),
             shield_dedup: ShieldVetoDedup::new(),
+            latest_meta: LatestStateMeta::default(),
         })
     }
     #[must_use]
@@ -272,6 +275,7 @@ impl AblationVaultHub {
             rid,
             (seq, ts_ns),
             ed,
+            &self.latest_meta,
             (sn, &pulse.open_positions),
         )?;
         self.last_pulse_written = true;
@@ -312,7 +316,7 @@ impl AblationVaultHub {
         if !self.last_pulse_written {
             let (rd, rid) = (&self.root_dir, self.run_id_str().into());
             let ed = (sum.events_total, sum.global_max_abs_drift_e8);
-            write_latest_state(rd, rid, (0, eof_ns), ed, (sp, &[]))?;
+            write_latest_state(rd, rid, (0, eof_ns), ed, &self.latest_meta, (sp, &[]))?;
         }
         Ok(())
     }

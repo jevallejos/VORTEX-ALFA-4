@@ -96,7 +96,7 @@ macro_rules! define_target01_ref_arm {
                 target01_bps_for_tier(tier)
             }
             fn target_cycle_sweeps_vault(&self) -> bool {
-                false
+                true
             }
             fn max_entry_sigma_60s_bps(&self) -> Option<f64> {
                 None
@@ -118,7 +118,7 @@ macro_rules! define_target01_ref_arm {
 }
 
 define_target01_ref_arm!(
-    "V4.3-G M3_11 Target01 Base Ref: +0.10%/+0.07% net post-taker, 0% treasury sweep, Ref defenses + L2A.",
+    "V4.3-H M3_11 Target01 Base Ref: +0.10%/+0.07% net post-taker, 50% vault sweep (Carve-Out + NET_50_50), Ref defenses + L2A.",
     M3Target01Policy,
     M3_TARGET_01_POLICY,
     M3_TARGET_01_CFG,
@@ -129,7 +129,7 @@ define_target01_ref_arm!(
 );
 
 define_target01_ref_arm!(
-    "V4.3-G M5_HEAVY 17p Target01 Base Ref: +0.10%/+0.07% net post-taker, 0% treasury sweep, Ref defenses + L2A.",
+    "V4.3-H M5_HEAVY 17p Target01 Base Ref: +0.10%/+0.07% net post-taker, 50% vault sweep (Carve-Out + NET_50_50), Ref defenses + L2A.",
     M5HeavyTarget01Policy,
     M5_HEAVY_TARGET_01_POLICY,
     M5_HEAVY_TARGET_01_CFG,
@@ -140,7 +140,7 @@ define_target01_ref_arm!(
 );
 
 define_target01_ref_arm!(
-    "V4.3-G M4 18p Target01 Base Ref: +0.10%/+0.07% net post-taker, 0% treasury sweep, Ref defenses + L2A.",
+    "V4.3-H M4 18p Target01 Base Ref: +0.10%/+0.07% net post-taker, 50% vault sweep (Carve-Out + NET_50_50), Ref defenses + L2A.",
     M4Target01Policy,
     M4_TARGET_01_POLICY,
     M4_TARGET_01_CFG,

@@ -177,6 +177,8 @@ pub fn build_arm_snapshot(
         manual_reserve_e8: mr,
         manual_reserve_usd: manual_reserve_usd_f64(mr),
         manual_win_mod5: wm,
+        cycles_completed: 0,
+        target_bps: 0,
         cycle_flush: None,
     })
 }
@@ -189,6 +191,10 @@ pub(crate) fn build_arm_snap_cf(
     cf: Option<CycleFlushTelemetry>,
 ) -> Result<ArmMetricsSnapshot, DomainError> {
     let mut s = build_arm_snapshot(l, re, qs.0, qs.1, qs.2, bz.0, bz.1)?;
+    if let Some(c) = cf.as_ref() {
+        s.cycles_completed = c.cycles_completed;
+        s.target_bps = u32::try_from(c.target_bps.max(0)).unwrap_or(u32::MAX);
+    }
     s.cycle_flush = cf;
     Ok(s)
 }

@@ -6,8 +6,10 @@ from .ui_app_js import APP_JS, COMMON_JS
 from .ui_charts_js import CHARTS_JS
 from .ui_legacy_template import (
     _ARMS, _DEFAULT_TIERS, _audit_box, _head, _options, _sort_th,
-    _time_progress_bar, _trade_filter_controls, render_legacy_html,
+    _trade_filter_controls, render_legacy_html,
 )
+from .ui_operator_controls import OPERATOR_CTRL_JS, render_operator_bar_html
+from .ui_table_sort import TABLE_SORT_JS
 
 
 def render_dashboard_html() -> str:
@@ -64,7 +66,7 @@ def render_dashboard_html() -> str:
     <a class="btn btn-alt" href="/legacy">Vista Clasica /legacy</a>
   </div>
 </header>
-{_time_progress_bar()}{_audit_box()}
+{render_operator_bar_html()}{_audit_box()}
 <main id="mainContent">
   <div role="tablist" aria-label="Vistas del Observatorio Forense" class="tablist">
     <button type="button" role="tab" id="t-tab1" aria-selected="true" tabindex="0" data-tab="tab1">1. Centro de Mando (<span id="tab1ArmCnt">{n_arms}</span> Brazos)</button>
@@ -90,12 +92,12 @@ def render_dashboard_html() -> str:
         <span class="sub">Clic en una fila para seleccionar ese brazo</span>
       </div>
       <div tabindex="0" role="region" aria-label="Tabla comparativa de brazos por capital" class="table-wrap">
-        <table>
+        <table id="tblArms" data-sortable="1">
           <thead><tr>
             <th scope="col" class="l">Brazo</th><th scope="col" class="l">Variante</th><th scope="col">OpWallet ($)</th><th scope="col">VaultLocked ($)</th>
             <th scope="col">uPnL ($ / % Cap)</th><th scope="col">E_total_MTM ($ / %)</th><th scope="col">Neto Realizado ($)</th>
             <th scope="col" title="|uPnL| / Neto Realizado cuando uPnL &lt; 0">uPnL / Neto</th>
-            <th scope="col">Trades</th><th scope="col">WinRate</th><th scope="col">Liq</th>
+            <th scope="col">Trades</th><th scope="col">Ciclos</th><th scope="col">WinRate</th><th scope="col">Liq</th>
             <th scope="col">Slots (L/S)</th><th scope="col" title="Vetos VolCap sigma&gt;120">VolCap</th>
             <th scope="col" title="Vetos Fortress A2.4 StormShield">A2.4</th><th scope="col" title="Vetos EXP_05_DIR_DRIFT">DirDrift</th><th scope="col">Drift</th>
           </tr></thead>
@@ -109,7 +111,7 @@ def render_dashboard_html() -> str:
         <span class="sub">Estado de ciclo, G_c / G_min o Target (+1.0%/+3.0%), deuda de liquidacion, bebes spared, theta y limbo</span>
       </div>
       <div tabindex="0" role="region" aria-label="Telemetria en vivo de ciclos cycle-flush" class="table-wrap">
-        <table>
+        <table id="tblCycles" data-sortable="1">
           <thead><tr>
             <th scope="col" class="l">Brazo</th><th scope="col" class="l">Estado</th><th scope="col">Ciclo (h)</th>
             <th scope="col">G_c / G_min ($)</th><th scope="col">LiqDebt / Paid ($)</th><th scope="col">Rojas / Bebes Spared</th>
@@ -122,7 +124,16 @@ def render_dashboard_html() -> str:
     </div>
     <div class="card-sec">
       <div class="sec-head"><h2>Diferenciales Causales (<span id="t1DiffCnt">25</span> Pares V4.3)</h2><span class="sub">Efecto marginal sobre el capital seleccionado (orden M3 &rarr; M5 &rarr; M4)</span></div>
-      <div class="grid-4" id="diffCards"></div>
+      <div tabindex="0" role="region" aria-label="Diferenciales causales 25 pares" class="table-wrap">
+        <table id="tblDiffs" data-sortable="1">
+          <thead><tr>
+            <th scope="col" class="l">Par Causal</th><th scope="col" class="l">Tier</th>
+            <th scope="col">dE_MTM ($)</th><th scope="col">dNet ($)</th><th scope="col">dVault ($)</th>
+            <th scope="col">dFees ($)</th><th scope="col">dMAE95 (bp)</th><th scope="col">dWR %</th><th scope="col">dLiq</th>
+          </tr></thead>
+          <tbody id="diffsBody"></tbody>
+        </table>
+      </div>
     </div>
     <div class="card-sec">
       <div class="sec-head"><h2>Resumen Meta $100 &rarr; $150 (<span id="t1GoalCnt">{n_arms}</span> Brazos en Tier100)</h2><span class="sub">Clic en tarjeta para abrir Tab 5</span></div>
@@ -151,7 +162,7 @@ def render_dashboard_html() -> str:
         <span class="sub">Clic en fila para enfocar el grafico | % Cap = uPnL/W_op, % Precio = nocional, % ROI 5x = margen</span>
       </div>
       <div tabindex="0" role="region" aria-label="Posiciones abiertas del brazo y capital" class="table-wrap">
-        <table>
+        <table id="tblOpen" data-sortable="1">
           <thead><tr>
             <th scope="col" class="l">Par</th><th scope="col" class="l">Lado</th><th scope="col">Qty</th>
             <th scope="col">Entry</th><th scope="col">Mark</th><th scope="col">TP</th><th scope="col">Liq</th>
@@ -169,7 +180,7 @@ def render_dashboard_html() -> str:
 
   <section role="tabpanel" id="p-tab3" aria-labelledby="t-tab3" hidden>
     <div class="card-sec">
-      <div class="sec-head"><h2>Ciclos Cycle-Flush, TargetMtmAll, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V2 / TargetMtmAll (+0.10%/+0.07% Target01 sin tesoreria, +1.0% / +3.0%) / V3 Fortress / Manual Fondo 1/5 o Sinking Fund Ref (B_mid 1.75% / B_max 3.50%, 0.0175 / 0.035)</span></div>
+      <div class="sec-head"><h2>Ciclos Cycle-Flush, TargetMtmAll, Tesoreria Opcion A+ &amp; Poda Quirurgica</h2><span class="sub">Ciclos V2 / TargetMtmAll (+0.10%/+0.07% Target01 50% Vault NET_50_50, +1.0% / +3.0%) / V3 Fortress / Manual Stepper + Fondo 1/5 o Sinking Fund Ref</span></div>
       <div id="treasuryBox"></div>
     </div>
     <div class="card-sec">
@@ -179,7 +190,7 @@ def render_dashboard_html() -> str:
         </label>
       </div>
       <div tabindex="0" role="region" aria-label="Eventos de ciclo flush, tesoreria, poda, feeder y liquidacion" class="table-wrap">
-        <table>
+        <table id="tblEvents" data-sortable="1">
           <thead><tr>
             <th scope="col" class="l">Hora</th><th scope="col" class="l">Tipo</th><th scope="col" class="l">Par</th>
             <th scope="col" class="l">Detalle / Regla / Fase</th><th scope="col">Delta / Coste ($)</th><th scope="col" class="l">Post-Estado</th>
@@ -197,7 +208,7 @@ def render_dashboard_html() -> str:
         {tr_controls}
       </div>
       <div tabindex="0" role="region" aria-label="Tabla forense de trades cerrados" class="table-wrap">
-        <table>
+        <table id="tblTrades" data-server-sort="1">
           <thead><tr id="trHead">{tr_headers}</tr></thead>
           <tbody id="tradesBody"></tbody>
         </table>
@@ -212,7 +223,7 @@ def render_dashboard_html() -> str:
       <div class="sec-head"><h2>Capacidad FIFO entre Tiers Activos ($100 &rarr; $2,000)</h2><span class="sub">Fill Ratio %, Stub &lt;15% % y Avg TP bps</span></div>
       <div class="chart-box"><canvas id="fifoCanvas" class="chart sm" aria-label="Grafico de capacidad FIFO por tier"></canvas></div>
       <div tabindex="0" role="region" aria-label="Tabla de capacidad FIFO por tier" class="table-wrap short">
-        <table>
+        <table id="tblFifo" data-sortable="1">
           <thead><tr>
             <th scope="col" class="l">Tier</th><th scope="col">W_0</th><th scope="col">Trades</th>
             <th scope="col">Mean Fill %</th><th scope="col">Stub &lt;15% %</th><th scope="col">Avg TP bps</th><th scope="col">Neto ($)</th>
@@ -232,12 +243,32 @@ def render_dashboard_html() -> str:
     <div class="card-sec">
       <div class="sec-head"><h2>Auditoria Epistemica y Salud de Baules</h2><div id="auditMeta"></div></div>
       <div class="grid-3" id="epistemicSummary" style="margin-bottom:10px"></div>
-      <div class="grid-5" id="vaultsGrid"></div>
+      <div tabindex="0" role="region" aria-label="Salud de baules y escudos" class="table-wrap short" style="margin-bottom:10px">
+        <table id="tblVaults" data-sortable="1">
+          <thead><tr>
+            <th scope="col" class="l">Brazo</th><th scope="col" class="l">Estado</th><th scope="col">Drift E8</th>
+            <th scope="col">Trades</th><th scope="col">Events</th><th scope="col">QAbort</th>
+            <th scope="col">SlotVeto</th><th scope="col">A2.4</th><th scope="col">DirDrift</th>
+            <th scope="col">FlightBB</th><th scope="col">BG01</th><th scope="col">MB</th>
+          </tr></thead>
+          <tbody id="vaultsBody"></tbody>
+        </table>
+      </div>
+      <div class="sec-head" style="margin-top:8px"><h2>Salud de Mercado (24 Simbolos)</h2><span class="sub">Barras market_1m.jsonl ordenables</span></div>
+      <div tabindex="0" role="region" aria-label="Salud de mercado 24 simbolos" class="table-wrap short" style="margin-bottom:10px">
+        <table id="tblMarket" data-sortable="1">
+          <thead><tr>
+            <th scope="col" class="l">Simbolo</th><th scope="col">Barras</th><th scope="col">Mid ($)</th>
+            <th scope="col">SpreadMax (bp)</th><th scope="col">Sigma60s (bp)</th><th scope="col">Min L1 ($)</th><th scope="col">Ticks 1m</th>
+          </tr></thead>
+          <tbody id="marketBody"></tbody>
+        </table>
+      </div>
       <div class="card"><div class="lbl">Telemetria de Host y Servicios</div><div id="srvHealthBox"></div></div>
     </div>
   </section>
 </main>
-<script>{COMMON_JS}\n{CHARTS_JS}\n{APP_JS}\n</script>
+<script>{COMMON_JS}\n{OPERATOR_CTRL_JS}\n{TABLE_SORT_JS}\n{CHARTS_JS}\n{APP_JS}\n</script>
 </body>
 </html>
 """

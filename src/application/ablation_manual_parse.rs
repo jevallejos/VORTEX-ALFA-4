@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::application::ablation_manual_state::{ManualCmdDedupRing, MANUAL_POLL_INTERVAL_NS};
+use crate::application::ablation_operator_ctrl::MAX_MANUAL_TARGET_BPS;
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_types::CapitalTier;
 use crate::domain::types::Side;
@@ -46,6 +47,19 @@ pub(crate) enum ManualAction {
         trade_id: Option<u64>,
     },
     CycleFlush,
+    SetManualTarget {
+        target_bps: u32,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) enum ParsedOperatorCmd {
+    Manual(ParsedManualCmd),
+    GlobalDrain {
+        cmd_id: String,
+        dedup_key: u64,
+        enabled: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -96,6 +110,15 @@ impl RejectMeta {
             side: None,
             reason,
         }
+    }
+
+    pub fn dup(
+        cmd_id: String,
+        requested_arm: String,
+        tier: Option<String>,
+        action: String,
+    ) -> Self {
+        Self::for_tier(cmd_id, requested_arm, tier, action, "duplicate_cmd_id")
     }
 
     pub fn for_pos(
@@ -164,7 +187,7 @@ fn str_field(obj: &serde_json::Map<String, Value>, k: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedManualCmd, Box<RejectMeta>> {
+pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedOperatorCmd, Box<RejectMeta>> {
     let Some(obj) = val.as_object() else {
         return Err(Box::new(RejectMeta::malformed("json_not_object")));
     };
@@ -173,9 +196,26 @@ pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedManualCmd, Box<Re
     };
     let arm = str_field(obj, "arm").unwrap_or_else(|| "missing".into());
     let tier_s = str_field(obj, "tier");
-    let action_raw = str_field(obj, "action")
+    let action_raw = str_field(obj, "op")
+        .or_else(|| str_field(obj, "action"))
         .or_else(|| str_field(obj, "kind"))
         .unwrap_or_else(|| "unknown".into());
+    if matches!(action_raw.as_str(), "SetGlobalDrain" | "set_global_drain") {
+        let Some(enabled) = obj.get("enabled").and_then(Value::as_bool) else {
+            return Err(Box::new(RejectMeta::for_tier(
+                cmd_id,
+                "SYSTEM".into(),
+                None,
+                "SetGlobalDrain".into(),
+                "invalid_enabled_bool",
+            )));
+        };
+        return Ok(ParsedOperatorCmd::GlobalDrain {
+            cmd_id,
+            dedup_key,
+            enabled,
+        });
+    }
     let (symbol, side_raw) = (str_field(obj, "symbol"), str_field(obj, "side"));
     let mk = |reason| {
         Box::new(RejectMeta {
@@ -194,15 +234,34 @@ pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedManualCmd, Box<Re
     let Some(tier) = tier_s.as_deref().and_then(parse_tier_str) else {
         return Err(mk("invalid_tier"));
     };
+    if matches!(action_raw.as_str(), "SetManualTarget" | "set_target") {
+        let Some(raw_bps) = obj.get("target_bps").and_then(Value::as_u64) else {
+            return Err(mk("invalid_target_bps"));
+        };
+        let Ok(target_bps) = u32::try_from(raw_bps) else {
+            return Err(mk("target_bps_out_of_range"));
+        };
+        if target_bps > MAX_MANUAL_TARGET_BPS {
+            return Err(mk("target_bps_out_of_range"));
+        }
+        return Ok(ParsedOperatorCmd::Manual(ParsedManualCmd {
+            cmd_id,
+            dedup_key,
+            arm,
+            tier,
+            action_label: "SetManualTarget".into(),
+            action: ManualAction::SetManualTarget { target_bps },
+        }));
+    }
     if matches!(action_raw.as_str(), "ManualCycleFlush" | "close_cycle") {
-        return Ok(ParsedManualCmd {
+        return Ok(ParsedOperatorCmd::Manual(ParsedManualCmd {
             cmd_id,
             dedup_key,
             arm,
             tier,
             action_label: "ManualCycleFlush".into(),
             action: ManualAction::CycleFlush,
-        });
+        }));
     }
     if matches!(
         action_raw.as_str(),
@@ -215,7 +274,7 @@ pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedManualCmd, Box<Re
             return Err(mk("invalid_side"));
         };
         let trade_id = obj.get("trade_id").and_then(Value::as_u64);
-        return Ok(ParsedManualCmd {
+        return Ok(ParsedOperatorCmd::Manual(ParsedManualCmd {
             cmd_id,
             dedup_key,
             arm,
@@ -226,7 +285,7 @@ pub(crate) fn parse_command_value(val: &Value) -> Result<ParsedManualCmd, Box<Re
                 side,
                 trade_id,
             },
-        });
+        }));
     }
     Err(mk("invalid_action"))
 }

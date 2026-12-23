@@ -54,6 +54,7 @@ _IGNORED_EVENT_TYPES: frozenset[str] = frozenset(
         "shield_veto_signal",
         "funding_settlement",
         "feeder_status",
+        "global_drain_mode_changed",
     }
 )
 

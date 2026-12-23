@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .ui_app_js import COMMON_JS
 from .ui_arm_tooltips import ARM_TOOLTIP_CSS, ARM_TOOLTIP_JS
+from .ui_operator_controls import OPERATOR_CTRL_CSS, OPERATOR_CTRL_JS, render_operator_bar_html
 
 MATRIX_CSS: str = r"""
 :root {
@@ -75,24 +76,12 @@ a.btn:hover, button:hover { background: #243652; }
 .btn-manual:disabled { opacity: 0.45; cursor: not-allowed; }
 .b-dd { background: #422006; color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.45); }
 .b-univ { background: #1e293b; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
-.mx-prog {
-  background: #0b1324; border: 1px solid var(--bd); border-radius: 8px; padding: 5px 10px 7px;
-}
-.mx-prog-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11px; }
-.mx-prog-title { font-weight: 700; color: #cbd5e1; letter-spacing: 0.4px; }
-.mx-prog-txt { color: var(--txt); margin-left: auto; }
-.time-track {
-  position: relative; height: 8px; background: #111c33; border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 999px; margin: 14px 0 2px;
-}
-.time-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #0284c7, #34d399); transition: width 0.25s ease; }
-.time-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; background: rgba(226, 232, 240, 0.65); }
-.time-tick-lbl { position: absolute; top: -14px; transform: translateX(-50%); font-size: 9.5px; color: var(--mut); white-space: nowrap; }
-.time-tick-end .time-tick-lbl { transform: translateX(-100%); }
 .mx-grid-wrap {
   flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: auto;
   border: 1px solid var(--bd); border-radius: 8px; background: var(--surf);
 }
+.mx-grp-row th { background: #071021; border-top: 2px solid rgba(56, 189, 248, 0.45); border-bottom: 1px solid rgba(56, 189, 248, 0.25); padding: 4px 8px; text-align: left; }
+.mx-grp-bar { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 800; color: #7dd3fc; letter-spacing: 0.4px; }
 table.mx-table {
   width: 100%; height: auto; min-height: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed;
   font-variant-numeric: tabular-nums;
@@ -161,7 +150,7 @@ table.mx-table {
 .warn { color: var(--warn); }
 .info { color: var(--acc); }
 .mut { color: var(--mut); }
-@media (prefers-reduced-motion: reduce) { .time-fill, .mx-cell { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .mx-cell { transition: none; } }
 """
 
 MATRIX_JS: str = r"""
@@ -194,16 +183,21 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
   const isFort = Boolean(c.is_fortress || c.uses_storm_shield || meta.usesSS || meta.variant === "V3 Fortress");
   const isTgt = Boolean(c.is_target || meta.isTarget || Number(c.target_bps || 0) > 0);
   const isDd = Boolean(c.uses_dir_drift || meta.usesDD || dd > 0);
-  const vlHtml = c.vault_locked_usd > 0.0001
-    ? `<span class="mx-vl" title="VaultLocked">&#128274; ${fmtUsd(c.vault_locked_usd, false, 2)}</span>`
-    : "";
   const isMan = isManualArm(arm) || Boolean(c.is_manual);
+  const mrUsd = Number(c.manual_reserve_usd ?? 0);
+  const vlTotalF15 = Number(c.vault_locked_usd || 0) + mrUsd;
+  const vlHtml = isMan
+    ? `<span class="mx-vl-f15" title="VaultLocked (${fmtUsd(c.vault_locked_usd, false, 4)}) + F1/5 (${fmtUsd(mrUsd, false, 4)})">&#128274; ${fmtUsd(vlTotalF15, false, 4)}</span>`
+    : (c.vault_locked_usd > 0.0001
+      ? `<span class="mx-vl" title="VaultLocked">&#128274; ${fmtUsd(c.vault_locked_usd, false, 2)}</span>`
+      : "");
   let cycTxt = "Ref";
   let cycCls = "mut";
   if (isCycle || isMan) {
     if (c.liq_debt_usd > 0.0001) { cycTxt = `Debt:${fmtUsd(c.liq_debt_usd, false, 2)}`; cycCls = "neg"; }
     else if (isMan) {
-      cycTxt = c.cycles_completed > 0 ? `MANUAL #${c.cycles_completed}` : "MANUAL";
+      const tb = Number(c.target_bps || 0);
+      cycTxt = tb > 0 ? `AUTO ${fmtTargetBps(tb)} #${c.cycles_completed}` : (c.cycles_completed > 0 ? `MANUAL #${c.cycles_completed}` : "MANUAL");
       cycCls = "warn";
     } else if (isTgt) {
       const tb = Number(c.target_bps || 0);
@@ -214,8 +208,9 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
     else if (c.cycle_state === "LOCKED_24H") { cycTxt = "LOCK"; cycCls = "mut"; }
     else { cycTxt = c.cycle_state || "CYCLE"; cycCls = "info"; }
   }
+  const cycCellHtml = `<span class="mx-pair" title="Ciclos cerrados"><span class="mx-k">Cyc</span><span class="b-cyc-arm">${Number(c.cycles_completed || 0)}</span></span>`;
   const f15Html = isMan
-    ? `<span class="mx-pair" title="Fondo 1/5 asistido"><span class="mx-k">F1/5</span><span class="mx-v pos">${fmtUsd(c.manual_reserve_usd ?? 0, false, 2)} (${Number(c.manual_win_mod5 || 0)}/5)</span></span>`
+    ? `<span class="mx-f15" title="Fondo 1/5 asistido">F1/5 ${fmtUsd(mrUsd, false, 4)} (${Number(c.manual_win_mod5 || 0)}/5)</span>`
     : "";
   const a24Html = (isFort || ss > 0)
     ? `<span class="mx-pair mx-a24" title="A2.4 StormShield Vetoes"><span class="mx-k">A2.4</span><span class="mx-v ${ss > 0 ? "warn" : "mut"}">${ss}</span></span>`
@@ -235,7 +230,7 @@ function buildMatrixCellParts(arm, tier, c, isCycle) {
     + `<span class="mx-pair"><span class="mx-k">Slots</span><span class="mx-v">${c.active_slots} (${c.active_longs}/${c.active_shorts})</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Liq</span><span class="mx-v ${c.liquidations > 0 ? "mx-liq-bad" : ""}">${c.liquidations}</span></span>`
     + `<span class="mx-pair"><span class="mx-k">Est</span><span class="mx-v ${cycCls}">${esc(cycTxt)}</span></span>`
-    + `${f15Html}${a24Html}${ddHtml}`;
+    + `${cycCellHtml}${f15Html}${a24Html}${ddHtml}`;
   return { cls: `mx-cell${c.liquidations > 0 ? " mx-has-liq" : ""}`, bg: mxBg(pct), topHtml, footHtml };
 }
 function rebuildMatrixSkeleton(d, arms, tiers, sig) {
@@ -253,12 +248,15 @@ function rebuildMatrixSkeleton(d, arms, tiers, sig) {
   body.innerHTML = arms.map((arm, idx) => {
     const m = getArmMetaUi(d, arm);
     const sepCls = idx > 0 && m.fam !== prevFam ? ' class="mx-fam-sep"' : "";
+    const grpHtml = m.fam !== prevFam
+      ? `<tr class="mx-grp-row" data-group="${esc(m.fam)}"><th colspan="${tiers.length + 1}"><div class="mx-grp-bar"><span>GRUPO ${esc(m.fam)} &bull; ${esc(m.univ)}</span><span id="mxGrpCyc-${esc(m.fam)}" class="badge b-cyc">Ciclos ${esc(m.fam)}: 0</span></div></th></tr>`
+      : "";
     prevFam = m.fam;
     const vCls = badgeClassForVariant(m.variant);
     const isMan = isManualArm(arm) || m.variant === "MANUAL";
-    const rowHd = `<th scope="row" class="mx-row-hd mx-row-hd-hover" data-arm="${esc(arm)}" tabindex="0"><div class="mx-arm-top"><span class="mx-arm-code">${esc(m.code)}</span><span class="mx-arm-canon">/ ${esc(arm)}</span></div><div class="mx-arm-tags"><span class="badge mx-tag ${vCls}">${esc(m.variant)}</span><span class="badge mx-tag b-univ">${esc(m.fam)} &bull; ${esc(m.univ)}</span></div></th>`;
-    const cellsHtml = tiers.map((t) => `<td class="mx-cell" data-arm="${esc(arm)}" data-tier="${esc(t)}" tabindex="0" role="button" onclick="openDetail('${esc(arm)}','${esc(t)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail('${esc(arm)}','${esc(t)}');}"><div class="mx-cell-top"></div><div class="mx-foot"><span class="mx-foot-dyn"></span>${isMan ? `<button type="button" class="btn-manual" onclick="event.stopPropagation();manualCloseCycle('${esc(arm)}','${esc(t)}',event)">Cerrar Ciclo</button>` : ""}</div></td>`).join("");
-    return `<tr data-arm="${esc(arm)}"${sepCls}>${rowHd}${cellsHtml}</tr>`;
+    const rowHd = `<th scope="row" class="mx-row-hd mx-row-hd-hover" data-arm="${esc(arm)}" tabindex="0"><div class="mx-arm-top"><span class="mx-arm-code">${esc(m.code)}</span><span class="mx-arm-canon">/ ${esc(arm)}</span></div><div class="mx-arm-tags"><span class="badge mx-tag ${vCls}">${esc(m.variant)}</span><span class="badge mx-tag b-univ">${esc(m.fam)} &bull; ${esc(m.univ)}</span><span class="badge mx-tag b-cyc-arm" data-arm-cyc="${esc(arm)}">Cyc: 0</span></div></th>`;
+    const cellsHtml = tiers.map((t) => `<td class="mx-cell" data-arm="${esc(arm)}" data-tier="${esc(t)}" tabindex="0" role="button" onclick="openDetail('${esc(arm)}','${esc(t)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail('${esc(arm)}','${esc(t)}');}"><div class="mx-cell-top"></div><div class="mx-foot"><span class="mx-foot-dyn"></span>${isMan ? `${renderManualStepperHtml(t, 0)} <button type="button" class="btn-manual" onclick="event.stopPropagation();manualCloseCycle('${esc(arm)}','${esc(t)}',event)">Cerrar Ciclo</button>` : ""}</div></td>`).join("");
+    return `${grpHtml}<tr data-arm="${esc(arm)}"${sepCls}>${rowHd}${cellsHtml}</tr>`;
   }).join("");
   MX.cells = Object.create(null);
   body.querySelectorAll("td.mx-cell[data-arm][data-tier]").forEach((td) => {
@@ -281,12 +279,19 @@ function renderMatrix(d) {
   }
   const arms = getActiveArms(d);
   const tiers = getActiveTiers(d);
-  const el = Math.max(0, Number(d.elapsed_h || 0));
-  const tgt = Math.max(1, Number(d.target_h || 168));
-  const clkEl = byId("mxClock"), clkTxt = `${el.toFixed(2)}h / ${tgt.toFixed(0)}h`;
+  const clkEl = byId("mxClock"), clkTxt = fmtUptimeDhm(d.uptime_secs, d.elapsed_h);
   if (clkEl && clkEl.textContent !== clkTxt) clkEl.textContent = clkTxt;
   const sig = arms.join(",") + "|" + tiers.join(",");
   if (MX.sig !== sig) rebuildMatrixSkeleton(d, arms, tiers, sig);
+  const cycT = computeCycleTotalsUi(d);
+  Object.entries(cycT.by_group || {}).forEach(([gk, gv]) => {
+    const gel = byId(`mxGrpCyc-${gk}`);
+    if (gel) gel.textContent = `Ciclos ${gk}: ${gv || 0}`;
+  });
+  arms.forEach((arm) => {
+    const ael = document.querySelector(`[data-arm-cyc="${arm}"]`);
+    if (ael) ael.textContent = `Cyc: ${(cycT.by_arm && cycT.by_arm[arm]) || 0}`;
+  });
   const portByKey = {}, hmCellByKey = {};
   (d.portfolios || []).forEach((p) => { portByKey[`${p.arm}|${p.tier}`] = p; });
   (d.heatmap || []).forEach((row) => {
@@ -301,6 +306,7 @@ function renderMatrix(d) {
       const raw = portByKey[`${arm}|${t}`] || hmCellByKey[`${arm}|${t}`] || { arm, tier: t, w0_usd: TIER_W0[t] || 100 };
       const c = normPort(raw);
       const parts = buildMatrixCellParts(arm, t, c, isCyc || Boolean(c.cycle_variant));
+      if (isManualArm(arm) || Boolean(c.is_manual)) syncManualStepper(t, c.target_bps);
       if (slot.cls !== parts.cls) { slot.td.className = parts.cls; slot.cls = parts.cls; }
       if (slot.bg !== parts.bg) { slot.td.style.background = parts.bg; slot.bg = parts.bg; }
       if (slot.topHtml !== parts.topHtml) { slot.top.innerHTML = parts.topHtml; slot.topHtml = parts.topHtml; }
@@ -351,6 +357,7 @@ function initMatrix() {
     if (!document.hidden && MX.auto) refreshMatrix();
   });
   if (typeof initArmTooltips === "function") initArmTooltips();
+  if (typeof initOperatorControls === "function") initOperatorControls();
   refreshMatrix();
   setInterval(() => { if (MX.auto && !document.hidden) refreshMatrix(); }, 1000);
 }
@@ -360,28 +367,18 @@ initMatrix();
 
 def render_matrix_html() -> str:
     """Return standalone fullscreen 100vw x 100vh command matrix HTML for GET /matrix."""
-    ticks = (
-        ("14.29%", "", "24h", "24h: Desbloqueo ciclos CycleV2 / V3 Fortress (10%)"),
-        ("29.17%", "", "49h", "49h: Techo 35% alcanzado (CycleV2 / V3 Fortress)"),
-        ("42.86%", "", "72h", "72h: Corte OOS intermedio 72 h"),
-        ("100%", " time-tick-end", "168h", "168h: Cierre automatico EOF"),
-    )
-    tick_html = "".join(
-        f'<span class="time-tick{cls}" style="left:{left}" title="{tip}"><span class="time-tick-lbl">{lbl}</span></span>'
-        for left, cls, lbl, tip in ticks
-    )
     return (
         '<!doctype html>\n<html lang="es">\n<head>\n'
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta name="color-scheme" content="dark">\n'
         '<title>Matriz de Mando 14x4 // VORTEX-ALFA-4.3</title>\n'
-        f'<style>{MATRIX_CSS}\n{ARM_TOOLTIP_CSS}</style>\n</head>\n<body>\n'
+        f'<style>{MATRIX_CSS}\n{OPERATOR_CTRL_CSS}\n{ARM_TOOLTIP_CSS}</style>\n</head>\n<body>\n'
         '<div class="mx-shell">\n'
         '  <header class="mx-top">\n'
         '    <div class="mx-brand">\n'
         '      <h1>Matriz de Mando <span id="mxDim">14&times;4</span></h1>\n'
-        '      <span id="mxClock" class="mx-clock">0.00h / 168h</span>\n'
+        '      <span id="mxClock" class="mx-clock">0d 00h 00m</span>\n'
         '      <span id="stBadge" class="badge b-warn">WAITING</span>\n'
         '      <span id="driftBadge" class="badge b-ok">DRIFT_E8: 0</span>\n'
         '      <span id="srcBadge" class="badge b-univ">60s Vault</span>\n'
@@ -397,17 +394,7 @@ def render_matrix_html() -> str:
         '      <a class="btn btn-alt" href="/legacy">/legacy</a>\n'
         '    </div>\n'
         '  </header>\n'
-        '  <section class="mx-prog" aria-label="Avance piloto 168h">\n'
-        '    <div class="mx-prog-hd">\n'
-        '      <span class="mx-prog-title">AVANCE PILOTO 168H &bull; VORTEX-ALFA-4.3 &bull; M3 &rarr; M5 &rarr; M4</span>\n'
-        '      <span id="timeMilestone" class="badge b-warn">LOCKED_24H</span>\n'
-        '      <span id="timeBarTxt" class="mx-prog-txt">0.00h / 168.0h (0.00%) | Pulsos: 0</span>\n'
-        '    </div>\n'
-        '    <div id="timeBarTrack" class="time-track" role="progressbar" aria-valuemin="0" aria-valuemax="168" aria-valuenow="0">\n'
-        '      <div id="timeBarFill" class="time-fill" style="width:0%"></div>\n'
-        f'      {tick_html}\n'
-        '    </div>\n'
-        '  </section>\n'
+        f'  {render_operator_bar_html()}'
         '  <main class="mx-grid-wrap" aria-label="Matriz de mando fullscreen">\n'
         '    <table class="mx-table">\n'
         '      <thead><tr id="mxHead"><th scope="col" class="mx-th-arm">Brazo / Familia</th></tr></thead>\n'
@@ -416,6 +403,6 @@ def render_matrix_html() -> str:
         '  </main>\n'
         '  <div id="mxArmTip" class="mx-tip" role="tooltip" hidden></div>\n'
         '</div>\n'
-        f'<script>{COMMON_JS}\n{ARM_TOOLTIP_JS}\n{MATRIX_JS}\n</script>\n'
+        f'<script>{COMMON_JS}\n{OPERATOR_CTRL_JS}\n{ARM_TOOLTIP_JS}\n{MATRIX_JS}\n</script>\n'
         '</body>\n</html>\n'
     )

@@ -1604,7 +1604,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--max-secs",
         type=float,
         default=0.0,
-        help="Stop after N seconds (0 or omitted runs until signal/EOF).",
+        help="Stop after N seconds (0 = continuous unlimited mode until SIGINT/SIGTERM).",
     )
     parser.add_argument(
         "--rtt-probe",
@@ -1633,7 +1633,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Disable emitting periodic/reconnect feeder_status NDJSON events on stdout.",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not math.isfinite(args.max_secs) or args.max_secs < 0.0:
+        parser.error("--max-secs must be finite and >= 0 (0 = continuous)")
+    return args
 
 
 def main() -> int:

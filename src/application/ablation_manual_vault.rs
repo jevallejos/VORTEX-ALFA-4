@@ -7,6 +7,7 @@ use crate::application::ablation_ledger::PortfolioLedger;
 use crate::application::ablation_manual_reserve::{ManualAckEvent, ManualRejectEvent};
 use crate::application::ablation_manual_state::{ManualCommandAckRecord, MANUAL_COOLDOWN_NS};
 use crate::application::ablation_metrics::{AblationPulse, RingQuantileBuffer};
+use crate::application::ablation_operator_ctrl::LatestStateMeta;
 use crate::application::ablation_pruning::PruningTracker;
 use crate::application::ablation_telemetry::LedgerClose;
 use crate::application::ablation_vault::AblationVaultHub;
@@ -17,6 +18,35 @@ use crate::domain::signals::ablation_types::{ArmId, CapitalTier};
 use crate::domain::types::Side;
 
 impl AblationVaultHub {
+    pub(crate) fn set_latest_meta(&mut self, meta: LatestStateMeta) {
+        self.latest_meta = meta;
+    }
+
+    pub fn on_global_drain_mode_changed(
+        &mut self,
+        ts_ns: i64,
+        cmd_id: String,
+        enabled: bool,
+        total_open_positions: usize,
+        pending_entries_cancelled: usize,
+    ) -> Result<(), DomainError> {
+        if let Some(first_arm) = self.arm_vaults.first().map(|v| v.arm_id) {
+            let ev = VaultEventRecord::GlobalDrainModeChanged {
+                ts_ns,
+                arm: first_arm,
+                cmd_id,
+                enabled,
+                total_open_positions,
+                pending_entries_cancelled,
+            };
+            self.log_ev(0, ts_ns, &ev, "global_drain")?;
+        }
+        for v in &mut self.arm_vaults {
+            flush_writers(&mut v.writers)?;
+        }
+        Ok(())
+    }
+
     pub fn on_manual_command_ack(
         &mut self,
         ai: usize,
@@ -53,7 +83,7 @@ impl AblationVaultHub {
             flush_writers(&mut v.writers)?;
         }
         let rid = self.run_id_str().to_owned();
-        write_pulse_state(&self.root_dir, rid, pulse_seq, pulse)
+        write_pulse_state(&self.root_dir, rid, pulse_seq, pulse, &self.latest_meta)
     }
 }
 
@@ -62,6 +92,7 @@ fn write_pulse_state(
     rid: String,
     pulse_seq: u64,
     pulse: &AblationPulse,
+    meta: &LatestStateMeta,
 ) -> Result<(), DomainError> {
     let dr = pulse
         .snapshots
@@ -72,6 +103,7 @@ fn write_pulse_state(
         rid,
         (pulse_seq, pulse.ts_ns),
         (pulse.events_processed, dr),
+        meta,
         (&pulse.snapshots, &pulse.open_positions),
     )
 }

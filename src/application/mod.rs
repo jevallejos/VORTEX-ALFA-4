@@ -22,6 +22,7 @@ pub mod ablation_market_1m_types;
 pub mod ablation_markout_queue;
 pub mod ablation_metrics;
 pub mod ablation_metrics_diffs;
+pub mod ablation_operator_ctrl;
 pub mod ablation_policy;
 pub mod ablation_policy_ops;
 pub mod ablation_post_close;

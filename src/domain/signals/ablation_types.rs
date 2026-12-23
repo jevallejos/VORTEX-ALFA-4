@@ -320,6 +320,10 @@ pub struct ArmMetricsSnapshot {
     pub manual_reserve_usd: f64,
     #[serde(default)]
     pub manual_win_mod5: u8,
+    #[serde(default)]
+    pub cycles_completed: u64,
+    #[serde(default)]
+    pub target_bps: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle_flush: Option<CycleFlushTelemetry>,
 }

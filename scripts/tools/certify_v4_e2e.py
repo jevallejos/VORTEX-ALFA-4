@@ -476,7 +476,7 @@ def _run_cert_a_target_and_exp05_e2e(bin_path: Path, syms_24: list[str]) -> dict
             elif p["arm"] in ("M3Target01", "M5HeavyTarget01", "M4Target01"):
                 assert cf is not None and cf["variant"] == "TargetMtmAll"
                 assert int(cf["cycles_completed"]) == 1, f"{p['arm']}/{p['tier']}: expected 1 Target01 flush, got {cf}"
-                assert int(p["active_slots"]) == 0 and int(cf["vault_locked_e8"]) == 0, f"{p['arm']}/{p['tier']}: Target01 VaultLocked must be 0"
+                assert int(p["active_slots"]) == 0 and int(cf["vault_locked_e8"]) > 0, f"{p['arm']}/{p['tier']}: Target01 must sweep NET_50_50 to VaultLocked"
                 assert int(p["wallet_e8"]) > 0
                 t01_flushes += 1
             elif p["arm"] == "M4Manual":

@@ -873,29 +873,23 @@ class TestV4WebObservatory(unittest.TestCase):
                     for rx in _LEGACY_V40_REGEXES:
                         self.assertIsNone(rx.search(html), msg=f"purged V4.0 token {rx.pattern} found in {route}")
                     for req_tok in (
-                        'id="timeMilestone"',
-                        'id="timeBarTxt"',
-                        'id="timeBarTrack"',
-                        'id="timeBarFill"',
-                        'role="progressbar"',
-                        "AVANCE PILOTO 168H",
+                        'id="uptimeDhm"',
+                        'id="uptimeLivePill"',
+                        'id="cycGlobalBadge"',
+                        'id="btnDrainMode"',
+                        'id="drainBanner"',
+                        "MODE-DRAIN: OFF",
+                        "UPTIME CONTINUO",
                         "VORTEX-ALFA-4.3 | M_cum=342 | t_crit=4.1793",
-                        "CycleV2 / V3 Fortress",
                         "upnlVsNetInfo",
-                        "14.29%",
-                        "29.17%",
-                        "42.86%",
-                        "100%",
-                        ">24h<",
-                        ">49h<",
-                        ">72h<",
-                        ">168h<",
                     ):
                         self.assertIn(req_tok, html, msg=f"missing {req_tok} in {route}")
+                    for removed_168h in ('id="timeBarTrack"', "AVANCE PILOTO 168H", 'id="timeMilestone"'):
+                        self.assertNotIn(removed_168h, html, msg=f"168h bar {removed_168h} should be removed in {route}")
                     self.assertGreater(
-                        html.index('id="timeBarTrack"'),
+                        html.index('id="btnDrainMode"'),
                         html.index("</header>"),
-                        msg=f"168h bar must appear below </header> in {route}",
+                        msg=f"operator bar must appear below </header> in {route}",
                     )
                     # M3 -> M5 -> M4 order in ARMS_ORDER across all pages
                     m3r_pos = html.index('"M3Ref"')

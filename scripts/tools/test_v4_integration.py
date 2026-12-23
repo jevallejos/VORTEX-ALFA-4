@@ -610,6 +610,17 @@ class TestV4Integration(unittest.TestCase):
         ):
             self.assertIn(req, svc_168)
 
+        self.assertIn('Environment=VORTEX_MAX_SECS=0', svc_168)
+        self.assertIn('MAX_SECS="${VORTEX_MAX_SECS:-0}"', contents["run_v4_168h.sh"])
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import live_feeder_bybit as lfb  # noqa: E402
+        self.assertEqual(lfb.parse_args([]).max_secs, 0.0)
+        self.assertEqual(lfb.parse_args(["--max-secs", "0"]).max_secs, 0.0)
+        self.assertEqual(lfb.parse_args(["--max-secs", "60"]).max_secs, 60.0)
+        with self.assertRaises(SystemExit):
+            lfb.parse_args(["--max-secs", "-1"])
+        with self.assertRaises(SystemExit):
+            lfb.parse_args(["--max-secs", "nan"])
         svc_web = contents["vortex-alfa4-web.service"]
         for req in (
             "/matrix 14x4",

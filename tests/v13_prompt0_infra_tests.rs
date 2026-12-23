@@ -1082,7 +1082,8 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 | VaultEventRecord::ShieldVetoSignal(_)
                 | VaultEventRecord::PostTpFirstHit60s(_)
                 | VaultEventRecord::ManualCommandAck(_)
-                | VaultEventRecord::ManualCommandRejected(_) => {}
+                | VaultEventRecord::ManualCommandRejected(_)
+                | VaultEventRecord::GlobalDrainModeChanged { .. } => {}
             }
         }
         check(
@@ -2016,12 +2017,12 @@ fn dormant_v13_hooks_unit_and_integration() -> TestResult {
         } else if is_t01 {
             check(
                 !pol.uses_treasury_option_a_plus()
-                    && !pol.target_cycle_sweeps_vault()
+                    && pol.target_cycle_sweeps_vault()
                     && pol.uses_emergency_pruning_2a_2b()
                     && pol.cycle_flush_variant().is_none()
                     && pol.target_cycle_bps_for_tier(CapitalTier::tier100()) == Some(10)
                     && pol.max_entry_sigma_60s_bps().is_none(),
-                "Target01 arms use pure Ref base (L2A ON, VolCap OFF, OptA+ OFF, sweep=false)",
+                "Target01 arms use pure Ref base (L2A ON, VolCap OFF, OptA+ OFF, sweep=true NET_50_50)",
             )?;
         } else {
             check(

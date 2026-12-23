@@ -11,7 +11,7 @@ from typing import Any
 
 from . import (
     ARM_META, CLASSIFICATION, E8, E8_F, M_CUM_V4, TARGET_BPS_BY_ARM,
-    T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS, norm_tier_or_empty,
+    T_CRIT_V4, V4_ARMS, V4_DEFAULT_TIERS, V4_TIERS, compute_cycle_totals, norm_tier_or_empty,
 )
 from .vault_history import (
     arm_badge_any, is_fortress_any, is_manual_any, is_target01_any, is_target_any,
@@ -113,14 +113,21 @@ def _normalize_matrix_payload(raw: dict[str, Any], *, live_source: str, live_seq
     ]
     ts_ns, wall_ms = _i(raw.get("ts_ns")), (_i(raw["wall_ts_ms"]) if raw.get("wall_ts_ms") is not None else None)
     utc_now = str(raw.get("utc_now") or datetime.fromtimestamp(wall_ms / 1000.0 if wall_ms else (ts_ns / 1e9 if ts_ns > 0 else time.time()), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
-    pseq, tgt_h, el_h = _i(raw.get("pulse_seq")), _f(raw.get("target_h"), 168.0) or 168.0, round(_f(raw.get("elapsed_h")), 2)
-    prog = round(_f(raw["progress_pct"]), 1) if raw.get("progress_pct") is not None else round(min(100.0, (el_h / tgt_h) * 100.0), 1)
+    pseq, tgt_h, el_h = _i(raw.get("pulse_seq")), _f(raw.get("target_h"), 0.0), round(_f(raw.get("elapsed_h")), 2)
+    prog = round(_f(raw["progress_pct"]), 1) if raw.get("progress_pct") is not None else 0.0
+    uptime_secs = _i(raw.get("uptime_secs"), int(max(0.0, round(_f(raw.get("elapsed_h")) * 3600.0))))
+    unlimited_rt = bool(raw.get("unlimited_runtime", True))
+    drain_on = bool(raw.get("global_drain_mode", False))
+    total_open = _i(raw.get("total_open_positions"), sum(p["active_slots"] for p in ports))
+    cycle_totals = compute_cycle_totals(ports, raw.get("cycle_totals"))
     m_cum, t_crit = _i(raw.get("m_cum") or raw.get("m_cum_ref"), M_CUM_V4), _f(raw.get("t_crit") or raw.get("t_crit_ref"), T_CRIT_V4)
     return {
         "live_source": live_source, "live_seq": live_seq, "live_age_ms": live_age_ms, "manual_enabled": bool(manual_enabled), "status": str(raw.get("status") or ("PULSE" if live_source == "ram_1hz" else "WAITING")),
         "run_id": str(raw.get("run_id") or "-"), "classification": str(raw.get("classification") or CLASSIFICATION), "m_cum": m_cum, "m_cum_ref": _i(raw.get("m_cum_ref"), m_cum),
         "t_crit": t_crit, "t_crit_ref": _f(raw.get("t_crit_ref"), t_crit), "utc_now": utc_now, "pulse_seq": pseq, "pulses": _i(raw.get("pulses"), pseq) if raw.get("pulses") is not None else pseq,
-        "ts_ns": ts_ns, "wall_ts_ms": wall_ms, "elapsed_h": el_h, "target_h": tgt_h, "progress_pct": prog, "events_processed": _i(raw.get("events_processed")),
+        "ts_ns": ts_ns, "wall_ts_ms": wall_ms, "elapsed_h": el_h, "target_h": tgt_h, "progress_pct": prog,
+        "uptime_secs": uptime_secs, "unlimited_runtime": unlimited_rt, "global_drain_mode": drain_on,
+        "total_open_positions": total_open, "cycle_totals": cycle_totals, "events_processed": _i(raw.get("events_processed")),
         "global_max_abs_drift_e8": max([_i(raw.get("global_max_abs_drift_e8"))] + [abs(p["max_abs_drift_e8"]) for p in ports]), "active_arms": active_arms, "active_tiers": active_tiers,
         "matrix_dims": {"arms": len(active_arms), "tiers": len(active_tiers), "portfolios": len(active_arms) * len(active_tiers)}, "arms_meta": arms_meta,
         "tiers_meta": [{"tier": t, "label": _TIER_MAP[t][0], "w0_usd": float(_TIER_MAP[t][1]), "w0_e8": _TIER_MAP[t][1] * E8} for t in active_tiers], "portfolios": ports,

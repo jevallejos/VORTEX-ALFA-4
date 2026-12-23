@@ -57,6 +57,8 @@ class _ArmVaultCache:
         self.flight_bb_total = self.flight_bb_fast500 = self.flight_bb_near10 = self.flight_bb_liq = 0
         self.shield_storm_count = self.shield_vol_cap_count = self.shield_dir_drift_count = 0
         self.last_dir_drift_6h_bps: float | None = None
+        self.last_drain_ts_ns: int = 0
+        self.last_drain_enabled: bool = False
         self.mid_e8_present_total = self.mid_e8_slots_total = 0
 
     def _note_ts(self, ts_ns: int) -> None:
@@ -91,6 +93,8 @@ class _ArmVaultCache:
         self.flight_bb_total = self.flight_bb_fast500 = self.flight_bb_near10 = self.flight_bb_liq = 0
         self.shield_storm_count = self.shield_vol_cap_count = self.shield_dir_drift_count = 0
         self.last_dir_drift_6h_bps = None
+        self.last_drain_ts_ns = 0
+        self.last_drain_enabled = False
 
     def _reset_regime(self) -> None:
         self.latest_regime = None
@@ -122,11 +126,17 @@ class _ArmVaultCache:
 
     def ingest_event(self, row: dict[str, Any]) -> None:
         et = str(row.get("event_type") or "")
-        tier = "" if et == "feeder_status" else norm_tier_or_empty(row.get("tier"))
+        tier = "" if et in ("feeder_status", "global_drain_mode_changed") else norm_tier_or_empty(row.get("tier"))
         ts_ns = _i(row.get("ts_ns"))
         self.events_total += 1
         self._note_ts(ts_ns)
         self.event_counts[(sys.intern(tier), sys.intern(et))] += 1
+
+        if et == "global_drain_mode_changed":
+            if ts_ns >= self.last_drain_ts_ns:
+                self.last_drain_ts_ns = ts_ns
+                self.last_drain_enabled = bool(row.get("enabled", False))
+            return
 
         if et == "flight_blackbox_60s":
             self.flight_bb_total += 1

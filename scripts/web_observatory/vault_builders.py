@@ -233,10 +233,15 @@ def build_audit_text(d: dict[str, Any]) -> str:
         f"{k}={v.get('state', 'unknown')}({v.get('mem_mib', 0.0)}MiB)"
         for k, v in (h.get("services") or {}).items()
     )
+    u_mins = max(0, _i(d.get("uptime_secs")) // 60)
+    u_d, u_rem = divmod(u_mins, 1440)
+    u_h, u_m = divmod(u_rem, 60)
+    cyc_g = _i((d.get("cycle_totals") or {}).get("global"))
+    drain_s = "ON" if d.get("global_drain_mode") else "OFF"
     lines = [
         f"=== VORTEX-ALFA-4.3 FORENSIC AUDIT ({d['classification']}) ===",
         f"UTC: {d['utc_now']} | MODE: {d['mode']} | STATUS: {d['status']} | RUN: {d['run_id']}",
-        f"PROGRESO: {d['elapsed_h']:.2f}h / {d['target_h']:.0f}h ({d['progress_pct']:.1f}%) | PULSES: {d['pulses']} | EVENTS: {d['events_processed']:,} | DRIFT_E8: {d['global_max_abs_drift_e8']} | M_cum={d['m_cum_ref']} | t_crit={d['t_crit_ref']}",
+        f"UPTIME: {u_d}d {u_h:02d}h {u_m:02d}m (CONTINUO) | DRAIN_MODE: {drain_s} (open={_i(d.get('total_open_positions'))}) | CYCLES_GLOBAL: {cyc_g} | PULSES: {d['pulses']} | EVENTS: {d['events_processed']:,} | DRIFT_E8: {d['global_max_abs_drift_e8']} | M_cum={d['m_cum_ref']} | t_crit={d['t_crit_ref']}",
         f"HOST_RAM: {h['host_ram_avail_mb']:.0f}/{h['host_ram_total_mb']:.0f}MB | DISK_FREE: {h['disk_free_gb']}/{h['disk_total_gb']}GB ({h['disk_used_pct']}% used) | SERVICES: {svcs_txt}",
         f"FEEDER: status={fh['last_status'] or '-'} last_utc={fh['last_utc']} reconnects={fh['reconnects_count']} events={fh['events_count']} | POST_CLOSE: {pc['completed']}/{pc['total']} p8_up={pc['hit_p8_up']} ({pc['hit_p8_up_pct']}%) avgMFE={pc['avg_post_mfe_bps']:+.2f}bp | MID_E8 ({mc.get('source', '-')}): {mc['present']}/{mc['total']} ({mc['coverage_pct']}%)",
         f"V43_TELEMETRY: L5_BV01={l5_p}/{l5_t} | rss_kib(eng={eng_r},feed={feed_r}) | BG01_1T={_i(bg.get('total'))} (+B={_i(bg.get('plus_b', bg.get('plus20')))}/-A={_i(bg.get('minus_a', bg.get('minus10')))}/to={_i(bg.get('timeout'))}) | flight_bb(fast500={_i(fbb.get('fast_dd_500bp'))},near10={_i(fbb.get('near_liq_10pct'))},liq={_i(fbb.get('isolated_liquidation'))})",
@@ -251,7 +256,7 @@ def build_audit_text(d: dict[str, Any]) -> str:
     lines += ["", f"=== [2/4] MATRIZ {len(d['portfolios'])} PORTAFOLIOS ({n_a} BRAZOS x {n_t} TIERS) ==="]
     lines += [
         f"{p['short']:5s} {p['tier']:10s} | Op=${p['op_wallet_usd']:9.4f} VL=${p['vault_locked_usd']:8.4f} E_MTM=${p['e_total_mtm_usd']:9.4f} ({p['mtm_pct']:+6.2f}%) | uPnL={p['upnl_usd']:+8.4f} ({p['upnl_pct_cap']:+5.2f}%Cap) | Net={p['net_usd']:+8.4f} | {p['cycle_state']:12s} Cyc={p['cycles_completed']} Tgt={p['target_bps']}bp Gc=${p['cycle_op_gain_usd']:+7.2f} Debt=${p['liq_debt_usd']:6.2f}/Paid=${p['debt_paid_usd']:6.2f} Spared={p['babies_spared']} r={p['ratio_pct']:.2f}%/th={p['theta_pct']:.2f}% VolCap={p['vol_cap_vetoes']} StormShield={p['storm_shield_vetoes']} DirDrift={p['dir_drift_vetoes']} T={p['trades_closed']} {p['wins']}/{p['losses']} L={p['liquidations_count']} D={p['max_abs_drift_e8']}"
-        + (f" F1/5=${p.get('manual_reserve_usd', 0.0):.2f}({p.get('manual_win_mod5', 0)}/5)" if p.get("is_manual") or p.get("arm") == "M4Manual" else "")
+        + (f" F1/5=${p.get('manual_reserve_usd', 0.0):.4f}({p.get('manual_win_mod5', 0)}/5)" if p.get("is_manual") or p.get("arm") == "M4Manual" else "")
         for p in d["portfolios"]
     ]
     lines += ["", "=== [3/4] DIFERENCIALES CAUSALES V4.3 ==="]

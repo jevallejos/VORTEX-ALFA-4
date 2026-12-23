@@ -48,7 +48,9 @@ def _seed_14x4_f15_vault(vdir: Path) -> None:
         for tier in V4_DEFAULT_TIERS:
             w0 = _TIER_USD[tier] * E8
             is_t01 = arm in TARGET01_ARMS
-            vl = 0 if (is_t01 or arm == "M4Manual") else (15 * E8 if not is_ref else 5 * E8)
+            vl = 15 * E8 if not is_ref else 5 * E8
+            if arm == "M4Manual":
+                vl = 0
             mr = 250_000_000 if (arm == "M4Manual" and tier == "Tier200") else 0
             wm5 = 4 if (arm == "M4Manual" and tier == "Tier200") else 0
             op = w0 + 50_000_000 - mr
@@ -159,14 +161,16 @@ class TestV4Target01AndReserve(unittest.TestCase):
                 tracemalloc.stop()
             self.assertLess(peak, 25 * 1024 * 1024)
             self.assertEqual((st["m_cum_ref"], len(st["portfolios"]), len(st["differentials"])), (342, 56, 100))
-            self.assertIn("F1/5=$2.50(4/5)", aud_txt)
+            self.assertIn("F1/5=$2.5000(4/5)", aud_txt)
             for p in st["portfolios"]:
                 self.assertEqual(
                     p["e_total_mtm_e8"],
                     p["op_wallet_e8"] + p["upnl_e8"] + p["vault_locked_e8"] + p["manual_reserve_e8"],
                 )
                 if p["arm"] in TARGET01_ARMS:
-                    self.assertEqual((p["vault_locked_e8"], p["manual_reserve_e8"], p["is_target01"]), (0, 0, True))
+                    self.assertTrue(p["is_target01"])
+                    self.assertGreater(p["vault_locked_e8"], 0)
+                    self.assertEqual(p["manual_reserve_e8"], 0)
                     self.assertEqual(p["target_bps"], 10 if p["tier"] in ("Tier100", "Tier200") else 7)
 
             kcache = KlinesCache(vault_dir=vdir, store=store, offline=True)
@@ -180,7 +184,7 @@ class TestV4Target01AndReserve(unittest.TestCase):
                 self.assertEqual((opens[("AAVEUSDT", "Tier200")]["reserve_covered"], opens[("AAVEUSDT", "Tier200")]["close_cost_taker_e8"]), (True, 120_000_000))
                 self.assertEqual((opens[("AVAXUSDT", "Tier1000")]["reserve_covered"], opens[("AVAXUSDT", "Tier1000")]["close_cost_taker_e8"]), (True, 0))
                 mx_html = render_matrix_html()
-                for tok in ("position: sticky", "height: auto; min-height: 100%", ".b-t01", ".b-cov", ".btn-manual:disabled", "+0.10", "F1/5"):
+                for tok in ("position: sticky", "height: auto; min-height: 100%", ".b-t01", ".b-f15", ".btn-manual:disabled", "+0.10", "F1/5"):
                     self.assertIn(tok, mx_html)
                 evs = json.loads(_get(f"{base}/api/vault/M4Manual/events?tier=Tier200"))["items"]
                 self.assertTrue(any(e.get("reserve_reimbursed_e8") == 100_000_000 for e in evs))
@@ -197,8 +201,8 @@ const u = normPos({arm:"M4Manual",tier:"Tier200",symbol:"SOLUSDT",side:"Long",qt
 const c = normPos({arm:"M4Manual",tier:"Tier200",symbol:"AAVEUSDT",side:"Long",qty:1,entry_px:100,mark_px:98.8,tp_px:0,liq_px:80,dist_liq_pct:18,upnl_usd:-1.2,close_cost_taker_usd:1.2,reserve_covered:true,reserve_shortfall_usd:0,age_secs:30},200,mr);
 const g = normPos({arm:"M4Manual",tier:"Tier1000",symbol:"AVAXUSDT",side:"Long",qty:1,entry_px:100,mark_px:101,tp_px:0,liq_px:80,dist_liq_pct:21,upnl_usd:1,close_cost_taker_usd:0,reserve_covered:true,reserve_shortfall_usd:0,age_secs:30},1000,0);
 const html = renderOpenRows([u, c, g], "", "", false);
-if (!html.includes('disabled title="Falta $1.50 en F1/5">Cerrar (Falta $1.50)</button>')) throw new Error("uncovered button not disabled: " + html);
-if (!html.includes('<span class="badge b-cov">CUBIERTO F1/5</span> <button type="button" class="btn-manual" onclick="manualClosePos(\'M4Manual\',\'Tier200\',\'AAVEUSDT\',\'Long\',event,1.2000,2.5000)">Cerrar</button>')) throw new Error("covered button mismatch: " + html);
+if (!html.includes('disabled title="Falta $1.5000 en F1/5">Cerrar (Falta $1.5000)</button>')) throw new Error("uncovered button not disabled: " + html);
+if (!html.includes('<span class="badge b-f15">CUBIERTO F1/5</span> <button type="button" class="btn-manual" onclick="manualClosePos(\'M4Manual\',\'Tier200\',\'AAVEUSDT\',\'Long\',event,1.2000,2.5000)">Cerrar</button>')) throw new Error("covered button mismatch: " + html);
 if (!html.includes('onclick="manualClosePos(\'M4Manual\',\'Tier1000\',\'AVAXUSDT\',\'Long\',event,0,0.0000)">Cerrar</button>')) throw new Error("green 0-reserve button mismatch: " + html);
 let confirmed = ""; global.window = { confirm: (m) => { confirmed = m; return false; } };
 manualClosePos("M4Manual","Tier200","AAVEUSDT","Long",null,1.2,2.5);

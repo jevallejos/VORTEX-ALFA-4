@@ -11,7 +11,7 @@ usage() {
     cat <<'EOF'
 Usage: install_v4_tokio.sh [OPTIONS]
 
-Idempotent VORTEX-ALFA-4.3 168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual deployment installer for sniper-tokio-4 (24 Symbols, 14 Arms, 4 Tiers, 56 Portfolios, 14 Vaults + market_1m.jsonl, CycleV2+TargetV3/V4+Target01+M4Manual unified, single-shot disabled).
+Idempotent VORTEX-ALFA-4.3 CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual deployment installer for sniper-tokio-4 (24 Symbols, 14 Arms, 4 Tiers, 56 Portfolios, 14 Vaults + market_1m.jsonl, CycleV2+TargetV3/V4+Target01+M4Manual unified, VORTEX_MAX_SECS=0 continuous mode, single-shot disabled).
 
 Options:
   --dry-run             Run read-only checks and print commands without mutating or calling sudo
@@ -286,9 +286,11 @@ cat <<EOF
 VORTEX-ALFA-4.3 (168h CycleV2, TargetV3/V4, Target01, Fortress V3 & M4Manual, 24 Symbols, 14 Arms x 4 Tiers = 56 Portfolios, 14 Vaults + market_1m.jsonl) — Operator Runbook
 ========================================================================
 
-1. MANUAL LAUNCH (SINGLE-SHOT 168h RULE — DO NOT RUN 'systemctl enable'!):
-   Keeping vortex-alfa4-168h.service disabled prevents auto-restart
-   after the 168h single-shot completes or across host reboots.
+1. MANUAL LAUNCH (DISABLED SERVICE / CONTINUOUS VORTEX_MAX_SECS=0 RULE — DO NOT RUN 'systemctl enable'!):
+   Keeping vortex-alfa4-168h.service disabled prevents auto-restart across
+   host reboots; VORTEX_MAX_SECS=0 runs continuously without a 7-day cutoff.
+   Before stopping, activate global MODE-DRAIN in the observatory web UI to
+   freeze new entries while letting open positions close naturally.
    vortex-alfa4-tg.service runs Tier200 Telegram sin resumen (--tiers Tier200 --tp-tier Tier200 --heartbeat-secs 0, alerting M3CycleV2,M3TargetV3,M5HeavyCycleV2,M5HeavyTargetV3,M4FortressV3,M4TargetV3,M4TargetV4,M4Manual).
 
    sudo systemctl start vortex-alfa4-168h.service

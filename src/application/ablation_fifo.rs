@@ -190,7 +190,22 @@ impl FifoDualClockEngine {
         rw cancel_entries_for_symbol(s: &str, r: i64, e: i64) -> usize { self.cancel_int(s, true, false, r, e) },
         rw cancel_exits_for_symbol(s: &str, r: i64, e: i64) -> usize { self.cancel_int(s, false, false, r, e) },
         rw cancel_all_for_symbol(s: &str, ent: bool, r: i64, e: i64) -> usize { self.cancel_int(s, ent, true, r, e) },
+        rw purge_pending_entries() -> usize { self.purge_entries_sync() },
     );
+    fn purge_entries_sync(&mut self) -> usize {
+        let mut n = self
+            .resting
+            .values()
+            .filter(|o| o.intent == OrderIntent::Entry)
+            .count();
+        self.resting.retain(|_, o| o.intent != OrderIntent::Entry);
+        self.in_flight.retain(|c| {
+            let ent = matches!(&c.action, Place(r) if r.intent == OrderIntent::Entry);
+            n += usize::from(ent);
+            !ent
+        });
+        n
+    }
     fn has_act(&self, sym: &str, ent: bool) -> bool {
         self.resting
             .values()

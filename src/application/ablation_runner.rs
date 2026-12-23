@@ -28,8 +28,10 @@ pub struct AblationRunner {
     rtt_ms: f64,
     pulse_ns: i64,
     next_pulse_ns: Option<i64>,
+    pub(super) first_recv_ns: Option<i64>,
     pub(super) last_recv_ns: i64,
     last_bybit_clk: Option<Ts>,
+    pub(super) global_drain_mode: bool,
     pub(super) events_total: u64,
     counts: [u64; 5],
     pub(super) specs: SpecMap,
@@ -78,8 +80,8 @@ impl AblationRunner {
                 arms.push(ArmRuntime::new(p, t, rtt));
             }
         }
-        let (next_pulse_ns, last_recv_ns, last_bybit_clk, events_total, pulse_seq) =
-            (None, 0, None, 0, 0);
+        let (next_pulse_ns, first_recv_ns, last_recv_ns, last_bybit_clk, events_total, pulse_seq) =
+            (None, None, 0, None, 0, 0);
         let (counts, specs, spec_reg, books, bin_spread_bps) = (
             [0; 5],
             BTreeMap::new(),
@@ -94,8 +96,10 @@ impl AblationRunner {
                 .unwrap_or(i64::MAX)
                 .saturating_mul(1_000_000_000),
             next_pulse_ns,
+            first_recv_ns,
             last_recv_ns,
             last_bybit_clk,
+            global_drain_mode: false,
             events_total,
             counts,
             specs,
@@ -186,6 +190,9 @@ impl AblationRunner {
         }
         self.events_total += 1;
         let r = ev.recv_ns();
+        if r > 0 {
+            self.first_recv_ns.get_or_insert(r);
+        }
         self.last_recv_ns = self.last_recv_ns.max(r);
         if let Some(v) = self.vaults.as_mut() {
             v.observe_event_ts(r);
@@ -219,15 +226,17 @@ impl AblationRunner {
         let dir_drift = si_opt.map_or(DirDriftDecision::ALLOW_ALL, |si| {
             self.dir_drift.current_decision(si)
         });
-        let (a, s, bs) = (&mut self.arms, &self.specs, &self.bin_spread_bps);
-        dispatch_entry_signal(
-            a,
-            (sig_opt, si_opt),
-            (s, bs),
-            (r, ex),
-            self.vaults.as_mut(),
-            (self.tiers.len().max(1), storm_on, medians, dir_drift),
-        )?;
+        if !self.global_drain_mode {
+            let (a, s, bs) = (&mut self.arms, &self.specs, &self.bin_spread_bps);
+            dispatch_entry_signal(
+                a,
+                (sig_opt, si_opt),
+                (s, bs),
+                (r, ex),
+                self.vaults.as_mut(),
+                (self.tiers.len().max(1), storm_on, medians, dir_drift),
+            )?;
+        }
         self.step_manual_and_live_matrix(r, ex, on_trade)?;
         if self.pulse_ns > 0 && r > 0 {
             let tgt = *self
@@ -255,24 +264,20 @@ impl AblationRunner {
         let tr = collect_treasury_snaps(&self.arms);
         let snaps_15m = if self.vaults.is_some() && self.pulse_seq.is_multiple_of(15) {
             Some(build_open_snaps_15m(
-                &self.arms,
+                a,
                 &self.policies,
-                &self.books,
+                b,
                 self.pulse_seq,
                 r,
             )?)
         } else {
             None
         };
+        let meta = self.latest_state_meta(r, &p.snapshots);
         if let Some(v) = self.vaults.as_mut() {
-            v.on_pulse(
-                self.pulse_seq,
-                &p,
-                &self.sig_eng,
-                &self.bin_spread_bps,
-                &tr,
-                snaps_15m.as_deref(),
-            )?;
+            v.set_latest_meta(meta);
+            let env = (&self.sig_eng, &self.bin_spread_bps);
+            v.on_pulse(self.pulse_seq, &p, env.0, env.1, &tr, snaps_15m.as_deref())?;
         }
         self.flush_live_matrix_now(r, "PULSE")?;
         Ok(p)
@@ -321,7 +326,9 @@ impl AblationRunner {
         let summary = build_ablation_summary(self.rtt_ms, M_CUM_REF, c, g_drift, portfolios);
         self.flush_live_matrix_eof(&summary)?;
         let tr_snaps = collect_treasury_snaps(&self.arms);
-        if let Some(v) = self.vaults.take() {
+        let meta = self.latest_state_meta(self.last_recv_ns, &summary.portfolios);
+        if let Some(mut v) = self.vaults.take() {
+            v.set_latest_meta(meta);
             v.finish(&summary, self.last_recv_ns, &tr_snaps)?;
         }
         Ok(summary)
