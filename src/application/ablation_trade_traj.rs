@@ -1,7 +1,9 @@
+use std::mem::size_of;
+
 use serde::{Deserialize, Serialize};
 
 use crate::application::ablation_telemetry::OpenPosition;
-use crate::domain::signals::ablation_types::InstrumentSpecE8;
+use crate::domain::signals::ablation_types::{InstrumentSpecE8, NEAR_LIQ_10PCT_MAE_BPS};
 use crate::domain::types::{Side, SCALE_E8};
 
 pub const BIT_HAS_NON_STUB: u8 = 1 << 0;
@@ -9,12 +11,14 @@ pub const BIT_HAS_30M_SNAP: u8 = 1 << 1;
 pub const BIT_HAS_BE_TOUCH: u8 = 1 << 2;
 pub const BIT_NEAR_LIQ_10PCT: u8 = 1 << 3;
 pub const BIT_FAST_DD_500BP: u8 = 1 << 4;
+pub const BIT_IN_BE_NEAR_MISS: u8 = 1 << 5;
 pub const THIRTY_MIN_NS: i64 = 1_800_000_000_000;
+pub const EIGHT_HOURS_NS: i64 = 28_800_000_000_000;
 pub const LADDER_SEC_UNSET: u32 = u32::MAX;
 pub const LADDER_REC_UNSET: i32 = i32::MIN;
 pub const MAE_STEP_200_BPS: f64 = 200.0;
 pub const MAE_STEP_500_BPS: f64 = 500.0;
-pub const MAE_STEP_945_BPS: f64 = crate::domain::signals::ablation_types::NEAR_LIQ_10PCT_MAE_BPS;
+pub const MAE_STEP_945_BPS: f64 = NEAR_LIQ_10PCT_MAE_BPS;
 pub const MAE_STEP_1500_BPS: f64 = 1500.0;
 
 const fn default_sec_unset() -> u32 {
@@ -24,7 +28,7 @@ const fn default_rec_unset() -> i32 {
     LADDER_REC_UNSET
 }
 
-/// Fixed-size zero-allocation intra-trade trajectory state (64 B `Copy`).
+/// Fixed-size zero-allocation intra-trade trajectory state (`72 B Copy`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TradeTrajectory5 {
@@ -48,10 +52,16 @@ pub struct TradeTrajectory5 {
     pub best_upnl_after_200bp_bps: i32,
     #[serde(skip, default)]
     max_mae_f32_bits: u32,
+    #[serde(default = "default_rec_unset")]
+    pub best_upnl_after_max_mae_bps: i32,
+    #[serde(default = "default_rec_unset")]
+    pub best_bbo_after_8h_bps: i32,
     pub open_slots_same_side_at_entry: u16,
+    #[serde(default)]
+    pub be_near_miss_cnt: u16,
     pub flags: u8,
 }
-const _: () = assert!(std::mem::size_of::<TradeTrajectory5>() <= 64);
+const _: () = assert!(size_of::<TradeTrajectory5>() == 72 && size_of::<TradeTrajectory5>() <= 72);
 
 impl Default for TradeTrajectory5 {
     fn default() -> Self {
@@ -84,19 +94,22 @@ pub const fn ceil_div_i128(num: i128, den: i128) -> i128 {
 }
 
 const fn flag_opt<T: Copy>(flags: u8, bit: u8, val: T) -> Option<T> {
-    if (flags & bit) != 0 {
-        Some(val)
-    } else {
-        None
+    [None, Some(val)][((flags & bit) != 0) as usize]
+}
+const fn opt_sec(val: u32) -> Option<u32> {
+    [Some(val), None][(val == LADDER_SEC_UNSET) as usize]
+}
+const fn opt_rec(val: i32) -> Option<i32> {
+    [Some(val), None][(val == LADDER_REC_UNSET) as usize]
+}
+fn upd_rec(cur: &mut i32, val: i32) {
+    if *cur == LADDER_REC_UNSET || val > *cur {
+        *cur = val;
     }
 }
-
-const fn opt_sec(val: u32) -> Option<u32> {
-    if val == LADDER_SEC_UNSET {
-        None
-    } else {
-        Some(val)
-    }
+fn clamp_bps(diff: i128, epx: i128) -> i32 {
+    let raw = diff.saturating_mul(10_000) / epx;
+    raw.clamp(i128::from(i32::MIN + 1), i128::from(i32::MAX)) as i32
 }
 
 impl TradeTrajectory5 {
@@ -115,7 +128,10 @@ impl TradeTrajectory5 {
             age_at_max_mae_s: LADDER_SEC_UNSET,
             best_upnl_after_200bp_bps: LADDER_REC_UNSET,
             max_mae_f32_bits: 0,
+            best_upnl_after_max_mae_bps: LADDER_REC_UNSET,
+            best_bbo_after_8h_bps: LADDER_REC_UNSET,
             open_slots_same_side_at_entry: 0,
+            be_near_miss_cnt: 0,
             flags: 0,
         }
     }
@@ -125,12 +141,9 @@ impl TradeTrajectory5 {
     }
 
     pub fn on_entry_fill(&mut self, ts: i64, filled_e8: i128, target_e8: i128) {
-        if (self.flags & BIT_HAS_NON_STUB) == 0
-            && target_e8 > 0
-            && filled_e8.saturating_mul(100) >= target_e8.saturating_mul(15)
-        {
-            self.reached_non_stub_ts_ns = ts;
-            self.flags |= BIT_HAS_NON_STUB;
+        let hit = target_e8 > 0 && filled_e8.saturating_mul(100) >= target_e8.saturating_mul(15);
+        if (self.flags & BIT_HAS_NON_STUB) == 0 && hit {
+            (self.reached_non_stub_ts_ns, self.flags) = (ts, self.flags | BIT_HAS_NON_STUB);
         }
     }
 
@@ -144,27 +157,21 @@ impl TradeTrajectory5 {
             return;
         }
         let mae = (-ret_f64).max(0.0);
-        let ret_i32 = (diff.saturating_mul(10_000) / i128::from(epx))
-            .clamp(i128::from(i32::MIN + 1), i128::from(i32::MAX)) as i32;
-        let was_crossed_200 = self.sec_to_mae_200_bp != LADDER_SEC_UNSET;
-        let was_crossed_500 = self.sec_to_mae_500_bp != LADDER_SEC_UNSET;
-        for (crossed, cur) in [
-            (was_crossed_200, &mut self.best_upnl_after_200bp_bps),
-            (was_crossed_500, &mut self.best_recovery_after_500bp_bps),
-        ] {
-            if crossed && (*cur == LADDER_REC_UNSET || ret_i32 > *cur) {
-                *cur = ret_i32;
-            }
+        let ret_i32 = clamp_bps(diff, i128::from(epx));
+        if self.sec_to_mae_200_bp != LADDER_SEC_UNSET {
+            upd_rec(&mut self.best_upnl_after_200bp_bps, ret_i32);
         }
-        let sec = ts
-            .saturating_sub(ets)
-            .max(0)
-            .div_euclid(1_000_000_000)
+        if self.sec_to_mae_500_bp != LADDER_SEC_UNSET {
+            upd_rec(&mut self.best_recovery_after_500bp_bps, ret_i32);
+        }
+        let sec = (ts.saturating_sub(ets).max(0) / 1_000_000_000)
             .min(i64::from(LADDER_SEC_UNSET - 1)) as u32;
         let mae_f32 = mae as f32;
         if mae_f32.is_finite() && mae_f32 > 0.0 && mae_f32 > f32::from_bits(self.max_mae_f32_bits) {
-            self.max_mae_f32_bits = mae_f32.to_bits();
-            self.age_at_max_mae_s = sec;
+            (self.max_mae_f32_bits, self.age_at_max_mae_s) = (mae_f32.to_bits(), sec);
+            self.best_upnl_after_max_mae_bps = LADDER_REC_UNSET;
+        } else if self.age_at_max_mae_s != LADDER_SEC_UNSET {
+            upd_rec(&mut self.best_upnl_after_max_mae_bps, ret_i32);
         }
         for (slot, thresh) in [
             (&mut self.sec_to_mae_200_bp, MAE_STEP_200_BPS),
@@ -199,20 +206,26 @@ impl TradeTrajectory5 {
             (self.fr_at_30m_bps, self.upnl_at_30m_bps) = (fr, upnl);
             self.flags |= BIT_HAS_30M_SNAP;
         }
-        if (self.flags & BIT_HAS_BE_TOUCH) == 0
-            && i.mae_abs_bps.is_finite()
-            && i.mae_abs_bps >= 50.0
-        {
+        let be_ok = i.mae_abs_bps.is_finite() && i.mae_abs_bps >= 50.0;
+        if (self.flags & BIT_HAS_BE_TOUCH) == 0 && be_ok {
             let gross_mtm = diff.saturating_mul(i128::from(i.qty_e8)) / SCALE_E8;
             let not_now = InstrumentSpecE8::notional_e8(i.mark_px_e8, i.qty_e8);
             let exit_fee = ceil_div_i128(not_now.saturating_mul(2), 10_000);
             let net = gross_mtm
                 .saturating_sub(i.open_fee_e8)
-                .saturating_sub(exit_fee)
-                .saturating_sub(i.open_fund_e8);
-            if net >= 0 {
-                self.first_be_touch_ts_ns = i.ts_ns;
-                self.flags |= BIT_HAS_BE_TOUCH;
+                .saturating_sub(exit_fee);
+            if net.saturating_sub(i.open_fund_e8) >= 0 {
+                (self.first_be_touch_ts_ns, self.flags) = (i.ts_ns, self.flags | BIT_HAS_BE_TOUCH);
+            }
+        }
+        if age >= EIGHT_HOURS_NS {
+            let bbo_bps = clamp_bps(diff, epx);
+            upd_rec(&mut self.best_bbo_after_8h_bps, bbo_bps);
+            if (-10..0).contains(&bbo_bps) && (self.flags & BIT_IN_BE_NEAR_MISS) == 0 {
+                self.be_near_miss_cnt = self.be_near_miss_cnt.saturating_add(1);
+                self.flags |= BIT_IN_BE_NEAR_MISS;
+            } else if bbo_bps <= -15 || bbo_bps >= 0 {
+                self.flags &= !BIT_IN_BE_NEAR_MISS;
             }
         }
     }
@@ -255,11 +268,7 @@ impl TradeTrajectory5 {
     }
     #[must_use]
     pub const fn best_recovery_after_500bp_bps(&self) -> Option<i32> {
-        if self.best_recovery_after_500bp_bps == LADDER_REC_UNSET {
-            None
-        } else {
-            Some(self.best_recovery_after_500bp_bps)
-        }
+        opt_rec(self.best_recovery_after_500bp_bps)
     }
     #[must_use]
     pub const fn age_at_max_mae_s(&self) -> Option<u32> {
@@ -267,11 +276,19 @@ impl TradeTrajectory5 {
     }
     #[must_use]
     pub const fn best_upnl_after_200bp_bps(&self) -> Option<i32> {
-        if self.best_upnl_after_200bp_bps == LADDER_REC_UNSET {
-            None
-        } else {
-            Some(self.best_upnl_after_200bp_bps)
-        }
+        opt_rec(self.best_upnl_after_200bp_bps)
+    }
+    #[must_use]
+    pub const fn best_upnl_after_max_mae_bps(&self) -> Option<i32> {
+        opt_rec(self.best_upnl_after_max_mae_bps)
+    }
+    #[must_use]
+    pub const fn best_bbo_after_8h_bps(&self) -> Option<i32> {
+        opt_rec(self.best_bbo_after_8h_bps)
+    }
+    #[must_use]
+    pub const fn be_near_miss_cnt(&self) -> u16 {
+        self.be_near_miss_cnt
     }
     #[must_use]
     pub const fn near_liq_10pct_fired(&self) -> bool {
@@ -300,7 +317,7 @@ pub fn update_pos_traj_on_book(p: &mut OpenPosition, tgt: i128, bbo: Option<(i64
         return;
     };
     let m = p.sprt.mae_bps;
-    let inp = TrajTickInput {
+    p.traj.on_book_tick(&TrajTickInput {
         ts_ns: ts,
         entry_ts_ns: p.entry_ts_ns,
         side: p.side,
@@ -312,8 +329,7 @@ pub fn update_pos_traj_on_book(p: &mut OpenPosition, tgt: i128, bbo: Option<(i64
         open_fee_e8: p.entry_fees_e8,
         open_fund_e8: p.funding_cost_e8,
         mae_abs_bps: [0.0, (-m).max(0.0)][usize::from(m.is_finite())],
-    };
-    p.traj.on_book_tick(&inp);
+    });
 }
 
 pub fn update_pos_traj_on_mark(p: &mut OpenPosition, mark_px_e8: i64, ts_ns: i64) {

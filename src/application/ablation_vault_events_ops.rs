@@ -128,6 +128,10 @@ impl VaultEventRecord {
             target_bps: ev.target_bps,
             cycle_start_w_op_e8: ev.cycle_start_w_op_e8,
             realizable_equity_e8: ev.realizable_equity_e8,
+            open_count_at_flush: ev.open_count_at_flush,
+            green_count_at_flush: ev.green_count_at_flush,
+            taker_fee_paid_at_flush_e8: ev.taker_fee_paid_at_flush_e8,
+            flush_gross_e8: ev.flush_gross_e8,
         }
     }
 

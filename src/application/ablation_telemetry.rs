@@ -9,6 +9,10 @@ use crate::domain::signals::ablation_exits::SprtTracker;
 use crate::domain::signals::ablation_types::*;
 use crate::domain::types::{Side, BPS_PER_UNIT};
 
+pub(crate) const fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpenPosition {
     pub symbol: String,
@@ -114,6 +118,12 @@ pub struct ClosedTradeRecord {
     pub age_at_max_mae_s: Option<u32>,
     #[serde(default)]
     pub best_upnl_after_200bp_bps: Option<i32>,
+    #[serde(default)]
+    pub best_upnl_after_max_mae_bps: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub best_bbo_after_8h_bps: Option<i32>,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub be_near_miss_cnt: u16,
     #[serde(flatten, default)]
     pub exit_snap: ExitMicroSnap,
     #[serde(flatten, default)]
@@ -271,6 +281,9 @@ pub fn build_ledger_close(
             vetoes_caused_while_open: p.vetoes_caused_while_open,
             age_at_max_mae_s: p.traj.age_at_max_mae_s(),
             best_upnl_after_200bp_bps: p.traj.best_upnl_after_200bp_bps(),
+            best_upnl_after_max_mae_bps: p.traj.best_upnl_after_max_mae_bps(),
+            best_bbo_after_8h_bps: p.traj.best_bbo_after_8h_bps(),
+            be_near_miss_cnt: p.traj.be_near_miss_cnt(),
             exit_snap: ExitMicroSnap::default(),
             tp_diag,
             exit_queue_wait_ms: 0,

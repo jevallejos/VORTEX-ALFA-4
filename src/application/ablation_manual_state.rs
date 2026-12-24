@@ -1,14 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-use crate::application::ablation_hooks::bbo_px;
 use crate::application::ablation_ledger::{PortfolioLedger, Res};
 use crate::application::ablation_ledger_ops::BookMap;
 pub(crate) use crate::application::ablation_manual_vault::collect_fifo_symbols;
-use crate::application::ablation_target_cycle::TargetCycleController;
-use crate::application::ablation_telemetry::LedgerClose;
-use crate::application::ablation_v43_sensors::{
-    capture_exit_micro_snap, resolve_exit_queue_wait_ms,
+use crate::application::ablation_target_cycle::{
+    close_flush_leg, FlushCloseAccum, TargetCycleController,
 };
+use crate::application::ablation_telemetry::LedgerClose;
 use crate::domain::arms::SymbolMask;
 use crate::domain::cycle_flush::{
     ratio_bps_ceil, ratio_pct_f64, CycleFlushEvent, CycleFlushTelemetry, CycleFlushVariant,
@@ -203,24 +201,14 @@ impl ManualCycleController {
         self.ensure_started(ts_ns);
         let st = &mut self.state;
         let w_base = st.w0_e8.max(st.cycle_start_w_op_e8);
-        let (e_real, _, _) = TargetCycleController::compute_realizable_equity_e8(ledger, books)?;
+        let (e_real, w_before, _) =
+            TargetCycleController::compute_realizable_equity_e8(ledger, books)?;
         let syms: Vec<String> = ledger.positions.keys().cloned().collect();
-        let mut closed_cnt = 0usize;
+        let mut acc = FlushCloseAccum::default();
         for sym in &syms {
-            let Some((q, px)) = ledger
-                .positions
-                .get(sym)
-                .map(|p| (p.qty_e8, bbo_px(books, p)))
-            else {
-                continue;
-            };
-            let rsn = ExitReason::ManualCycleFlush;
-            if let Some(mut rec) = ledger.apply_exit_fill(sym, px, q, true, ts_ns, rsn)? {
-                let sym_st = sig_eng.symbol_state(sym);
-                rec.record.exit_snap = capture_exit_micro_snap(sym_st, rec.record.side, ts_ns);
-                rec.record.exit_queue_wait_ms = resolve_exit_queue_wait_ms(rsn, true, 0);
+            let leg = (ts_ns, ExitReason::ManualCycleFlush);
+            if let Some(rec) = close_flush_leg(&mut acc, sym, ledger, books, sig_eng, leg)? {
                 on_closed(ledger, rec)?;
-                closed_cnt += 1;
             }
         }
         if !ledger.positions.is_empty() || ledger.compute_unrealized_mtm_e8(books)? != 0 {
@@ -248,8 +236,8 @@ impl ManualCycleController {
             cycle_num: st.cycles_completed,
             cycle_elapsed_secs: elapsed_secs,
             g_cycle_e8: e_real.saturating_sub(w_base),
-            cycle_op_gain_e8: net_gain,
-            actual_red_cost_e8: 0,
+            cycle_op_gain_e8: w_before.saturating_sub(w_base),
+            actual_red_cost_e8: acc.actual_red_cost_e8,
             net_post_e8: net_post,
             liq_debt_e8: st.liq_debt_e8,
             debt_paid_e8: debt_paid,
@@ -257,15 +245,19 @@ impl ManualCycleController {
             capital_retained_e8: net_post.saturating_sub(swept),
             op_wallet_after_e8: w_sweep,
             vault_locked_after_e8: ledger.vault_locked_e8(),
-            reds_closed: closed_cnt,
+            reds_closed: acc.red_cnt,
             babies_spared: 0,
-            taker_fills: closed_cnt as u64,
+            taker_fills: acc.open_cnt as u64,
             theta_pct: 0.0,
             ratio_pct: 0.0,
             drift_e8: ledger.drift_e8()?,
             target_bps: 0,
             cycle_start_w_op_e8: w_base,
             realizable_equity_e8: e_real,
+            open_count_at_flush: acc.open_cnt,
+            green_count_at_flush: acc.green_cnt,
+            taker_fee_paid_at_flush_e8: acc.taker_fee_e8,
+            flush_gross_e8: acc.flush_gross_e8,
         };
         Ok((ev, syms))
     }

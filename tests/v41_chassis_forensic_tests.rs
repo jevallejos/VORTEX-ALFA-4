@@ -560,6 +560,9 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
             vetoes_caused_while_open: 0,
             age_at_max_mae_s: None,
             best_upnl_after_200bp_bps: None,
+            best_upnl_after_max_mae_bps: None,
+            best_bbo_after_8h_bps: None,
+            be_near_miss_cnt: 0,
             exit_snap: Default::default(),
             tp_diag: Default::default(),
             exit_queue_wait_ms: 0,
@@ -574,6 +577,7 @@ fn test_post_close_tick_by_tick_barriers_exact_order() -> TestResult {
         vault_locked_e8: 0,
         compound_e8: 0,
         effective_clip_e8: CapitalTier::tier2000().target_clip_e8(),
+        open_trade_id: 0,
     };
     hub.on_trade_closed(0, Some(0), &bundle, None)?;
     let ref_px = bundle.record.markout_ref_px_e8();
@@ -964,13 +968,13 @@ fn test_last_exit_px_eliminates_vwap_partial_exit_artifact() -> TestResult {
 fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult {
     let dir = TempDirGuard::new("v41_echo_zero")?;
     let micro = CapitalTier::from_usd(64);
-    let tier500 = CapitalTier::from_usd(500);
+    let tier100 = CapitalTier::tier100();
     let mut run =
-        AblationRunner::with_policies_and_tiers(50.0, 0, vec![&M3_POLICY], &[micro, tier500]);
+        AblationRunner::with_policies_and_tiers(50.0, 0, vec![&M3_POLICY], &[micro, tier100]);
     run.enable_vaults(&dir.0)?;
 
-    // Register BTCUSDT, SOLUSDT (min_notional=$5 -> both tiers), and 6 symbols with min_notional=$150
-    // (Tier64 max notional=$105 skips them; Tier500 clip=$164.06 enters them).
+    // Register BTCUSDT, SOLUSDT (min_notional=$5 -> both tiers), and 6 symbols with min_notional=$25
+    // (Tier64 clip=$21.00 < $25 skips them; Tier100 clip=$32.81 >= $25 enters them).
     run.process_event(&ev_spec(1, ORACLE_SYMBOL, 100_000, 10_000_000))?;
     run.process_event(&ev_spec(2, "SOLUSDT", 10_000, 10_000_000))?;
     let hi_mn = [
@@ -982,7 +986,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
             sym,
             10_000,
             10_000_000,
-            150 * E8,
+            25 * E8,
         ))?;
     }
     run.process_event(&ev_obbo(20, ORACLE_SYMBOL, 50_000 * E8, 50_001 * E8))?;
@@ -1183,7 +1187,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
             qa_evs.len()
         ),
     )?;
-    let has_t500_qa = qa_evs.iter().any(|e| {
+    let has_t100_qa = qa_evs.iter().any(|e| {
         matches!(
             e,
             VaultEventRecord::QueueAbort {
@@ -1191,13 +1195,13 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
                 symbol,
                 cancelled_orders: 1,
                 ..
-            } if *tier == tier500 && symbol == "SOLUSDT"
+            } if *tier == tier100 && symbol == "SOLUSDT"
         )
     });
     check(
-        has_t500_qa,
+        has_t100_qa,
         &format!(
-            "Tier64 returning None must NOT silence Tier500 QueueAbort on the same tick; qa_evs={qa_evs:?} m_snap_slots={} t_snap_slots={} m_vetos={:?} t_vetos={:?}",
+            "Tier64 returning None must NOT silence Tier100 QueueAbort on the same tick; qa_evs={qa_evs:?} m_snap_slots={} t_snap_slots={} m_vetos={:?} t_vetos={:?}",
             summary.portfolios.first().map_or(0, |p| p.active_slots),
             summary.portfolios.get(1).map_or(0, |p| p.active_slots),
             summary.portfolios.first().map(|p| p.veto_breakdown),
@@ -1213,12 +1217,12 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
     let t_snap = summary
         .portfolios
         .iter()
-        .find(|p| p.tier == tier500)
-        .ok_or("missing Tier500 snapshot")?;
+        .find(|p| p.tier == tier100)
+        .ok_or("missing Tier100 snapshot")?;
     check(
         m_snap.queue_aborts_count == 0 && t_snap.queue_aborts_count == 1,
         &format!(
-            "queue_aborts_count mismatch: micro={} tier500={}",
+            "queue_aborts_count mismatch: micro={} tier100={}",
             m_snap.queue_aborts_count, t_snap.queue_aborts_count
         ),
     )?;
@@ -1230,7 +1234,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
         hub.on_queue_abort(0, micro, "SOLUSDT", QueueAbortReason::OracleToxic, 0, SEC)?;
         hub.on_queue_abort(
             0,
-            tier500,
+            tier100,
             "SOLUSDT",
             QueueAbortReason::OracleToxic,
             1,
@@ -1291,7 +1295,7 @@ fn test_echo_zero_queue_abort_suppressed_and_multitier_preserved() -> TestResult
                     tier,
                     cancelled_orders: 1,
                     ..
-                } if tier == tier500
+                } if tier == tier100
             ),
         "AblationVaultHub::on_queue_abort(0) must emit 0 lines",
     )?;

@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::application::{
     ablation_cycle_counters::CycleTotalsSnapshot, ablation_cycle_flush::*,
     ablation_dir_drift::DirDriftDecision, ablation_hooks::*, ablation_ledger::PortfolioLedger,
-    ablation_metrics::*, ablation_policy::*, ablation_pruning::*, ablation_shield_veto::*,
-    ablation_telemetry::LedgerClose, ablation_v43_sensors::*, ablation_vault::AblationVaultHub,
+    ablation_metrics::*, ablation_policy::*, ablation_post_abort::AbortedEntryMeta,
+    ablation_pruning::*, ablation_shield_veto::*, ablation_telemetry::LedgerClose,
+    ablation_v43_sensors::*, ablation_vault::AblationVaultHub,
 };
 use crate::domain::arms::TpPlacementMode;
 use crate::domain::cycle_flush::CycleFlushEvent;
@@ -119,8 +120,14 @@ impl ArmRuntime {
         run_arm_pruning(self.policy, &self.ledger, rt, (sr, fl), (ts, books, specs))
     }
 
-    pub(crate) fn cancel_stale_entries(&mut self, sym: &str, bbo: Bbo, ts: Ts) {
-        cancel_stale_entries_if_needed(&mut self.fifo, sym, bbo, ts);
+    pub(crate) fn cancel_stale_entries(
+        &mut self,
+        sym: &str,
+        bbo: Bbo,
+        st: Option<&SymbolMicroState>,
+        ts: Ts,
+    ) -> Option<AbortedEntryMeta> {
+        cancel_stale_entries_if_needed(&mut self.fifo, &mut self.ledger, sym, bbo, st, ts)
     }
 
     pub(crate) fn maybe_abort_resting_queue(
@@ -128,7 +135,7 @@ impl ArmRuntime {
         s: &str,
         st: Option<&SymbolMicroState>,
         ts: Ts,
-    ) -> Option<(QueueAbortReason, u64)> {
+    ) -> Option<(QueueAbortReason, u64, AbortedEntryMeta)> {
         abort_resting_queue_if_needed(self.policy, &mut self.fifo, &mut self.ledger, s, st, ts)
     }
 
@@ -192,7 +199,11 @@ impl ArmRuntime {
             Err(v) if !((storm || drift) && v.layer == VetoLayer::SlotCap && !cool) => {
                 l.veto_breakdown.increment(v.layer);
                 l.veto_breakdown.imbalance_penalty += u64::from(v.is_imbalance_penalty);
-                if !cool && v.layer == VetoLayer::SlotCap {
+                if !cool
+                    && v.layer == VetoLayer::SlotCap
+                    && !v.is_imbalance_penalty
+                    && !pol.max_entry_sigma_60s_bps().is_some_and(sig_bad)
+                {
                     l.record_capacity_veto(nl + ns >= MAX_TOTAL_SLOTS, s.side);
                 }
                 return classify_entry_veto_err(pol, s, (nl, ns), cool, v);

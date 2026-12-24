@@ -28,6 +28,7 @@ pub mod ablation_metrics_diffs;
 pub mod ablation_operator_ctrl;
 pub mod ablation_policy;
 pub mod ablation_policy_ops;
+pub mod ablation_post_abort;
 pub mod ablation_post_close;
 pub mod ablation_pruning;
 pub mod ablation_pruning_ops;

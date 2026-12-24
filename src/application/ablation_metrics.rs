@@ -197,6 +197,8 @@ pub fn build_arm_snapshot(
         cycle_liquidations: l.liquidations_count,
         cycle_a24_vetoes: l.veto_breakdown.storm_shield,
         cycle_dd_vetoes: l.veto_breakdown.dir_drift,
+        stale_entry_cancels_count: l.stale_entry_cancels_count,
+        post_only_rejects_count: l.post_only_rejects_count,
     })
 }
 

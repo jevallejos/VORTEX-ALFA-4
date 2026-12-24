@@ -3,6 +3,7 @@ use crate::application::{
     ablation_forensics::{ClosedTradeBundle, SpecRegistry},
     ablation_metrics::AblationPulse,
     ablation_policy::Ts,
+    ablation_post_abort::canonical_pa01_owner,
     ablation_runner::AblationRunner,
     ablation_telemetry::ClosedTradeRecord,
     ablation_trade_traj::{update_pos_traj_on_book, update_pos_traj_on_mark},
@@ -13,7 +14,8 @@ use crate::application::{
 };
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_signals_bg05::resolve_book_l5_e8;
-use crate::domain::signals::ablation_types::LiveEvent;
+use crate::domain::signals::ablation_types::{CapitalTier, LiveEvent};
+use crate::domain::types::Side;
 
 impl AblationRunner {
     pub(super) fn emit_pulse(&mut self, r: i64) -> Result<AblationPulse, DomainError> {
@@ -117,6 +119,7 @@ impl AblationRunner {
                     }
                     arm.fifo
                         .on_book_into(sym, ts.0, ts.1, bids, asks, &mut self.fills_buf);
+                    arm.ledger.post_only_rejects_count = arm.fifo.post_only_rejects_count();
                 }
                 LiveEvent::Trade {
                     side: sd,
@@ -126,6 +129,7 @@ impl AblationRunner {
                 } => {
                     arm.fifo
                         .on_trade_into(sym, ts, (*sd, *px, *q), &mut self.fills_buf);
+                    arm.ledger.post_only_rejects_count = arm.fifo.post_only_rejects_count();
                     tpx = tpx.or(Some(*px));
                 }
                 LiveEvent::FundingTick {
@@ -178,10 +182,16 @@ impl AblationRunner {
                     }
                     if let Some(v) = self.vaults.as_mut() {
                         v.on_near_liq_check((arm_idx, arm.ledger.tier, si, open_tid), p, lp, ts.0)?;
+                        let fast_px = match ev {
+                            LiveEvent::BookL2 { .. } => bbo
+                                .filter(|&(b, a)| b > 0 && a >= b)
+                                .map_or(lp, |(b, a)| [a, b][usize::from(p.side == Side::Long)]),
+                            _ => lp,
+                        };
                         v.on_fast_dd_500bp_check(
                             (arm_idx, arm.ledger.tier, si, open_tid),
                             p,
-                            lp,
+                            fast_px,
                             ts.0,
                         )?;
                     }
@@ -252,14 +262,29 @@ impl AblationRunner {
                     }
                 }
             }
-            arm.cancel_stale_entries(sym, bbo, ts);
-            if let Some((rsn, n)) = arm.maybe_abort_resting_queue(sym, st, ts) {
-                if n > 0 && self.qa_logged_buf.get(arm_idx).copied() == Some(false) {
-                    if let Some(flag) = self.qa_logged_buf.get_mut(arm_idx) {
-                        *flag = true;
-                    }
+            if let Some(meta) = arm.cancel_stale_entries(sym, bbo, st, ts) {
+                if arm.ledger.tier == CapitalTier::tier100()
+                    && canonical_pa01_owner(sym) == Some(arm.ledger.arm)
+                {
                     if let Some(v) = self.vaults.as_mut() {
-                        v.on_queue_abort(arm_idx, arm.ledger.tier, sym, rsn, n, ts.0)?;
+                        v.on_post_abort_push(arm_idx, si, ts.0, meta);
+                    }
+                }
+            }
+            if let Some((rsn, n, meta)) = arm.maybe_abort_resting_queue(sym, st, ts) {
+                if n > 0 && arm.ledger.tier == CapitalTier::tier100() {
+                    if self.qa_logged_buf.get(arm_idx).copied() == Some(false) {
+                        if let Some(flag) = self.qa_logged_buf.get_mut(arm_idx) {
+                            *flag = true;
+                        }
+                        if let Some(v) = self.vaults.as_mut() {
+                            v.on_queue_abort(arm_idx, arm.ledger.tier, sym, rsn, n, ts.0)?;
+                        }
+                    }
+                    if canonical_pa01_owner(sym) == Some(arm.ledger.arm) {
+                        if let Some(v) = self.vaults.as_mut() {
+                            v.on_post_abort_push(arm_idx, si, ts.0, meta);
+                        }
                     }
                 }
             }

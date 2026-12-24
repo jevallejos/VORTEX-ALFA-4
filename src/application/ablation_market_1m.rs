@@ -18,6 +18,7 @@ pub struct MarketBar1mTracker {
     last_spread_bps: [f64; MAX_TRACKED_SYMS],
     last_mark_e8: [i128; MAX_TRACKED_SYMS],
     last_index_e8: [i128; MAX_TRACKED_SYMS],
+    last_oi_e8: [i128; MAX_TRACKED_SYMS],
     last_funding_e8: [i64; MAX_TRACKED_SYMS],
     has_funding: [u8; MAX_TRACKED_SYMS],
     last_bid_l1_e8: [i128; MAX_TRACKED_SYMS],
@@ -33,6 +34,7 @@ impl MarketBar1mTracker {
             last_spread_bps: [0.0; MAX_TRACKED_SYMS],
             last_mark_e8: [0; MAX_TRACKED_SYMS],
             last_index_e8: [0; MAX_TRACKED_SYMS],
+            last_oi_e8: [0; MAX_TRACKED_SYMS],
             last_funding_e8: [0; MAX_TRACKED_SYMS],
             has_funding: [0; MAX_TRACKED_SYMS],
             last_bid_l1_e8: [0; MAX_TRACKED_SYMS],
@@ -142,6 +144,23 @@ impl MarketBar1mTracker {
         }
     }
 
+    pub fn on_funding_tick_with_oi(
+        &mut self,
+        si: usize,
+        funding_rate: f64,
+        mark_px_e8: i64,
+        index_px_e8: i64,
+        open_interest_e8: Option<i128>,
+    ) {
+        self.on_funding_tick(si, funding_rate, mark_px_e8, index_px_e8);
+        if si < MAX_TRACKED_SYMS {
+            if let Some(oi) = open_interest_e8.filter(|&v| v > 0) {
+                self.last_oi_e8[si] = oi;
+                self.slots[si].close_oi_e8 = oi;
+            }
+        }
+    }
+
     pub fn on_hawkes(&mut self, si: usize, rho: f64) {
         if si < MAX_TRACKED_SYMS && rho.is_finite() && rho > 0.0 {
             let r = rho as f32;
@@ -230,6 +249,7 @@ impl MarketBar1mTracker {
                 ticks_1m: slot.ticks_1m,
                 close_mark_e8: pick_pos(slot.close_mark_e8, self.last_mark_e8[si]),
                 close_index_e8: pick_pos(slot.close_index_e8, self.last_index_e8[si]),
+                close_oi_e8: pick_pos(slot.close_oi_e8, self.last_oi_e8[si]),
                 max_abs_basis_1m_bps: slot_basis(
                     &slot,
                     self.last_mark_e8[si],

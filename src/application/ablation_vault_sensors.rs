@@ -4,6 +4,7 @@ use crate::application::{
         FlightRecorder, FlightTrigger, FAST_DD_500BP_MAX_SECS, NEAR_LIQ_10PCT_MAE_BPS,
     },
     ablation_hooks::ret_bps,
+    ablation_post_abort::AbortedEntryMeta,
     ablation_pruning::{PruneEvent, PruneRule},
     ablation_shield_veto::{ShieldVetoInfo, ShieldVetoRecord, SlotVetoInfo},
     ablation_telemetry::{ClosedTradeRecord, OpenPosition},
@@ -45,11 +46,17 @@ impl AblationVaultHub {
         n: u64,
         ts: i64,
     ) -> Res {
-        if n == 0 {
+        if n == 0 || t != CapitalTier::tier100() {
             return Ok(());
         }
         let ev = VaultEventRecord::queue_abort(ts, self.vmut(ai)?.arm_id, t, sym, rsn, n);
         self.log_ev(ai, ts, &ev, "queue_abort")
+    }
+
+    pub fn on_post_abort_push(&mut self, ai: usize, si: usize, ts_ns: i64, meta: AbortedEntryMeta) {
+        if let Ok(a8) = u8::try_from(ai) {
+            _ = self.post_abort.push_abort(a8, si, ts_ns, meta);
+        }
     }
 
     /// Logs funding settlement (`(funding_rate, mark_price_e8, funding_cost_e8, cum_funding_e8)`).
@@ -149,6 +156,7 @@ impl AblationVaultHub {
     ) {
         self.market_1m.on_trade(si, side, price_e8, qty_e8);
         self.market_1m.on_hawkes(si, hawkes_rho);
+        self.post_abort.on_trade(si, side, price_e8, ts_ns);
         self.flight_recorder.on_trade(
             si,
             ts_ns,
@@ -166,8 +174,25 @@ impl AblationVaultHub {
         mark_px_e8: i64,
         index_px_e8: i64,
     ) {
-        self.market_1m
-            .on_funding_tick(si, funding_rate, mark_px_e8, index_px_e8);
+        self.on_funding_sensor_with_oi(si, ts_ns, funding_rate, mark_px_e8, index_px_e8, None);
+    }
+
+    pub fn on_funding_sensor_with_oi(
+        &mut self,
+        si: usize,
+        ts_ns: i64,
+        funding_rate: f64,
+        mark_px_e8: i64,
+        index_px_e8: i64,
+        open_interest_e8: Option<i128>,
+    ) {
+        self.market_1m.on_funding_tick_with_oi(
+            si,
+            funding_rate,
+            mark_px_e8,
+            index_px_e8,
+            open_interest_e8,
+        );
         self.flight_recorder.on_funding_tick(si, ts_ns, mark_px_e8);
     }
 

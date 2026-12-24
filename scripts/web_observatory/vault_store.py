@@ -308,7 +308,7 @@ class VaultObservatoryStore:
             c = self._all_arms()[canon_arm]
             counts = {et: cnt for (t, et), cnt in c.event_counts.items() if t == canon_tier or (et == "feeder_status" and not t)}
             if et_f in (
-                "queue_abort", "post_close_update", "markout_update",
+                "queue_abort", "post_close_update", "markout_update", "post_abort_15s",
                 "slot_veto_signal", "flight_blackbox_60s", "shield_veto_signal", "post_tp_first_hit_60s",
             ):
                 return {

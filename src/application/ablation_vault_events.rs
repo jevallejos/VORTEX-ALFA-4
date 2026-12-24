@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::application::ablation_bg01_tracker::PostTpFirstHit60sRecord;
 use crate::application::ablation_flight_recorder::FlightBlackboxRecord;
 use crate::application::ablation_manual_reserve::{ManualAckEvent, ManualRejectEvent};
+use crate::application::ablation_post_abort::PostAbort15sRecord;
 use crate::application::ablation_post_close::HitFirst;
 use crate::application::ablation_pruning::PruneRule;
 use crate::application::ablation_shield_veto::ShieldVetoRecord;
@@ -149,6 +150,14 @@ pub enum VaultEventRecord {
         cycle_start_w_op_e8: i128,
         #[serde(default)]
         realizable_equity_e8: i128,
+        #[serde(default)]
+        open_count_at_flush: usize,
+        #[serde(default)]
+        green_count_at_flush: usize,
+        #[serde(default)]
+        taker_fee_paid_at_flush_e8: i128,
+        #[serde(default)]
+        flush_gross_e8: i128,
     },
     SlotVetoSignal {
         ts_ns: i64,
@@ -169,6 +178,8 @@ pub enum VaultEventRecord {
     ShieldVetoSignal(ShieldVetoRecord),
     #[serde(rename = "post_tp_first_hit_60s")]
     PostTpFirstHit60s(PostTpFirstHit60sRecord),
+    #[serde(rename = "post_abort_15s")]
+    PostAbort15s(PostAbort15sRecord),
     ManualCommandAck(ManualAckEvent),
     ManualCommandRejected(ManualRejectEvent),
     GlobalDrainModeChanged {

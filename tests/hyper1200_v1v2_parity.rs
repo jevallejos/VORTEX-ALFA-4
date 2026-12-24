@@ -852,7 +852,8 @@ fn e2e_evaluate_surgical_pruning_hyper1200_vs_ref_guards() {
             t["exit_reason"].as_str() == Some("EndOfStreamMtm")
                 && t["last_exit_px_e8"].as_i64() == Some(9_450_000_000)
                 && t["exit_px_e8"].as_i64().unwrap_or(0) > 9_700_000_000
-                && t["tp_placed_ts_ns"].as_i64().unwrap_or(0) > entry_ts
+                && t["tp_placed_ts_ns"].as_i64() == Some(entry_ts)
+                && t["dual_clock_gap_ns"].as_i64().unwrap_or(0) > 0
         });
         assert!(
             partial_tp_verified,

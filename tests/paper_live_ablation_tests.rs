@@ -1098,6 +1098,7 @@ fn t10_cli_paper_live_ablation_end_to_end() -> TestResult {
             mark_price_e8: 150 * E8,
             index_price_e8: 0,
             is_settlement: true,
+            open_interest_e8: None,
         })?,
         serde_json::to_string(&LiveEvent::OracleBbo {
             recv_ns: 3_150_000_000,

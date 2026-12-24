@@ -4,6 +4,7 @@ use crate::application::ablation_cycle_flush::submit_taker_close;
 use crate::application::ablation_fifo::*;
 pub use crate::application::ablation_forensics::*;
 use crate::application::ablation_ledger::PortfolioLedger;
+use crate::application::ablation_post_abort::{AbortedEntryMeta, PostAbortReason};
 use crate::application::ablation_telemetry::OpenPosition;
 use crate::domain::arms::{ArmPolicy, TpPlacementMode};
 use crate::domain::error::DomainError;
@@ -201,17 +202,56 @@ pub(crate) fn ret_bps(sd: Side, epx: i64, px: i64) -> f64 {
     let r = sd.sign_f64() * ((px as f64 - epx as f64) / epx as f64) * BPS_PER_UNIT;
     [0.0, r][usize::from(r.is_finite())]
 }
-pub(crate) fn cancel_stale_entries_if_needed(fifo: &mut Fifo, sym: &str, bbo: Bbo, ts: Ts) {
-    if let Some((bid, ask)) = bbo {
-        let bh = |s: Side, px: i64| (s == Side::Long && px < bid) || (s == Side::Short && px > ask);
-        if fifo.resting_orders().filter(|o| o.symbol == sym).any(|o| {
-            o.intent == Entry
+fn mk_abort_meta(
+    o: &RestingOrder,
+    reason: PostAbortReason,
+    ts_ns: i64,
+    u_bps: f64,
+) -> AbortedEntryMeta {
+    let wait_ms =
+        (ts_ns.saturating_sub(o.placed_ns).max(0) / 1_000_000).min(i64::from(u32::MAX)) as u32;
+    let qr = (o.q_ahead_e8 as f64 / o.q_init_e8.max(1) as f64) as f32;
+    let q_ratio = [0.0, qr][usize::from(qr.is_finite())];
+    let u_bps = if u_bps.is_finite() && (u_bps as f32).is_finite() {
+        u_bps as f32
+    } else {
+        0.0
+    };
+    AbortedEntryMeta {
+        side: o.side,
+        reason,
+        limit_px_e8: o.price_e8,
+        wait_ms,
+        q_ratio,
+        u_bps,
+    }
+}
+pub(crate) fn cancel_stale_entries_if_needed(
+    fifo: &mut Fifo,
+    ledger: &mut PortfolioLedger,
+    sym: &str,
+    bbo: Bbo,
+    st: Option<&SymbolMicroState>,
+    ts: Ts,
+) -> Option<AbortedEntryMeta> {
+    let (bid, ask) = bbo?;
+    let bh = |s: Side, px: i64| (s == Side::Long && px < bid) || (s == Side::Short && px > ask);
+    let u_bps = st.map_or(0.0, SymbolMicroState::u_bps);
+    let meta = fifo
+        .resting_orders()
+        .find(|o| {
+            o.symbol == sym
+                && o.intent == Entry
                 && bh(o.side, o.price_e8)
                 && can_amend_resting_order(o.placed_ns, ts.0)
-        }) {
-            fifo.cancel_entries_for_symbol(sym, ts.0, ts.1);
-        }
+        })
+        .map(|o| mk_abort_meta(o, PostAbortReason::StaleBehindBbo, ts.0, u_bps))?;
+    let cancelled = fifo.cancel_entries_for_symbol(sym, ts.0, ts.1) as u64;
+    if cancelled == 0 {
+        return None;
     }
+    ledger.stale_entry_cancels_count = ledger.stale_entry_cancels_count.saturating_add(cancelled);
+    Some(meta)
 }
 pub(crate) fn abort_resting_queue_if_needed(
     pol: &dyn ArmPolicy,
@@ -220,23 +260,24 @@ pub(crate) fn abort_resting_queue_if_needed(
     s: &str,
     st: Option<&SymbolMicroState>,
     ts: Ts,
-) -> Option<(QueueAbortReason, u64)> {
+) -> Option<(QueueAbortReason, u64, AbortedEntryMeta)> {
     let st = st.filter(|_| pol.uses_queue_abort())?;
     let (ofi, u, bt) = (st.ofi_l1(), st.u_bps(), st.binance_tfi_5s());
-    let reason = fifo
+    let (reason, meta) = fifo
         .resting_orders()
         .filter(|o| o.symbol == s)
         .find_map(|o| {
-            (o.intent == Entry)
+            let r = (o.intent == Entry)
                 .then(|| pol.should_abort_queue(o.side, o.q_ahead_e8, o.q_init_e8, ofi, u, bt))
-                .flatten()
+                .flatten()?;
+            Some((r, mk_abort_meta(o, PostAbortReason::from(r), ts.0, u)))
         })?;
     let cancelled = fifo.cancel_entries_for_symbol(s, ts.0, ts.1) as u64;
     if cancelled == 0 {
         return None;
     }
     ledger.queue_aborts_count += cancelled;
-    Some((reason, cancelled))
+    Some((reason, cancelled, meta))
 }
 pub(crate) type MktEnv<'a> = ((Bbo, SpecOpt<'a>), Ts);
 pub(crate) fn manage_escape_step(

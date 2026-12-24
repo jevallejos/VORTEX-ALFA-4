@@ -99,6 +99,8 @@ pub enum LiveEvent {
         index_price_e8: i64,
         #[serde(default)]
         is_settlement: bool,
+        #[serde(default, deserialize_with = "de_opt_i128")]
+        open_interest_e8: Option<i128>,
     },
     OracleBbo {
         recv_ns: i64,
@@ -260,4 +262,8 @@ pub struct ArmMetricsSnapshot {
     pub cycle_a24_vetoes: u64,
     #[serde(default)]
     pub cycle_dd_vetoes: u64,
+    #[serde(default)]
+    pub stale_entry_cancels_count: u64,
+    #[serde(default)]
+    pub post_only_rejects_count: u64,
 }

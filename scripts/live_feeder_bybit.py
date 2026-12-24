@@ -360,11 +360,13 @@ class TickerState:
     next_funding_ms: int | None = None
     mark_price_e8: int | None = None
     index_price_e8: int | None = None
+    open_interest_e8: int | None = None
     last_emit_ns: int = 0
     last_emitted_funding: float | None = None
     last_emitted_next_funding_ms: int | None = None
     last_emitted_mark_e8: int | None = None
     last_emitted_index_e8: int | None = None
+    last_emitted_oi_e8: int | None = None
     last_settled_next_ms: int | None = None
 
 
@@ -973,6 +975,11 @@ def handle_bybit_ticker(
         if "indexPrice" in data
         else None
     )
+    incoming_oi = (
+        to_e8(data.get("openInterest"), allow_zero=False)
+        if "openInterest" in data
+        else None
+    )
 
     if incoming_nft_ms is not None and (
         (st.next_funding_ms is not None and incoming_nft_ms < st.next_funding_ms)
@@ -987,6 +994,8 @@ def handle_bybit_ticker(
         st.mark_price_e8 = incoming_mp
     if incoming_ip is not None:
         st.index_price_e8 = incoming_ip
+    if incoming_oi is not None:
+        st.open_interest_e8 = incoming_oi
 
     prev_funding_rate = st.funding_rate
     prev_next_ms = st.next_funding_ms
@@ -1020,6 +1029,7 @@ def handle_bybit_ticker(
                 "next_funding_ns": prev_next_ms * 1_000_000,
                 "mark_price_e8": st.mark_price_e8,
                 "index_price_e8": st.index_price_e8 or 0,
+                "open_interest_e8": st.open_interest_e8,
                 "is_settlement": True,
             }
         )
@@ -1030,6 +1040,7 @@ def handle_bybit_ticker(
             st.last_emitted_next_funding_ms = prev_next_ms
             st.last_emitted_mark_e8 = st.mark_price_e8
             st.last_emitted_index_e8 = st.index_price_e8
+            st.last_emitted_oi_e8 = st.open_interest_e8
             health.bybit_funding += 1
         return
 
@@ -1051,13 +1062,14 @@ def handle_bybit_ticker(
     )
     mark_changed = st.mark_price_e8 != st.last_emitted_mark_e8
     index_changed = st.index_price_e8 != st.last_emitted_index_e8
+    oi_changed = st.open_interest_e8 != st.last_emitted_oi_e8
     throttled_ok = (recv_ns - st.last_emit_ns) >= FUNDING_THROTTLE_NS
 
     should_emit = (
         st.last_emit_ns == 0
         or funding_changed
         or next_funding_changed
-        or ((mark_changed or index_changed) and throttled_ok)
+        or ((mark_changed or index_changed or oi_changed) and throttled_ok)
     )
     if not should_emit:
         return
@@ -1072,6 +1084,7 @@ def handle_bybit_ticker(
             "next_funding_ns": st.next_funding_ms * 1_000_000,
             "mark_price_e8": st.mark_price_e8,
             "index_price_e8": st.index_price_e8 or 0,
+            "open_interest_e8": st.open_interest_e8,
             "is_settlement": False,
         }
     )
@@ -1081,6 +1094,7 @@ def handle_bybit_ticker(
         st.last_emitted_next_funding_ms = st.next_funding_ms
         st.last_emitted_mark_e8 = st.mark_price_e8
         st.last_emitted_index_e8 = st.index_price_e8
+        st.last_emitted_oi_e8 = st.open_interest_e8
         health.bybit_funding += 1
 
 

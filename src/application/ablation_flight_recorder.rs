@@ -179,6 +179,9 @@ impl FlightRecorder {
         if ai >= FLIGHT_MAX_ARMS || ti >= FLIGHT_MAX_TIERS || si >= MAX_TRACKED_SYMS || ts <= 0 {
             return false;
         }
+        if trigger == FlightTrigger::IsolatedLiquidation {
+            return true;
+        }
         let (sd, tr) = (usize::from(side != Side::Long), trigger as usize);
         let idx = (((ai * FLIGHT_MAX_TIERS + ti) * MAX_TRACKED_SYMS + si) * 2 + sd)
             * FLIGHT_TRIGGERS

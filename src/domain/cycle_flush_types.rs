@@ -164,6 +164,14 @@ pub struct CycleFlushEvent {
     pub cycle_start_w_op_e8: i128,
     #[serde(default)]
     pub realizable_equity_e8: i128,
+    #[serde(default)]
+    pub open_count_at_flush: usize,
+    #[serde(default)]
+    pub green_count_at_flush: usize,
+    #[serde(default)]
+    pub taker_fee_paid_at_flush_e8: i128,
+    #[serde(default)]
+    pub flush_gross_e8: i128,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

@@ -82,8 +82,16 @@ impl AblationRunner {
                 funding_rate,
                 mark_price_e8,
                 index_price_e8,
+                open_interest_e8,
                 ..
-            } => v.on_funding_sensor(si, r, *funding_rate, *mark_price_e8, *index_price_e8),
+            } => v.on_funding_sensor_with_oi(
+                si,
+                r,
+                *funding_rate,
+                *mark_price_e8,
+                *index_price_e8,
+                *open_interest_e8,
+            ),
             _ => {}
         }
     }

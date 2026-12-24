@@ -138,6 +138,7 @@ fn ev_funding(
         mark_price_e8: mark_px_e8,
         index_price_e8: index_px_e8,
         is_settlement,
+        open_interest_e8: None,
     }
 }
 
@@ -1696,18 +1697,18 @@ fn shield_veto_signal_tier100_only_dedup_1m_storm_and_volcap() -> TestResult {
 #[test]
 fn struct_sizes_zero_alloc_compile_and_runtime_assertions() -> TestResult {
     const _: () = assert!(size_of::<MarketBar1mSlot>() <= 256);
-    const _: () = assert!(size_of::<TradeTrajectory5>() <= 64);
+    const _: () = assert!(size_of::<TradeTrajectory5>() <= 72);
     const _: () = assert!(size_of::<FlightSample1s>() <= 96);
 
     let sz_mkt = size_of::<MarketBar1mSlot>();
     let sz_traj = size_of::<TradeTrajectory5>();
     let sz_flt = size_of::<FlightSample1s>();
     check(
-        sz_mkt <= 256 && sz_mkt == 240,
+        sz_mkt <= 256 && sz_mkt == 256,
         &format!("MarketBar1mSlot size mismatch: {sz_mkt}"),
     )?;
     check(
-        sz_traj <= 64 && sz_traj == 64,
+        sz_traj <= 72 && sz_traj == 72,
         &format!("TradeTrajectory5 size mismatch: {sz_traj}"),
     )?;
     check(

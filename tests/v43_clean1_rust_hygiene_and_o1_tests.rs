@@ -42,11 +42,11 @@ const _: () = assert!(size_of::<ManualCycleState>() == 128);
 const _: () = assert!(size_of::<ManualCooldownTable>() == 1024);
 const _: () = assert!(size_of::<ManualCmdDedupRing>() == 2088);
 const _: () = assert!(MANUAL_CMD_RING_CAP == 256);
-const _: () = assert!(size_of::<Bg01Slot>() == 128);
+const _: () = assert!(size_of::<Bg01Slot>() == 144);
 const _: () = assert!(size_of::<[Bg01ArmTray; 16]>() <= 327_680);
 const _: () = assert!(size_of::<TargetCycleState>() == 128);
 const _: () = assert!(size_of::<FlightSample1s>() == 72);
-const _: () = assert!(size_of::<TradeTrajectory5>() <= 64);
+const _: () = assert!(size_of::<TradeTrajectory5>() <= 72);
 const _: () = assert!(size_of::<DirDriftSymbolState>() == 5_824);
 const _: () = assert!(size_of::<EntryMicroSnap>() == 32);
 const _: () = assert!(size_of::<ExitMicroSnap>() == 48);
@@ -724,11 +724,11 @@ fn test_3_f64_guards_fifo_book_reuse_and_repr_c_size_of_contracts() -> TestResul
             && size_of::<ManualCycleState>() == 128
             && size_of::<ManualCooldownTable>() == 1024
             && size_of::<ManualCmdDedupRing>() == 2088
-            && size_of::<Bg01Slot>() == 128
+            && size_of::<Bg01Slot>() == 144
             && size_of::<[Bg01ArmTray; 16]>() <= 327_680
             && size_of::<TargetCycleState>() == 128
             && size_of::<FlightSample1s>() == 72
-            && size_of::<TradeTrajectory5>() <= 64
+            && size_of::<TradeTrajectory5>() <= 72
             && size_of::<DirDriftSymbolState>() == 5_824
             && size_of::<EntryMicroSnap>() == 32
             && size_of::<ExitMicroSnap>() == 48,

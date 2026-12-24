@@ -19,6 +19,7 @@ pub struct FifoDualClockEngine {
     in_flight: VecDeque<InFlightCmd>,
     resting: BTreeMap<u64, RestingOrder>,
     books: BTreeMap<String, SymbolBookSnapshot>,
+    post_only_rejects: u64,
 }
 impl FifoDualClockEngine {
     pub fn new(rtt_ms: f64) -> Self {
@@ -147,6 +148,7 @@ impl FifoDualClockEngine {
             Place(r) if r.qty_e8 > 0 && r.price_e8 > 0 => {
                 let b_opt = self.books.get(&r.symbol);
                 if r.post_only && b_opt.is_some_and(|b| b_cross(b, r.side, r.price_e8)) {
+                    self.post_only_rejects = self.post_only_rejects.saturating_add(1);
                     return;
                 }
                 let qa = b_opt.map_or(0, |b| depths(b, r.side, r.price_e8).0);
@@ -226,6 +228,7 @@ impl FifoDualClockEngine {
         ro book(s: &str) -> Option<&SymbolBookSnapshot> { self.books.get(s) },
         ro has_entry_activity(s: &str) -> bool { self.has_act(s, true) },
         ro has_exit_activity(s: &str) -> bool { self.has_act(s, false) },
+        ro post_only_rejects_count() -> u64 { self.post_only_rejects },
         rw cancel_entries_for_symbol(s: &str, r: i64, e: i64) -> usize { self.cancel_int(s, true, false, r, e) },
         rw cancel_exits_for_symbol(s: &str, r: i64, e: i64) -> usize { self.cancel_int(s, false, false, r, e) },
         rw cancel_all_for_symbol(s: &str, ent: bool, r: i64, e: i64) -> usize { self.cancel_int(s, ent, true, r, e) },

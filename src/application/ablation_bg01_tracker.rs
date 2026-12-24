@@ -24,6 +24,7 @@ impl Bg01ArmTray {
         next_evict: 0,
     };
 
+    #[allow(clippy::too_many_arguments)]
     fn push_tp(
         &mut self,
         (arm_idx, si): (u8, usize),
@@ -32,6 +33,7 @@ impl Bg01ArmTray {
         ts: i64,
         (entry_px_e8, exit_px_e8): (i64, i64),
         tp: f32,
+        exit_queue_wait_ms: u32,
     ) -> Option<Bg01Slot> {
         let (idx, evicted) = if let Some(i) = self.slots.iter().position(|s| s.active == 0) {
             (i, None)
@@ -46,6 +48,7 @@ impl Bg01ArmTray {
             (ts, tid, entry_px_e8, exit_px_e8);
         s.tp_target_bps = [0.0, tp][usize::from(tp.is_finite())];
         s.first_hit_ms = BG01_TIMEOUT_MS;
+        s.exit_queue_wait_ms = exit_queue_wait_ms;
         (s.arm_idx, s.sym_idx, s.side_u8, s.active) =
             (arm_idx, si as u8, u8::from(sd != Side::Long), 1);
         self.slots[idx] = s;
@@ -124,6 +127,25 @@ impl Bg01Tracker {
         }
     }
 
+    /// Registers a closed TakeProfit trade with exit queue wait ms for 60s post-exit tracking.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_tp_with_qwait(
+        &mut self,
+        (arm_idx, si): (u8, usize),
+        tid: u64,
+        sd: Side,
+        ts: i64,
+        px: (i64, i64),
+        tp: f32,
+        exit_queue_wait_ms: u32,
+    ) -> Option<Bg01Slot> {
+        let ai = usize::from(arm_idx);
+        if ai >= ArmId::COUNT || si >= MAX_TRACKED_SYMS || px.1 <= 0 || ts <= 0 {
+            return None;
+        }
+        self.trays[ai].push_tp((arm_idx, si), tid, sd, ts, px, tp, exit_queue_wait_ms)
+    }
+
     /// Registers a closed TakeProfit trade for 60s post-exit tracking, evicting if tray is full.
     pub fn push_tp(
         &mut self,
@@ -131,14 +153,10 @@ impl Bg01Tracker {
         tid: u64,
         sd: Side,
         ts: i64,
-        (entry_px_e8, exit_px_e8): (i64, i64),
+        px: (i64, i64),
         tp: f32,
     ) -> Option<Bg01Slot> {
-        let ai = usize::from(arm_idx);
-        if ai >= ArmId::COUNT || si >= MAX_TRACKED_SYMS || exit_px_e8 <= 0 || ts <= 0 {
-            return None;
-        }
-        self.trays[ai].push_tp((arm_idx, si), tid, sd, ts, (entry_px_e8, exit_px_e8), tp)
+        self.push_tp_with_qwait((arm_idx, si), tid, sd, ts, px, tp, 0)
     }
 
     /// Advances active slots across all arms on a new L2 BBO/mid/L5 snapshot.

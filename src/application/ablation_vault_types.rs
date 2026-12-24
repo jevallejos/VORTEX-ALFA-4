@@ -5,7 +5,7 @@ pub use crate::application::ablation_market_1m_types::build_open_snap_pos;
 use crate::application::ablation_metrics::extract_tier_vault_fields;
 use crate::application::ablation_operator_ctrl::CycleTotals;
 pub use crate::application::ablation_shield_veto::{classify_slot_veto, SlotVetoInfo};
-use crate::application::ablation_telemetry::OpenPositionView;
+use crate::application::ablation_telemetry::{is_zero_u16, OpenPositionView};
 use crate::application::ablation_v43_sensors::{
     EntryMicroSnap, ExitMicroSnap, QueueFillRealism, TpCeilingDiag,
 };
@@ -102,6 +102,12 @@ pub struct VaultTradeRecord {
     pub age_at_max_mae_s: Option<u32>,
     #[serde(default)]
     pub best_upnl_after_200bp_bps: Option<i32>,
+    #[serde(default)]
+    pub best_upnl_after_max_mae_bps: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub best_bbo_after_8h_bps: Option<i32>,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub be_near_miss_cnt: u16,
     #[serde(flatten, default)]
     pub exit_snap: ExitMicroSnap,
     #[serde(flatten, default)]
@@ -189,6 +195,9 @@ impl VaultTradeRecord {
             vetoes_caused_while_open: r.vetoes_caused_while_open,
             age_at_max_mae_s: r.age_at_max_mae_s,
             best_upnl_after_200bp_bps: r.best_upnl_after_200bp_bps,
+            best_upnl_after_max_mae_bps: r.best_upnl_after_max_mae_bps,
+            best_bbo_after_8h_bps: r.best_bbo_after_8h_bps,
+            be_near_miss_cnt: r.be_near_miss_cnt,
             exit_snap: r.exit_snap,
             tp_diag: r.tp_diag,
             exit_queue_wait_ms: r.exit_queue_wait_ms,

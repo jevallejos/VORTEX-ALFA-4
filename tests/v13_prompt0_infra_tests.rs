@@ -1005,17 +1005,17 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
         )?;
 
         let mut trades = Vec::new();
-        for (i, line) in fs::read_to_string(adir.join("trades.jsonl"))?
+        let mut seen_tids = BTreeSet::new();
+        for line in fs::read_to_string(adir.join("trades.jsonl"))?
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .enumerate()
         {
             let v: serde_json::Value = serde_json::from_str(line)?;
             check(v["arm"] == arm_json, "cross-contamination in trades.jsonl")?;
             let tr: VaultTradeRecord = serde_json::from_str(line)?;
             check(
-                tr.arm == arm_id && tr.trade_id == (i as u64) + 1,
-                "trade_id monotonic",
+                tr.arm == arm_id && tr.trade_id >= 1 && seen_tids.insert(tr.trade_id),
+                "trade_id positive and unique",
             )?;
             check(tr.drift_e8 == 0, "trade drift_e8 must be 0")?;
             check(
@@ -1049,6 +1049,11 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
             )?;
             trades.push(tr);
         }
+        let expected_tids: BTreeSet<u64> = (1..=(trades.len() as u64)).collect();
+        check(
+            seen_tids == expected_tids,
+            "trade_id must form exact bijection 1..=N per arm",
+        )?;
 
         let mut mk_ids = BTreeSet::new();
         let mut qa_dedup: BTreeMap<(String, i64), usize> = BTreeMap::new();
@@ -1085,6 +1090,7 @@ fn isolated_vaults_zero_cross_contamination() -> TestResult {
                 | VaultEventRecord::FlightBlackbox60s(_)
                 | VaultEventRecord::ShieldVetoSignal(_)
                 | VaultEventRecord::PostTpFirstHit60s(_)
+                | VaultEventRecord::PostAbort15s(_)
                 | VaultEventRecord::ManualCommandAck(_)
                 | VaultEventRecord::ManualCommandRejected(_)
                 | VaultEventRecord::GlobalDrainModeChanged { .. } => {}

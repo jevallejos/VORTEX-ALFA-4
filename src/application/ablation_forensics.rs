@@ -74,6 +74,8 @@ pub struct ClosedTradeBundle {
     pub compound_e8: i128,
     #[serde(default)]
     pub effective_clip_e8: i128,
+    #[serde(default)]
+    pub open_trade_id: u64,
 }
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -142,7 +144,7 @@ impl ForensicTracker {
     }
     pub fn on_tp_placed(&mut self, sym: &str, ts_ns: i64) {
         if let Some(m) = self.open_meta.get_mut(sym) {
-            m.0.tp_placed_ts_ns = Some(ts_ns);
+            m.0.tp_placed_ts_ns.get_or_insert(ts_ns);
         }
     }
     pub fn on_funding_cut(&mut self, sym: &str) {
@@ -172,7 +174,8 @@ impl ForensicTracker {
             (rec.hold_secs.max(0.0) * 1e9).round() as i64 * i64::from(rec.hold_secs.is_finite());
         let s = ct.saturating_sub(h);
         let fb = || mk_meta(PendingEntryMeta(s, 0, Default::default()), s, 0);
-        let mut f = self.open_meta.remove(&rq.symbol).unwrap_or_else(fb).0;
+        let PositionForensicMeta(mut f, open_trade_id) =
+            self.open_meta.remove(&rq.symbol).unwrap_or_else(fb);
         let fn_e8 = InstrumentSpecE8::notional_e8(rq.entry_px_e8, rq.qty_e8);
         let t = f.target_notional_e8;
         let g0 = f.tp_placed_ts_ns.unwrap_or(f.last_fill_ts_ns);
@@ -193,6 +196,7 @@ impl ForensicTracker {
             vault_locked_e8: 0,
             compound_e8: 0,
             effective_clip_e8: 0,
+            open_trade_id,
         }
     }
 }

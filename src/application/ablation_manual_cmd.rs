@@ -231,12 +231,18 @@ impl AblationRunner {
             books,
             ts.0,
         )?;
+        let resolved_tid = self
+            .closed_buf
+            .first()
+            .map(|b| b.open_trade_id)
+            .filter(|&id| id > 0)
+            .or(trade_id);
         let ack = ack_pos_ev(
             ts.0,
             arm_id,
             tier,
             cmd_id,
-            (symbol, side, trade_id),
+            (symbol, side, resolved_tid),
             (exit_px_e8, net_e8, reimbursed_e8, res_after),
         );
         self.emit_manual_ack(arm_idx, ack)
@@ -304,7 +310,11 @@ impl AblationRunner {
             arm_id,
             tier,
             cmd_id,
-            (cf_ev.reds_closed, cf_ev.net_post_e8, cf_ev.cycle_num),
+            (
+                cf_ev.open_count_at_flush,
+                cf_ev.net_post_e8,
+                cf_ev.cycle_num,
+            ),
             res_after,
         );
         self.emit_manual_ack(arm_idx, ack)

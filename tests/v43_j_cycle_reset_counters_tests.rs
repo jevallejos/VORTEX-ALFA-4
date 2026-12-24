@@ -1200,8 +1200,8 @@ fn test_cycle_v2_tracks_w_base_nonzero_resets_counters_and_ref_intact() -> TestR
         check(
             cf_ev["variant"] == "V2"
                 && ev_w_base > 0
-                && ev_w_base == w0.max(ev_op_after)
-                && ev_w_base == exp_w_base
+                && ev_w_base == w0
+                && ev_op_after > w0
                 && val_i128(cf_ev, "vault_transfer_e8")? > 0
                 && val_i128(cf_ev, "drift_e8")? == 0,
             &format!("{vdir}: events.jsonl CycleFlushV2 W_base invalid: {cf_ev}"),

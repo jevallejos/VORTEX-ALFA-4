@@ -1387,6 +1387,100 @@ class TestV4Integration(unittest.TestCase):
             self.assertEqual(rss_evs[0]["feeder_rss_kib"], 54321)
             self.assertIn("engine_rss_kib", rss_evs[0])
 
+    def test_bv07_oi_carryover_and_rollover(self) -> None:
+        syms = feeder.resolve_symbols("v4")
+        sym_set = frozenset(syms)
+        tickers = {s: feeder.TickerState() for s in syms}
+        out = CapturingStdout()
+        health = feeder.FeederHealth()
+        t0_ms = BASE_T0_MS
+        t1_ms = t0_ms + 28_800_000
+        expected_oi = 15_000_000_000_000_000_000
+        self.assertGreater(expected_oi, (1 << 63) - 1)
+
+        # 1. Initial ticker without openInterest emits None (never fabricates 0).
+        feeder.handle_bybit_ticker(
+            {
+                "ts": 1000,
+                "data": {
+                    "symbol": "1000PEPEUSDT",
+                    "fundingRate": "0.00010",
+                    "nextFundingTime": str(t0_ms),
+                    "markPrice": "0.00001234",
+                },
+            },
+            1_000_000_000,
+            tickers,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertEqual(len(out.events), 1)
+        self.assertIsNone(out.events[0]["open_interest_e8"])
+        self.assertIn('"open_interest_e8":null', out.lines[0])
+        self.assertFalse(out.events[0]["is_settlement"])
+
+        # 2. Ticker with 1000PEPEUSDT openInterest > i64::MAX emits exact arbitrary-precision int.
+        feeder.handle_bybit_ticker(
+            {
+                "ts": 2500,
+                "data": {
+                    "symbol": "1000PEPEUSDT",
+                    "openInterest": "150000000000",
+                },
+            },
+            2_500_000_000,
+            tickers,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertEqual(len(out.events), 2)
+        self.assertEqual(out.events[1]["open_interest_e8"], expected_oi)
+        self.assertIsInstance(out.events[1]["open_interest_e8"], int)
+        self.assertFalse(out.events[1]["is_settlement"])
+
+        # 3. Subsequent delta omitting openInterest (or zero) carries over exact OI without reset.
+        feeder.handle_bybit_ticker(
+            {
+                "ts": 4000,
+                "data": {
+                    "symbol": "1000PEPEUSDT",
+                    "markPrice": "0.00001235",
+                },
+            },
+            4_000_000_000,
+            tickers,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertEqual(len(out.events), 3)
+        self.assertEqual(out.events[2]["open_interest_e8"], expected_oi)
+        self.assertFalse(out.events[2]["is_settlement"])
+
+        # 4. Rollover settlement (is_settlement=True) preserves carried-over open_interest_e8.
+        feeder.handle_bybit_ticker(
+            {
+                "ts": 5500,
+                "data": {
+                    "symbol": "1000PEPEUSDT",
+                    "fundingRate": "0.00020",
+                    "nextFundingTime": str(t1_ms),
+                    "markPrice": "0.00001236",
+                },
+            },
+            5_500_000_000,
+            tickers,
+            out,
+            health,
+            sym_set,
+        )
+        self.assertEqual(len(out.events), 4)
+        self.assertTrue(out.events[3]["is_settlement"])
+        self.assertEqual(out.events[3]["open_interest_e8"], expected_oi)
+        self.assertAlmostEqual(out.events[3]["funding_rate"], 0.00010, places=12)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

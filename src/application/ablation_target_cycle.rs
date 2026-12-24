@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::ablation_fifo::FifoDualClockEngine;
-use crate::application::ablation_hooks::bbo_px;
+use crate::application::ablation_hooks::{bbo_px, gross_e8};
 use crate::application::ablation_ledger::PortfolioLedger;
 use crate::application::ablation_ledger_ops::BookMap;
 use crate::application::ablation_manual_state::collect_fifo_symbols;
@@ -18,6 +18,55 @@ use crate::domain::signals::ablation_signals::SignalEngine;
 use crate::domain::signals::ablation_types::ExitReason;
 
 type Res<T> = Result<T, DomainError>;
+
+#[derive(Copy, Clone, Debug, Default)]
+pub(crate) struct FlushCloseAccum {
+    pub open_cnt: usize,
+    pub red_cnt: usize,
+    pub green_cnt: usize,
+    pub actual_red_cost_e8: i128,
+    pub taker_fee_e8: i128,
+    pub flush_gross_e8: i128,
+}
+
+pub(crate) fn close_flush_leg(
+    acc: &mut FlushCloseAccum,
+    sym: &str,
+    ledger: &mut PortfolioLedger,
+    books: &BookMap,
+    sig_eng: &SignalEngine,
+    (ts_ns, reason): (i64, ExitReason),
+) -> Res<Option<LedgerClose>> {
+    let Some((side, entry_px, qty, exit_px)) = ledger
+        .positions
+        .get(sym)
+        .map(|p| (p.side, p.entry_px_e8, p.qty_e8, bbo_px(books, p)))
+    else {
+        return Ok(None);
+    };
+    let w_pre = ledger.wallet_e8;
+    let leg_gross = gross_e8(side, entry_px, exit_px, qty)?;
+    let Some(mut rec) = ledger.apply_exit_fill(sym, exit_px, qty, true, ts_ns, reason)? else {
+        return Ok(None);
+    };
+    let leg_cash = ledger.wallet_e8.saturating_sub(w_pre);
+    let leg_fee = leg_gross.saturating_sub(leg_cash);
+    acc.open_cnt = acc.open_cnt.saturating_add(1);
+    acc.taker_fee_e8 = acc.taker_fee_e8.saturating_add(leg_fee);
+    acc.flush_gross_e8 = acc.flush_gross_e8.saturating_add(leg_gross);
+    if leg_cash < 0 {
+        acc.red_cnt = acc.red_cnt.saturating_add(1);
+        acc.actual_red_cost_e8 = acc
+            .actual_red_cost_e8
+            .saturating_add(leg_cash.saturating_neg());
+    } else {
+        acc.green_cnt = acc.green_cnt.saturating_add(1);
+    }
+    rec.record.exit_snap =
+        capture_exit_micro_snap(sig_eng.symbol_state(sym), rec.record.side, ts_ns);
+    rec.record.exit_queue_wait_ms = resolve_exit_queue_wait_ms(reason, true, 0);
+    Ok(Some(rec))
+}
 
 /// Zero-alloc fixed-layout state for Target-MTM-All cycle flushing (`128 B`).
 #[repr(C)]
@@ -134,42 +183,23 @@ impl TargetCycleController {
     {
         let ts_ns = ts.0;
         self.ensure_started(ts_ns);
-        let (e_realizable, _, _) = Self::compute_realizable_equity_e8(ledger, books)?;
+        let (e_realizable, w_before, _) = Self::compute_realizable_equity_e8(ledger, books)?;
         self.state.last_realizable_e8 = e_realizable;
         let w_base = self.state.w0_e8.max(self.state.cycle_start_w_op_e8);
         let target_e8 = Self::compute_target_e8(self.state.w0_e8, w_base, self.state.target_bps);
-        self.state.cycle_op_gain_e8 = e_realizable.saturating_sub(w_base);
         if e_realizable < target_e8 {
             return Ok(None);
         }
 
-        let mut closed_positions = 0usize;
+        let mut acc = FlushCloseAccum::default();
         let syms: Vec<String> = ledger.positions.keys().cloned().collect();
         let fifo_syms = collect_fifo_symbols(fifo, &syms);
         for sym in &syms {
             fifo.cancel_all_for_symbol(sym, false, ts.0, ts.1);
             fifo.cancel_all_for_symbol(sym, true, ts.0, ts.1);
-            let Some((exit_px, qty)) = ledger
-                .positions
-                .get(sym)
-                .map(|p| (bbo_px(books, p), p.qty_e8))
-            else {
-                continue;
-            };
-            if let Some(mut rec) = ledger.apply_exit_fill(
-                sym,
-                exit_px,
-                qty,
-                true,
-                ts_ns,
-                ExitReason::CycleTargetFlush,
-            )? {
-                let st = sig_eng.symbol_state(sym);
-                rec.record.exit_snap = capture_exit_micro_snap(st, rec.record.side, ts_ns);
-                rec.record.exit_queue_wait_ms =
-                    resolve_exit_queue_wait_ms(ExitReason::CycleTargetFlush, true, 0);
+            let leg = (ts_ns, ExitReason::CycleTargetFlush);
+            if let Some(rec) = close_flush_leg(&mut acc, sym, ledger, books, sig_eng, leg)? {
                 on_closed(ledger, rec)?;
-                closed_positions = closed_positions.saturating_add(1);
             }
         }
         for sym in fifo_syms {
@@ -223,8 +253,8 @@ impl TargetCycleController {
             cycle_num: self.state.cycles_completed,
             cycle_elapsed_secs,
             g_cycle_e8: gain_vs_base,
-            cycle_op_gain_e8: net_gain,
-            actual_red_cost_e8: 0,
+            cycle_op_gain_e8: w_before.saturating_sub(w_base),
+            actual_red_cost_e8: acc.actual_red_cost_e8,
             net_post_e8,
             liq_debt_e8: self.state.liq_debt_e8,
             debt_paid_e8: liq_debt_paid,
@@ -232,15 +262,19 @@ impl TargetCycleController {
             capital_retained_e8: net_post_e8.saturating_sub(vault_swept),
             op_wallet_after_e8: w_op_post_sweep,
             vault_locked_after_e8: ledger.vault_locked_e8(),
-            reds_closed: closed_positions,
+            reds_closed: acc.red_cnt,
             babies_spared: 0,
-            taker_fills: closed_positions as u64,
+            taker_fills: acc.open_cnt as u64,
             theta_pct: (self.state.target_bps as f64) / 100.0,
             ratio_pct,
             drift_e8: ledger.drift_e8()?,
             target_bps: self.state.target_bps,
             cycle_start_w_op_e8: w_base,
             realizable_equity_e8: e_realizable,
+            open_count_at_flush: acc.open_cnt,
+            green_count_at_flush: acc.green_cnt,
+            taker_fee_paid_at_flush_e8: acc.taker_fee_e8,
+            flush_gross_e8: acc.flush_gross_e8,
         }))
     }
 

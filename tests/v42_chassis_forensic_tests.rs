@@ -230,8 +230,8 @@ fn read_jsonl<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, Box
 fn test_market_1m_slot_size_le_96_ohlc_min_l1_depth_and_carryover() -> TestResult {
     let slot_sz = std::mem::size_of::<MarketBar1mSlot>();
     check(
-        slot_sz <= 256 && slot_sz == 240,
-        &format!("MarketBar1mSlot size must be <= 256 (240), got {slot_sz}"),
+        slot_sz <= 256 && slot_sz == 256,
+        &format!("MarketBar1mSlot size must be <= 256 (256), got {slot_sz}"),
     )?;
 
     let mut tr = MarketBar1mTracker::new();
@@ -354,8 +354,8 @@ fn test_market_1m_slot_size_le_96_ohlc_min_l1_depth_and_carryover() -> TestResul
 fn test_trade_trajectory_5_size_le_40_stub_to_nonstub_30m_snap_and_be_touch() -> TestResult {
     let sz = std::mem::size_of::<TradeTrajectory5>();
     check(
-        sz <= 64,
-        &format!("TradeTrajectory5 size must be <= 64, got {sz}"),
+        sz <= 72,
+        &format!("TradeTrajectory5 size must be <= 72, got {sz}"),
     )?;
 
     // (a) Close < 30m leaves 30m snap and BE touch None

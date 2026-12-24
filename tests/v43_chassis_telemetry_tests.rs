@@ -145,6 +145,7 @@ fn ev_funding(
         mark_price_e8: mark_px_e8,
         index_price_e8: index_px_e8,
         is_settlement,
+        open_interest_e8: None,
     }
 }
 
@@ -310,22 +311,22 @@ fn read_jsonl_values(path: &Path) -> Result<Vec<serde_json::Value>, Box<dyn Erro
 #[test]
 fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
     const _: () = assert!(size_of::<MarketBar1mSlot>() <= 256);
-    const _: () = assert!(size_of::<MarketBar1mSlot>() == 240);
+    const _: () = assert!(size_of::<MarketBar1mSlot>() == 256);
     const _: () = assert!(size_of::<EntryMicroSnap>() <= 48);
     const _: () = assert!(size_of::<EntryMicroSnap>() == 32);
     const _: () = assert!(size_of::<QueueFillRealism>() == 12);
-    const _: () = assert!(size_of::<TradeTrajectory5>() <= 64);
+    const _: () = assert!(size_of::<TradeTrajectory5>() <= 72);
     const _: () = assert!(size_of::<ExitMicroSnap>() == 48);
     const _: () = assert!(size_of::<TpCeilingDiag>() <= 16);
     const _: () = assert!(size_of::<TpCeilingDiag>() == 12);
     const _: () = assert!(size_of::<FlightSample1s>() <= 96);
     const _: () = assert!(size_of::<FlightSample1s>() == 72);
-    const _: () = assert!(size_of::<Bg01Slot>() == 128);
-    const _: () = assert!(size_of::<[Bg01Slot; BG01_RING_CAP]>() == 16_384);
+    const _: () = assert!(size_of::<Bg01Slot>() == 144);
+    const _: () = assert!(size_of::<[Bg01Slot; BG01_RING_CAP]>() == 18_432);
     const _: () = assert!(size_of::<[Bg01Slot; BG01_RING_CAP]>() <= 20_480);
 
     check(
-        size_of::<MarketBar1mSlot>() == 240 && size_of::<MarketBar1mSlot>() <= 256,
+        size_of::<MarketBar1mSlot>() == 256 && size_of::<MarketBar1mSlot>() <= 256,
         &format!("MarketBar1mSlot size {}", size_of::<MarketBar1mSlot>()),
     )?;
     check(
@@ -337,7 +338,7 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
         &format!("QueueFillRealism size {}", size_of::<QueueFillRealism>()),
     )?;
     check(
-        size_of::<TradeTrajectory5>() <= 64,
+        size_of::<TradeTrajectory5>() <= 72,
         &format!("TradeTrajectory5 size {}", size_of::<TradeTrajectory5>()),
     )?;
     check(
@@ -353,7 +354,7 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
         &format!("FlightSample1s size {}", size_of::<FlightSample1s>()),
     )?;
     check(
-        size_of::<Bg01Slot>() == 128 && BG01_RING_CAP == 128,
+        size_of::<Bg01Slot>() == 144 && BG01_RING_CAP == 128,
         &format!(
             "Bg01Slot size {} cap {}",
             size_of::<Bg01Slot>(),
@@ -361,7 +362,7 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
         ),
     )?;
     check(
-        size_of::<[Bg01Slot; 128]>() == 16_384 && size_of::<[Bg01Slot; 128]>() <= 20_480,
+        size_of::<[Bg01Slot; 128]>() == 18_432 && size_of::<[Bg01Slot; 128]>() <= 20_480,
         &format!("[Bg01Slot; 128] size {}", size_of::<[Bg01Slot; 128]>()),
     )?;
 

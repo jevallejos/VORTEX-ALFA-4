@@ -42,7 +42,7 @@ pub enum Bg04CorridorOutcome {
     Timeout,
 }
 
-/// Fixed-size `128 B` post-TP BG-01/BG-04/BG-06 tracking slot.
+/// Fixed-size `144 B` post-TP BG-01/BG-04/BG-06 tracking slot.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct Bg01Slot {
@@ -56,7 +56,12 @@ pub struct Bg01Slot {
     pub post_mae_60s_bps: f32,
     pub tp_target_bps: f32,
     pub stop10_hit_spread_bps: f32,
+    pub ret_60s_bbo_bps: f32,
+    pub end_60s_spread_bps: f32,
+    pub post_mfe_60s_bbo_bps: f32,
+    pub post_mae_60s_bbo_bps: f32,
     pub first_hit_ms: u32,
+    pub exit_queue_wait_ms: u32,
     pub tp_p_ms: [u32; 3],
     pub run_ms: [u32; 4],
     pub tp_p_hit: [u8; 3],
@@ -67,10 +72,10 @@ pub struct Bg01Slot {
     pub first_hit_u8: u8,
     pub done_mask: u8,
     pub active: u8,
-    pub _pad: [u8; 7],
+    pub _pad: [u8; 3],
 }
 const _: () =
-    assert!(std::mem::size_of::<Bg01Slot>() == 128 && std::mem::size_of::<Bg01Slot>() <= 160);
+    assert!(std::mem::size_of::<Bg01Slot>() == 144 && std::mem::size_of::<Bg01Slot>() <= 160);
 
 pub const EMPTY_BG01: Bg01Slot = Bg01Slot {
     stop10_hit_same_l5_e8: 0,
@@ -83,7 +88,12 @@ pub const EMPTY_BG01: Bg01Slot = Bg01Slot {
     post_mae_60s_bps: 0.0,
     tp_target_bps: 0.0,
     stop10_hit_spread_bps: 0.0,
+    ret_60s_bbo_bps: 0.0,
+    end_60s_spread_bps: 0.0,
+    post_mfe_60s_bbo_bps: 0.0,
+    post_mae_60s_bbo_bps: 0.0,
     first_hit_ms: BG01_TIMEOUT_MS,
+    exit_queue_wait_ms: 0,
     tp_p_ms: [BG01_TIMEOUT_MS; 3],
     run_ms: [BG01_TIMEOUT_MS; 4],
     tp_p_hit: [0; 3],
@@ -94,7 +104,7 @@ pub const EMPTY_BG01: Bg01Slot = Bg01Slot {
     first_hit_u8: 0,
     done_mask: 0,
     active: 0,
-    _pad: [0; 7],
+    _pad: [0; 3],
 };
 
 /// Serializable BG-01/04/06 60s post-TP forensic event (`Tier100` across all arms).
@@ -151,16 +161,22 @@ pub struct PostTpFirstHit60sRecord {
         deserialize_with = "crate::domain::signals::ablation_enums::de_opt_i128"
     )]
     pub stop10_hit_same_l5_e8: Option<i128>,
+    #[serde(default)]
+    pub ret_60s_bbo_bps: f32,
+    #[serde(default)]
+    pub end_60s_spread_bps: f32,
+    #[serde(default)]
+    pub post_mfe_60s_bbo_bps: f32,
+    #[serde(default)]
+    pub post_mae_60s_bbo_bps: f32,
+    #[serde(default)]
+    pub exit_queue_wait_ms: u32,
 }
 
-/// Evaluates executable-BBO BG-04 first-passage barriers and BG-06 stop-10 liquidity capture.
+/// Evaluates executable-BBO BG-01B/BG-04 first-passage barriers and BG-06 stop-10 liquidity capture.
 pub fn eval_bg04_bg06_tick(s: &mut Bg01Slot, bbo: (i64, i64), l5_e8: (i128, i128), now: i64) {
     let (bid, ask) = bbo;
     if bid <= 0 || ask < bid || s.exit_px_e8 <= 0 || now < s.close_ts_ns {
-        return;
-    }
-    let el = now.saturating_sub(s.close_ts_ns);
-    if el > 60 * S {
         return;
     }
     let is_long = s.side_u8 == 0;
@@ -168,9 +184,32 @@ pub fn eval_bg04_bg06_tick(s: &mut Bg01Slot, bbo: (i64, i64), l5_e8: (i128, i128
     let sign = if is_long { 1.0_f64 } else { -1.0_f64 };
     let exit_f = s.exit_px_e8 as f64;
     let d_tp_bps = sign * ((exec_px as f64 - exit_f) / exit_f) * BPS_PER_UNIT;
-    if !d_tp_bps.is_finite() {
+    let d_f32 = d_tp_bps as f32;
+    if !d_tp_bps.is_finite() || !d_f32.is_finite() {
         return;
     }
+    let sp = 2e4 * (ask as f64 - bid as f64) / (ask as f64 + bid as f64);
+    let sp_f32 = if sp.is_finite() && (sp as f32).is_finite() {
+        sp as f32
+    } else {
+        0.0
+    };
+    let el = now.saturating_sub(s.close_ts_ns);
+    if el > 60 * S {
+        s.ret_60s_bbo_bps = d_f32;
+        s.end_60s_spread_bps = sp_f32;
+        if (s.done_mask & 16) == 0 {
+            s.post_mfe_60s_bbo_bps = s.post_mfe_60s_bbo_bps.max(d_f32);
+            s.post_mae_60s_bbo_bps = s.post_mae_60s_bbo_bps.min(d_f32);
+            s.done_mask |= 16;
+        }
+        return;
+    }
+    s.ret_60s_bbo_bps = d_f32;
+    s.end_60s_spread_bps = sp_f32;
+    s.post_mfe_60s_bbo_bps = s.post_mfe_60s_bbo_bps.max(d_f32);
+    s.post_mae_60s_bbo_bps = s.post_mae_60s_bbo_bps.min(d_f32);
+    s.done_mask |= 16;
     let has_entry = s.entry_px_e8 > 0;
     let d_ent_bps = if has_entry {
         let ent_f = s.entry_px_e8 as f64;
@@ -190,6 +229,7 @@ pub fn eval_bg04_bg06_tick(s: &mut Bg01Slot, bbo: (i64, i64), l5_e8: (i128, i128
             }
         }
     }
+    let prev_run10_20 = s.run_hit[3];
     for (i, &(minus_a, b)) in BG04_CORRIDOR_BPS.iter().enumerate() {
         if s.run_hit[i] == 0 {
             if d_tp_bps >= b {
@@ -203,14 +243,9 @@ pub fn eval_bg04_bg06_tick(s: &mut Bg01Slot, bbo: (i64, i64), l5_e8: (i128, i128
     }
     s.first_hit_u8 = s.run_hit[3];
     s.first_hit_ms = s.run_ms[3];
-    if (s.done_mask & 8) == 0 && d_tp_bps <= -10.0 {
+    if (s.done_mask & 8) == 0 && prev_run10_20 == 0 && d_tp_bps <= -10.0 {
         s.done_mask |= 8;
-        let sp = 2e4 * (ask as f64 - bid as f64) / (ask as f64 + bid as f64);
-        s.stop10_hit_spread_bps = if sp.is_finite() && (sp as f32).is_finite() {
-            sp as f32
-        } else {
-            0.0
-        };
+        s.stop10_hit_spread_bps = sp_f32;
         s.stop10_hit_same_l5_e8 = if is_long { l5_e8.0 } else { l5_e8.1 };
     }
 }
@@ -276,5 +311,10 @@ pub fn build_bg01_record(
         run_10_20_ms: run_ms(3),
         stop10_hit_spread_bps: stop10_hit.then_some(s.stop10_hit_spread_bps),
         stop10_hit_same_l5_e8: stop10_hit.then_some(s.stop10_hit_same_l5_e8),
+        ret_60s_bbo_bps: s.ret_60s_bbo_bps,
+        end_60s_spread_bps: s.end_60s_spread_bps,
+        post_mfe_60s_bbo_bps: s.post_mfe_60s_bbo_bps,
+        post_mae_60s_bbo_bps: s.post_mae_60s_bbo_bps,
+        exit_queue_wait_ms: s.exit_queue_wait_ms,
     }
 }

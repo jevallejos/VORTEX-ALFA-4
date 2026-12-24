@@ -122,6 +122,7 @@ fn ev_fund(t: i64, sym: &str, rate: f64, mark_px: i64) -> LiveEvent {
         mark_price_e8: mark_px,
         index_price_e8: 0,
         is_settlement: true,
+        open_interest_e8: None,
     }
 }
 

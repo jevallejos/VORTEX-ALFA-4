@@ -165,6 +165,7 @@ fn ev_funding(t: i64, sym: &str, fr: f64, px: i64, set: bool) -> LiveEvent {
         mark_price_e8: px,
         index_price_e8: px,
         is_settlement: set,
+        open_interest_e8: None,
     }
 }
 
@@ -684,9 +685,9 @@ fn point3_bg01_tier100_all_14_arms_under_no_post_close_and_zero_other_tiers() ->
 #[test]
 fn point4_bg04_matrices_a_b_executable_bbo_vs_mid_long_and_short_and_slot_size() -> TestResult {
     check(
-        size_of::<Bg01Slot>() == 128 && size_of::<Bg01Slot>() <= 160,
+        size_of::<Bg01Slot>() == 144 && size_of::<Bg01Slot>() <= 160,
         &format!(
-            "Bg01Slot size must be 128 <= 160, got {}",
+            "Bg01Slot size must be 144 <= 160, got {}",
             size_of::<Bg01Slot>()
         ),
     )?;

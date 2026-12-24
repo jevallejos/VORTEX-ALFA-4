@@ -190,7 +190,7 @@ class _ArmVaultCache:
                     self.last_dir_drift_6h_bps = dd_bps
             return
 
-        if et in ("queue_abort", "slot_veto_signal"):
+        if et in ("queue_abort", "slot_veto_signal", "post_abort_15s"):
             return
 
         if et == "post_close_update":

@@ -732,7 +732,10 @@ fn test_2a_target_cycle_controller_taker_fee_gate_carveout_net5050_noloop() -> T
     let ev = res_flush.ok_or("expected TargetMtmAll flush once E_realizable >= target_e8")?;
     check(
         ev.variant == CycleFlushVariant::TargetMtmAll
-            && ev.reds_closed == 3
+            && ev.reds_closed == 2
+            && ev.green_count_at_flush == 1
+            && ev.open_count_at_flush == 3
+            && ev.actual_red_cost_e8 > 0
             && ev.taker_fills == 3
             && ev.babies_spared == 0
             && ev.drift_e8 == 0
@@ -1048,7 +1051,13 @@ fn test_2b_e2e_target_v3_1pct_and_v4_tier_3pct_vs_1pct_with_vaults() -> TestResu
             let dr = ce["drift_e8"].as_i64().ok_or("dr")?;
             let rc = ce["reds_closed"].as_u64().ok_or("rc")?;
             check(
-                ce["variant"] == "TargetMtmAll" && dr == 0 && vt == np / 2 && rc == 3,
+                ce["variant"] == "TargetMtmAll"
+                    && dr == 0
+                    && vt == np / 2
+                    && rc == 2
+                    && ce["green_count_at_flush"] == 1
+                    && ce["open_count_at_flush"] == 3
+                    && ce["actual_red_cost_e8"].as_i64().is_some_and(|v| v > 0),
                 &format!("{vdir}: CycleFlush event invariant failed"),
             )?;
         }

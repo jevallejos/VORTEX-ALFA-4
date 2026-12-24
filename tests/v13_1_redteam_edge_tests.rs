@@ -133,6 +133,7 @@ fn ev_funding(
         mark_price_e8: mark_px,
         index_price_e8: 0,
         is_settlement,
+        open_interest_e8: None,
     }
 }
 

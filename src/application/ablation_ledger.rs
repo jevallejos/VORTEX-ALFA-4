@@ -42,6 +42,10 @@ pub struct PortfolioLedger {
     pub queue_aborts_count: u64,
     pub tranche_collapse_count: u64,
     pub skipped_min_notional_count: u64,
+    #[serde(default)]
+    pub stale_entry_cancels_count: u64,
+    #[serde(default)]
+    pub post_only_rejects_count: u64,
     pub veto_breakdown: VetoCounts,
 }
 
@@ -83,6 +87,8 @@ impl PortfolioLedger {
             queue_aborts_count: 0,
             tranche_collapse_count: 0,
             skipped_min_notional_count: 0,
+            stale_entry_cancels_count: 0,
+            post_only_rejects_count: 0,
             veto_breakdown: VetoCounts::default(),
         }
     }
