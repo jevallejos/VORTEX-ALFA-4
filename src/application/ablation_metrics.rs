@@ -199,6 +199,10 @@ pub fn build_arm_snapshot(
         cycle_dd_vetoes: l.veto_breakdown.dir_drift,
         stale_entry_cancels_count: l.stale_entry_cancels_count,
         post_only_rejects_count: l.post_only_rejects_count,
+        cycle_peak_realizable_gain_e8: 0,
+        cycle_peak_ts_ns: 0,
+        cycle_min_realizable_gain_e8: 0,
+        cycle_min_ratio_post24h_bps: None,
     })
 }
 
@@ -226,6 +230,10 @@ pub(crate) fn build_arm_snap_cf(
     s.cycle_liquidations = cv.cycle_liquidations;
     s.cycle_a24_vetoes = cv.cycle_a24_vetoes;
     s.cycle_dd_vetoes = cv.cycle_dd_vetoes;
+    s.cycle_peak_realizable_gain_e8 = cv.cycle_peak_realizable_gain_e8;
+    s.cycle_peak_ts_ns = cv.cycle_peak_ts_ns;
+    s.cycle_min_realizable_gain_e8 = cv.cycle_min_realizable_gain_e8;
+    s.cycle_min_ratio_post24h_bps = cv.cycle_min_ratio_post24h_bps;
     Ok(s)
 }
 

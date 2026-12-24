@@ -325,6 +325,7 @@ impl AblationVaultHub {
         }
         let all = VaultSummaryAll {
             run_id,
+            engine_version: VORTEX_ENGINE_VERSION.to_owned(),
             global_max_abs_drift_e8: sum.global_max_abs_drift_e8,
             arm_vaults,
             summary: sum.clone(),

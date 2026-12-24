@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{json, Value};
 use vortex_alfa::application::ablation_bg01_eval::Bg01Slot;
 use vortex_alfa::application::ablation_bg01_tracker::Bg01ArmTray;
+use vortex_alfa::application::ablation_cycle_counters::CycleExtremaState;
 use vortex_alfa::application::ablation_dir_drift::DirDriftSymbolState;
 use vortex_alfa::application::ablation_fifo::FifoDualClockEngine;
 use vortex_alfa::application::ablation_flight_types::FlightSample1s;
@@ -48,8 +49,9 @@ const _: () = assert!(size_of::<TargetCycleState>() == 128);
 const _: () = assert!(size_of::<FlightSample1s>() == 72);
 const _: () = assert!(size_of::<TradeTrajectory5>() <= 72);
 const _: () = assert!(size_of::<DirDriftSymbolState>() == 5_824);
-const _: () = assert!(size_of::<EntryMicroSnap>() == 32);
+const _: () = assert!(size_of::<EntryMicroSnap>() == 56);
 const _: () = assert!(size_of::<ExitMicroSnap>() == 48);
+const _: () = assert!(size_of::<CycleExtremaState>() == 64);
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -730,8 +732,9 @@ fn test_3_f64_guards_fifo_book_reuse_and_repr_c_size_of_contracts() -> TestResul
             && size_of::<FlightSample1s>() == 72
             && size_of::<TradeTrajectory5>() <= 72
             && size_of::<DirDriftSymbolState>() == 5_824
-            && size_of::<EntryMicroSnap>() == 32
-            && size_of::<ExitMicroSnap>() == 48,
+            && size_of::<EntryMicroSnap>() == 56
+            && size_of::<ExitMicroSnap>() == 48
+            && size_of::<CycleExtremaState>() == 64,
         "#[repr(C)] size_of contract failed",
     )?;
     Ok(())

@@ -97,7 +97,7 @@ pub(crate) fn evaluate_surgical_pruning(
                         ts,
                     );
                     events.push(mk_ev(
-                        ts.0,
+                        (ts.0, ctx.forensics.open_trade_id(sym)),
                         sym.clone(),
                         p.side,
                         PruneRule::AntiStub,
@@ -124,7 +124,7 @@ pub(crate) fn evaluate_surgical_pruning(
             cancel_evict(ctx.fifo, sym, ts);
             send_stub_maker(ctx.fifo, p, mark_px, (bbo, sp), ts);
             events.push(mk_ev(
-                ts.0,
+                (ts.0, ctx.forensics.open_trade_id(sym)),
                 sym.clone(),
                 p.side,
                 PruneRule::AntiStub,
@@ -160,7 +160,8 @@ pub(crate) fn evaluate_surgical_pruning(
                     .or_default()
                     .breakeven_decay_active = true;
                 let (rl, ac) = (PruneRule::BreakevenDecay, "requote_breakeven_tp");
-                events.push(mk_ev(ts.0, sym.clone(), p.side, rl, ac, vals));
+                let tid = ctx.forensics.open_trade_id(sym);
+                events.push(mk_ev((ts.0, tid), sym.clone(), p.side, rl, ac, vals));
             }
         }
     }

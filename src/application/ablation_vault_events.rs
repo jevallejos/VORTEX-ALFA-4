@@ -39,6 +39,8 @@ pub enum VaultEventRecord {
         ts_ns: i64,
         arm: ArmId,
         tier: CapitalTier,
+        #[serde(default)]
+        trade_id: u64,
         symbol: String,
         funding_rate: f64,
         mark_price_e8: i64,
@@ -106,6 +108,8 @@ pub enum VaultEventRecord {
         ts_ns: i64,
         arm: ArmId,
         tier: CapitalTier,
+        #[serde(default)]
+        trade_id: u64,
         symbol: String,
         side: Side,
         rule: PruneRule,
@@ -158,6 +162,14 @@ pub enum VaultEventRecord {
         taker_fee_paid_at_flush_e8: i128,
         #[serde(default)]
         flush_gross_e8: i128,
+        #[serde(default)]
+        cycle_peak_realizable_gain_e8: i128,
+        #[serde(default)]
+        cycle_peak_ts_ns: i64,
+        #[serde(default)]
+        cycle_min_realizable_gain_e8: i128,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cycle_min_ratio_post24h_bps: Option<u32>,
     },
     SlotVetoSignal {
         ts_ns: i64,

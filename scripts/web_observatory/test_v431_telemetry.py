@@ -21,6 +21,7 @@ from web_observatory import E8, V4_ARMS  # noqa: E402
 from web_observatory._test_v43_fixtures import (  # noqa: E402
     BASE_TS_NS, _build_v43_vault, _make_bg01_event, _make_trade, _write_jsonl,
 )
+from web_observatory.live_matrix_reader import LiveMatrixReader  # noqa: E402
 from web_observatory.vault_records import _TradeRec  # noqa: E402
 from web_observatory.vault_store import VaultObservatoryStore  # noqa: E402
 from web_observatory.vault_trades_query import query_arm_trades  # noqa: E402
@@ -215,6 +216,43 @@ class TestV431Telemetry(unittest.TestCase):
                         seen.add(it["trade_id"])
                         self.assertEqual((it["markout_1s_bps"], it["markout_5s_bps"], it["markout_15s_bps"], it["markout_60s_bps"]), _mk_tuple(it["trade_id"]))
             self.assertEqual(seen, set(tracked))
+
+    def test_5_v431b_ls01_tid02_rc02_bv03b_and_legacy_retrocompat(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="v431b_obs_") as tmp:
+            vdir, ldir = Path(tmp) / "v431b", Path(tmp) / "legacy"
+            _build_v43_vault(vdir, trades_per_arm=2, mkt_pulses=1)
+            sum_p, lm_p = vdir / "summary_all.json", vdir / "live_matrix.json"
+            sum_obj = {**json.loads(sum_p.read_text("utf-8")), "engine_version": "v4.3.1"}
+            sum_p.unlink()
+            rc02 = {"cycle_peak_realizable_gain_e8": 5 * E8, "cycle_peak_ts_ns": BASE_TS_NS + 50, "cycle_min_realizable_gain_e8": -E8}
+            lat = {**json.loads((vdir / "latest_state.json").read_text("utf-8")), "engine_version": "v4.3.1"}
+            lat["snapshots"] = [{**s, **rc02, **({"cycle_min_ratio_post24h_bps": 1420} if s["arm"] == "M3CycleV2" else {})} for s in lat["snapshots"]]
+            op0 = {"arm": "M3CycleV2", "tier": "Tier100", "symbol": "SOLUSDT", "side": "Long", "qty_e8": E8, "entry_px_e8": 100 * E8, "mark_px_e8": 100 * E8, "liq_px_e8": 81 * E8, "upnl_e8": 0, "hold_secs": 120.0, "entry_ts_ns": BASE_TS_NS}
+            lat["open_positions"] = [{**op0, "trade_id": 77, "open_fund_e8": 50_000, "open_fee_e8": 200_000, "fill_ratio_bps": 4000, "mae_bps": 345.67}]
+            (vdir / "latest_state.json").write_text(json.dumps(lat), encoding="utf-8")
+            lm_p.write_text(json.dumps({"schema_version": 1, "engine_version": "v4.3.1", "status": "RUNNING", "live_seq": 1, "ts_ns": BASE_TS_NS, "portfolios": lat["snapshots"]}), encoding="utf-8")
+            _write_jsonl(vdir / "M3_CycleV2" / "trades.jsonl", [{**_make_trade("M3CycleV2", "Tier100", 77, "SOLUSDT", "Long", 30), "entry_tfi_10s": 0.4, "entry_er_5m": 0.65, "entry_sigma_15m_bps": 42.1, "entry_btc_u_bps": 7.5, "entry_same_l5_usd": 50000.0}])
+            _write_jsonl(vdir / "M3_CycleV2" / "events.jsonl", [{"event_type": "prune_action", "ts_ns": BASE_TS_NS + 10, "arm": "M3CycleV2", "tier": "Tier100", "trade_id": 77, "symbol": "SOLUSDT", "side": "Long", "rule": "BreakevenDecay", "action": "requote_breakeven_tp", "cost_e8": 0, "mae_bps": 150.0}, {"event_type": "funding_settlement", "ts_ns": BASE_TS_NS + 20, "arm": "M3CycleV2", "tier": "Tier100", "trade_id": 77, "symbol": "SOLUSDT", "mark_price_e8": 100 * E8, "funding_cost_e8": 50_000}, {"event_type": "cycle_flush", "ts_ns": BASE_TS_NS + 30, "arm": "M3CycleV2", "tier": "Tier100", "variant": "V2", "cycle_num": 1, **rc02, "cycle_min_ratio_post24h_bps": 1420}])
+            tracemalloc.start()
+            try:
+                st, lm = VaultObservatoryStore(vault_dir=vdir), LiveMatrixReader(lm_p, vault_dir=vdir).read_normalized()
+                pay, evs, trs = st.get_audit_payload(), st.get_arm_events("M3CycleV2", "Tier100")["items"], st.get_arm_trades("M3CycleV2", "Tier100")["items"]
+                sum_p.write_text(json.dumps(sum_obj), encoding="utf-8")
+                pay_eof, (_, peak) = st.get_audit_payload(), tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            self.assertEqual((pay["status"], pay_eof["status"], pay["open_positions"][0]["mae_bps"], len(trs)), ("PULSE", "FINAL_SUMMARY", 345.67, 1))
+            self.assertEqual({e["event_type"]: e["trade_id"] for e in evs if e["event_type"] in ("prune_action", "funding_settlement")}, {"prune_action": 77, "funding_settlement": 77})
+            self.assertTrue(lm is not None and len(lm["portfolios"]) == 64 and peak < 25 * 1024 * 1024)
+            _build_v43_vault(ldir, trades_per_arm=1, mkt_pulses=1)
+            (ldir / "summary_all.json").unlink()
+            leg_lat = {**json.loads((ldir / "latest_state.json").read_text("utf-8")), "open_positions": [op0]}
+            (ldir / "latest_state.json").write_text(json.dumps(leg_lat), encoding="utf-8")
+            _write_jsonl(ldir / "M3_CycleV2" / "events.jsonl", [{"event_type": "prune_action", "ts_ns": BASE_TS_NS + 1, "arm": "M3CycleV2", "tier": "Tier100", "symbol": "SOLUSDT", "side": "Long", "rule": "AntiStub", "action": "maker_bbo_evict", "cost_e8": 0, "mae_bps": 5.0}, {"event_type": "funding_settlement", "ts_ns": BASE_TS_NS + 2, "arm": "M3CycleV2", "tier": "Tier100", "symbol": "SOLUSDT", "mark_price_e8": 100 * E8, "funding_cost_e8": 1000}])
+            leg_lm = ldir / "live_matrix.json"
+            leg_lm.write_text(json.dumps({"schema_version": 1, "status": "RUNNING", "live_seq": 1, "ts_ns": BASE_TS_NS, "portfolios": leg_lat["snapshots"]}), encoding="utf-8")
+            leg_pay = VaultObservatoryStore(vault_dir=ldir).get_audit_payload()
+            self.assertEqual((leg_pay["status"], leg_pay["open_positions"][0]["mae_bps"], len(LiveMatrixReader(leg_lm, vault_dir=ldir).read_normalized()["portfolios"])), ("PULSE", 0.0, 64))
 
 
 if __name__ == "__main__":

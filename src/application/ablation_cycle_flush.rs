@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::application::ablation_cycle_counters::{observe_v2_trigger_extrema, CycleExtremaState};
 use crate::application::ablation_fifo::{FifoDualClockEngine, WireAction};
 pub(crate) use crate::application::ablation_hooks::manage_escape_step;
 use crate::application::ablation_hooks::opp;
 use crate::application::ablation_ledger::PortfolioLedger;
-use crate::application::ablation_policy::{BboMap, SpecMap, Ts};
+use crate::application::ablation_policy::{BboMap, Ts};
 use crate::domain::cycle_flush::*;
 use crate::domain::error::DomainError;
 use crate::domain::signals::ablation_types::*;
@@ -121,7 +122,7 @@ impl CycleFlushController {
             l_mat_e8,
         })
     }
-    fn scan_reds_into(
+    pub(crate) fn scan_reds_into(
         l: &PortfolioLedger,
         books: &BboMap,
         now_ns: i64,
@@ -153,7 +154,7 @@ impl CycleFlushController {
         mut rt: FlushRt<'_>,
         ts: Ts,
         b: &BboMap,
-        _: &SpecMap,
+        ext: &mut CycleExtremaState,
     ) -> Res<Option<CycleFlushEvent>> {
         if self.flush_in_progress {
             return self.step_executing(l, &mut rt, ts, b);
@@ -163,6 +164,7 @@ impl CycleFlushController {
             .state
             .evaluate(ts.0, l.w_op_e8(), total_reds, mature_cnt, l_mat_e8, false);
         if act == CycleEvalAction::StartTakerExec {
+            observe_v2_trigger_extrema(ext, &self.state, l, b, ts.0, l_mat_e8)?;
             let rb = Self::collect_reds(l, b, ts.0)?;
             return self.begin_flush(l, &mut rt, ts, b, rb);
         }
@@ -275,6 +277,10 @@ impl CycleFlushController {
             green_count_at_flush: self.flush_green_count,
             taker_fee_paid_at_flush_e8: self.flush_taker_fee_e8,
             flush_gross_e8: self.flush_gross_e8,
+            cycle_peak_realizable_gain_e8: 0,
+            cycle_peak_ts_ns: 0,
+            cycle_min_realizable_gain_e8: 0,
+            cycle_min_ratio_post24h_bps: None,
         };
         *self = Self::new(st.variant);
         self.state = st;

@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::ablation_telemetry::OpenPosition;
 use crate::domain::arms::m2_steroids_core::GREEN_OPT_TP_MAX_BPS;
-use crate::domain::signals::ablation_signals::SymbolMicroState;
+use crate::domain::signals::ablation_signals::{SignalEngine, SymbolMicroState};
 use crate::domain::signals::ablation_types::ExitReason;
 use crate::domain::types::{Side, BPS_PER_UNIT, SCALE_E8};
 
-/// Causal entry-time L1/basis/OFI/Hawkes/spread microstructure snapshot (`32 B <= 48 B`).
+/// Causal entry-time L1/L5/basis/OFI/TFI/ER/sigma/BTC/Hawkes/spread snapshot (`56 B <= 64 B`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -19,8 +19,15 @@ pub struct EntryMicroSnap {
     pub entry_ofi_10s: f32,
     pub entry_hawkes_rho: f32,
     pub entry_spread_bps: f32,
+    pub entry_tfi_10s: f32,
+    pub entry_er_5m: f32,
+    pub entry_sigma_15m_bps: f32,
+    pub entry_btc_u_bps: f32,
+    pub entry_same_l5_usd: f32,
 }
-const _: () = assert!(std::mem::size_of::<EntryMicroSnap>() == 32);
+const _: () = assert!(
+    std::mem::size_of::<EntryMicroSnap>() == 56 && std::mem::size_of::<EntryMicroSnap>() <= 64
+);
 
 /// Entry queue fill realism metrics (`12 B`).
 #[repr(C)]
@@ -95,15 +102,32 @@ fn notional_e8(px_e8: i64, qty_e8: i64) -> i64 {
     raw.clamp(0, i128::from(i64::MAX)) as i64
 }
 
-/// Captures entry-time microstructure telemetry from `SymbolMicroState` at `ts_ns`.
+/// Captures entry-time microstructure telemetry from `SymbolMicroState` at `ts_ns` (BV-03/BV-03B).
 #[must_use]
-pub fn capture_entry_micro_snap(st: Option<&SymbolMicroState>, ts_ns: i64) -> EntryMicroSnap {
+pub fn capture_entry_micro_snap(
+    st: Option<&SymbolMicroState>,
+    side: Side,
+    btc_u_bps: f64,
+    ts_ns: i64,
+) -> EntryMicroSnap {
     let Some(s) = st else {
-        return EntryMicroSnap::default();
+        return EntryMicroSnap {
+            entry_btc_u_bps: fin_f32(btc_u_bps),
+            ..EntryMicroSnap::default()
+        };
     };
     let (entry_bid_l1_e8, entry_ask_l1_e8) = s.latest_bbo().map_or((0, 0), |(bp, ap, bq, aq)| {
         (notional_e8(bp, bq), notional_e8(ap, aq))
     });
+    let same_l5_e8 = s.bg05.opp_l5_e8(match side {
+        Side::Long => Side::Short,
+        Side::Short => Side::Long,
+    });
+    let entry_same_l5_usd = if same_l5_e8 > 0 {
+        fin_f32((same_l5_e8 as f64) / (SCALE_E8 as f64))
+    } else {
+        0.0
+    };
     EntryMicroSnap {
         entry_bid_l1_e8,
         entry_ask_l1_e8,
@@ -111,6 +135,11 @@ pub fn capture_entry_micro_snap(st: Option<&SymbolMicroState>, ts_ns: i64) -> En
         entry_ofi_10s: fin_f32(s.ofi_10s_at(ts_ns)),
         entry_hawkes_rho: fin_f32(s.hawkes_rho_at(ts_ns)),
         entry_spread_bps: fin_f32(s.spread_bps()),
+        entry_tfi_10s: fin_f32_direct(s.bg05.tfi_10s_at(ts_ns)),
+        entry_er_5m: fin_f32_direct(s.bg05.er_5m()),
+        entry_sigma_15m_bps: fin_f32_direct(s.bg05.sigma_15m_bps()),
+        entry_btc_u_bps: fin_f32(btc_u_bps),
+        entry_same_l5_usd,
     }
 }
 
@@ -207,18 +236,20 @@ pub fn compute_l1_ratio_at_fill(
     fin_f32((fill_qty_e8 as f64) / (l1_qty as f64))
 }
 
-/// Records BV-03 entry microstructure snapshot and BV-05 queue realism onto `OpenPosition`.
+/// Records BV-03/BV-03B entry microstructure snapshot and BV-05 queue realism onto `OpenPosition`.
 pub fn apply_entry_fill_sensors(
     pos: &mut OpenPosition,
     first: bool,
     fill_side: Side,
     fill_qty_e8: i64,
     queue_wait_ms: u32,
-    st: Option<&SymbolMicroState>,
+    sig_eng: &SignalEngine,
     fill_ts_ns: i64,
 ) {
     if first {
-        pos.entry_snap = capture_entry_micro_snap(st, fill_ts_ns);
+        let st = sig_eng.symbol_state(&pos.symbol);
+        let btc_u_bps = sig_eng.btc_oracle().u_btc_10s_bps(fill_ts_ns);
+        pos.entry_snap = capture_entry_micro_snap(st, fill_side, btc_u_bps, fill_ts_ns);
         pos.queue_realism.queue_wait_ms = queue_wait_ms;
         pos.queue_realism.l1_ratio_at_fill = compute_l1_ratio_at_fill(
             fill_side,

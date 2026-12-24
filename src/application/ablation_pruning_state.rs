@@ -142,6 +142,7 @@ impl PruningTracker {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PruneEvent {
     pub ts_ns: i64,
+    pub trade_id: u64,
     pub symbol: String,
     pub side: Side,
     pub rule: PruneRule,
@@ -197,7 +198,7 @@ pub(crate) fn calc_pos_risk(p: &OpenPosition, mark_px: i64) -> (f64, f64, f64) {
 }
 
 pub(crate) fn mk_ev(
-    ts_ns: i64,
+    ts_tid: (i64, u64),
     sym: String,
     side: Side,
     rule: PruneRule,
@@ -205,7 +206,8 @@ pub(crate) fn mk_ev(
     vals: (i128, f64, f64, f64, f64, i128),
 ) -> PruneEvent {
     PruneEvent {
-        ts_ns,
+        ts_ns: ts_tid.0,
+        trade_id: ts_tid.1,
         symbol: sym,
         side,
         rule,

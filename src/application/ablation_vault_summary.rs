@@ -130,7 +130,8 @@ pub(crate) fn build_pulse_from_arms(
     for a in arms {
         snapshots.push(a.snapshot(books, None)?);
         let env = (books, specs, sig_eng, r_ev.0);
-        let op = build_open_positions(&a.ledger, &a.fifo, &a.green_tp, a.policy, env)?;
+        let op =
+            build_open_positions(&a.ledger, &a.fifo, &a.green_tp, &a.forensics, a.policy, env)?;
         open_positions.extend(op);
     }
     Ok(AblationPulse {
@@ -243,6 +244,7 @@ pub(crate) fn write_latest_state(
 ) -> Result<(), DomainError> {
     let st = VaultLatestState {
         run_id,
+        engine_version: VORTEX_ENGINE_VERSION.to_owned(),
         pulse_seq,
         ts_ns,
         uptime_secs: meta.uptime_secs,

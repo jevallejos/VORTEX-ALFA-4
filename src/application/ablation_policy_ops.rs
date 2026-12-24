@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::application::ablation_cycle_counters::{
+    finish_v2_cycle_extrema, sample_arm_cycle_extrema, CycleTotalsSnapshot,
+};
 use crate::application::{
-    ablation_cycle_counters::CycleTotalsSnapshot, ablation_cycle_flush::*,
-    ablation_dir_drift::DirDriftDecision, ablation_hooks::*, ablation_ledger::PortfolioLedger,
-    ablation_metrics::*, ablation_policy::*, ablation_post_abort::AbortedEntryMeta,
-    ablation_pruning::*, ablation_shield_veto::*, ablation_telemetry::LedgerClose,
-    ablation_v43_sensors::*, ablation_vault::AblationVaultHub,
+    ablation_cycle_flush::*, ablation_dir_drift::DirDriftDecision, ablation_hooks::*,
+    ablation_ledger::PortfolioLedger, ablation_metrics::*, ablation_policy::*,
+    ablation_post_abort::AbortedEntryMeta, ablation_pruning::*, ablation_shield_veto::*,
+    ablation_telemetry::LedgerClose, ablation_v43_sensors::*, ablation_vault::AblationVaultHub,
 };
 use crate::domain::arms::TpPlacementMode;
 use crate::domain::cycle_flush::CycleFlushEvent;
@@ -84,17 +86,36 @@ impl ArmRuntime {
         &mut self,
         ts: Ts,
         books: &BboMap,
-        specs: &SpecMap,
+        _specs: &SpecMap,
     ) -> Res<Option<CycleFlushEvent>> {
-        let Some(cf) = self.cycle_flush.as_mut() else {
+        let Some(mut cf) = self.cycle_flush.take() else {
             return Ok(None);
         };
         let rt = (&mut self.fifo, &mut self.taker_sent, &mut self.green_tp);
-        if let Some(ev) = cf.step(&mut self.ledger, rt, ts, books, specs)? {
+        let res = cf.step(&mut self.ledger, rt, ts, books, &mut self.cycle_extrema);
+        self.cycle_flush = Some(cf);
+        if let Some(mut ev) = res? {
+            let (w_post, w_new) = (self.ledger.wallet_e8, self.cycle_start_w_op_e8());
+            finish_v2_cycle_extrema(&mut self.cycle_extrema, &mut ev, w_post, w_new);
             self.on_cycle_closed_counters()?;
             return Ok(Some(ev));
         }
         Ok(None)
+    }
+
+    pub(crate) fn sample_cycle_extrema(&mut self, books: &BboMap, ts_ns: i64) -> Res<()> {
+        if !self.is_cycle_arm() || !self.cycle_extrema.is_due_1hz(ts_ns) {
+            return Ok(());
+        }
+        let w_base = self.cycle_start_w_op_e8();
+        sample_arm_cycle_extrema(
+            &mut self.cycle_extrema,
+            self.cycle_flush.as_ref(),
+            &self.ledger,
+            books,
+            w_base,
+            ts_ns,
+        )
     }
 
     pub(crate) fn run_pruning(
@@ -155,15 +176,19 @@ impl ArmRuntime {
         let w0 = self.ledger.initial_wallet_e8;
         let eq = self.ledger.total_wallet_e8()?.saturating_add(upnl);
         let hist_mtm = ((eq.saturating_sub(w0)) as f64 / w0.max(1) as f64) * 100.0;
-        let cv = self.cycle_baseline.compute_view(
-            totals,
-            self.ledger.wallet_e8,
-            upnl,
-            w0,
-            self.cycle_start_w_op_e8(),
-            hist_mtm,
-            self.is_cycle_arm(),
-        );
+        let is_cyc = self.is_cycle_arm();
+        let cv = self
+            .cycle_baseline
+            .compute_view(
+                totals,
+                self.ledger.wallet_e8,
+                upnl,
+                w0,
+                self.cycle_start_w_op_e8(),
+                hist_mtm,
+                is_cyc,
+            )
+            .with_extrema(self.cycle_extrema, is_cyc);
         let qs = (&self.mae, &self.hold, &self.markouts);
         build_arm_snap_cf(&self.ledger, re, qs, (books, z), cf, cv)
     }

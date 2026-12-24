@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::{
     ablation_fifo::{FifoDualClockEngine, OrderIntent, WireAction},
+    ablation_forensics::ForensicTracker,
     ablation_ledger::PortfolioLedger,
     ablation_policy::{BboMap, SpecMap},
     ablation_telemetry::OpenPosition,
@@ -34,6 +35,16 @@ pub struct OpenPositionView {
     pub reserve_covered: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserve_shortfall_e8: Option<i128>,
+    #[serde(default)]
+    pub trade_id: u64,
+    #[serde(default)]
+    pub open_fund_e8: i128,
+    #[serde(default)]
+    pub open_fee_e8: i128,
+    #[serde(default)]
+    pub fill_ratio_bps: u32,
+    #[serde(default)]
+    pub mae_bps: f64,
 }
 
 #[must_use]
@@ -87,6 +98,7 @@ pub fn build_open_positions(
     l: &PortfolioLedger,
     f: &FifoDualClockEngine,
     gtp: &BTreeMap<String, (u64, f64)>,
+    forensics: &ForensicTracker,
     policy: &dyn ArmPolicy,
     env: (&BboMap, &SpecMap, &SignalEngine, i64),
 ) -> Result<Vec<OpenPositionView>, DomainError> {
@@ -114,6 +126,36 @@ pub fn build_open_positions(
         } else {
             (None, None, None)
         };
+        let total_qty = p.qty_e8.saturating_add(p.partial_exit.closed_qty_e8.max(0));
+        let filled_notional_e8 = InstrumentSpecE8::notional_e8(p.entry_px_e8, total_qty);
+        let target_notional_e8 = forensics.target_notional_e8(&p.symbol);
+        let fill_ratio_bps = if target_notional_e8 > 0 {
+            (filled_notional_e8.saturating_mul(10_000) / target_notional_e8).clamp(0, 10_000) as u32
+        } else {
+            0
+        };
+        let raw_ret_unfiltered = if p.entry_px_e8 > 0 {
+            p.side.sign_f64()
+                * ((mark_px_e8 as f64 - p.entry_px_e8 as f64) / (p.entry_px_e8 as f64))
+                * BPS_PER_UNIT
+        } else {
+            0.0
+        };
+        let raw_ret = if raw_ret_unfiltered.is_finite() {
+            raw_ret_unfiltered
+        } else {
+            0.0
+        };
+        let worst = if p.sprt.mae_bps.is_finite() {
+            p.sprt.mae_bps.min(raw_ret)
+        } else {
+            raw_ret
+        };
+        let mae_bps = if worst.is_finite() {
+            (-worst).max(0.0)
+        } else {
+            0.0
+        };
         out.push(OpenPositionView {
             arm: l.arm,
             tier: l.tier,
@@ -131,6 +173,11 @@ pub fn build_open_positions(
             close_cost_taker_e8: cc_e8,
             reserve_covered: r_cov,
             reserve_shortfall_e8: r_short,
+            trade_id: forensics.open_trade_id(&p.symbol),
+            open_fund_e8: p.funding_cost_e8,
+            open_fee_e8: p.entry_fees_e8,
+            fill_ratio_bps,
+            mae_bps,
         });
     }
     Ok(out)

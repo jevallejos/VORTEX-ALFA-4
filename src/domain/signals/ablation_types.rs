@@ -4,6 +4,7 @@ use crate::domain::cycle_flush::CycleFlushTelemetry;
 pub use crate::domain::signals::ablation_enums::*;
 use crate::domain::types::{Side, SCALE_E8};
 
+pub const VORTEX_ENGINE_VERSION: &str = "v4.3.1";
 pub const OPERABLE_SYMBOLS: [&str; 11] = [
     "ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT", "SOLUSDT", "SUIUSDT",
     "UNIUSDT", "XLMUSDT", "XRPUSDT",
@@ -266,4 +267,12 @@ pub struct ArmMetricsSnapshot {
     pub stale_entry_cancels_count: u64,
     #[serde(default)]
     pub post_only_rejects_count: u64,
+    #[serde(default)]
+    pub cycle_peak_realizable_gain_e8: i128,
+    #[serde(default)]
+    pub cycle_peak_ts_ns: i64,
+    #[serde(default)]
+    pub cycle_min_realizable_gain_e8: i128,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_min_ratio_post24h_bps: Option<u32>,
 }

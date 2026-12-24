@@ -275,6 +275,10 @@ impl TargetCycleController {
             green_count_at_flush: acc.green_cnt,
             taker_fee_paid_at_flush_e8: acc.taker_fee_e8,
             flush_gross_e8: acc.flush_gross_e8,
+            cycle_peak_realizable_gain_e8: 0,
+            cycle_peak_ts_ns: 0,
+            cycle_min_realizable_gain_e8: 0,
+            cycle_min_ratio_post24h_bps: None,
         }))
     }
 

@@ -18,6 +18,21 @@ use crate::domain::signals::ablation_types::{CapitalTier, LiveEvent};
 use crate::domain::types::Side;
 
 impl AblationRunner {
+    pub(super) fn sample_cycle_extrema_1hz(&mut self, ts_ns: i64) -> Result<(), DomainError> {
+        if ts_ns <= 0 {
+            return Ok(());
+        }
+        let sec = ts_ns / 1_000_000_000;
+        if sec == self.last_extrema_sec {
+            return Ok(());
+        }
+        self.last_extrema_sec = sec;
+        for arm in &mut self.arms {
+            arm.sample_cycle_extrema(&self.books, ts_ns)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_pulse(&mut self, r: i64) -> Result<AblationPulse, DomainError> {
         self.storm_shield.flush_closed_before(r);
         self.dir_drift.flush_closed_before(r);
@@ -143,8 +158,16 @@ impl AblationRunner {
                             arm.apply_funding_tick((sym, *fr, *mp), ts, (sg, (bbo, sp)))?
                         {
                             if let Some(v) = self.vaults.as_mut() {
+                                let tid = arm.forensics.open_trade_id(sym);
                                 let fs = (*fr, *mp, c, cm);
-                                v.on_funding_settlement(arm_idx, arm.ledger.tier, sym, fs, ts.0)?;
+                                v.on_funding_settlement(
+                                    arm_idx,
+                                    arm.ledger.tier,
+                                    tid,
+                                    sym,
+                                    fs,
+                                    ts.0,
+                                )?;
                             }
                         }
                     }

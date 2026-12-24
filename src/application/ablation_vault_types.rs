@@ -12,6 +12,7 @@ use crate::application::ablation_v43_sensors::{
 pub use crate::application::ablation_vault_events::*;
 pub use crate::application::ablation_vault_summary::*;
 use crate::domain::cycle_flush::CycleFlushTelemetry;
+pub use crate::domain::signals::ablation_types::VORTEX_ENGINE_VERSION;
 use crate::domain::signals::ablation_types::*;
 use crate::domain::treasury::TreasurySnapshot;
 use crate::domain::types::Side;
@@ -278,6 +279,8 @@ pub struct VaultRegimeRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VaultLatestState {
     pub run_id: String,
+    #[serde(default)]
+    pub engine_version: String,
     pub pulse_seq: u64,
     pub ts_ns: i64,
     #[serde(default)]
@@ -299,6 +302,8 @@ pub struct VaultLatestState {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VaultSummaryAll {
     pub run_id: String,
+    #[serde(default)]
+    pub engine_version: String,
     pub global_max_abs_drift_e8: i128,
     pub arm_vaults: Vec<VaultArmSummary>,
     pub summary: crate::application::ablation_metrics::AblationSummary,

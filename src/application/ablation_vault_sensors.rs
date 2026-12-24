@@ -64,11 +64,12 @@ impl AblationVaultHub {
         &mut self,
         ai: usize,
         t: CapitalTier,
+        trade_id: u64,
         sym: &str,
         st: (f64, i64, i128, i128),
         ts: i64,
     ) -> Res {
-        let ev = VaultEventRecord::funding(ts, self.vmut(ai)?.arm_id, t, sym, st);
+        let ev = VaultEventRecord::funding(ts, self.vmut(ai)?.arm_id, t, trade_id, sym, st);
         self.log_ev(ai, ts, &ev, "funding")
     }
 

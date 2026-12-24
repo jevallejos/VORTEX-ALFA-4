@@ -12,7 +12,9 @@ use crate::application::{
     ablation_runner::{AblationRunner, M_CUM_REF},
 };
 use crate::domain::{
-    error::DomainError as DE, signals::ablation_types::MAX_TOTAL_SLOTS, stats::t_crit_holm,
+    error::DomainError as DE,
+    signals::ablation_types::{MAX_TOTAL_SLOTS, VORTEX_ENGINE_VERSION},
+    stats::t_crit_holm,
 };
 
 type Res<T = ()> = Result<T, DE>;
@@ -76,6 +78,7 @@ impl LiveMatrixWriter {
 #[derive(Serialize)]
 struct LiveMatrixSnapshot<'a> {
     schema_version: u32,
+    engine_version: &'static str,
     run_id: &'a str,
     status: &'static str,
     classification: &'static str,
@@ -208,6 +211,7 @@ impl AblationRunner {
             t_crit_holm(M_CUM_REF).map_or(4.1806, |v| (v * 10_000.0).round() / 10_000.0);
         let snap = LiveMatrixSnapshot {
             schema_version: 1,
+            engine_version: VORTEX_ENGINE_VERSION,
             run_id,
             status: st,
             classification: "DIAGNOSTIC_ABLATION_ONLY",

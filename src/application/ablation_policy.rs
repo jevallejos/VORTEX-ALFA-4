@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::application::ablation_cycle_counters::{
+    finish_target_or_manual_extrema, CycleBaselineCounters, CycleExtremaState, CycleTotalsSnapshot,
+};
 use crate::application::{
-    ablation_cycle_counters::{CycleBaselineCounters, CycleTotalsSnapshot},
     ablation_cycle_flush::*,
     ablation_fifo::*,
     ablation_hooks::*,
@@ -46,6 +48,7 @@ pub(crate) struct ArmRuntime {
     pub(crate) target_cycle: Option<TargetCycleController>,
     pub(crate) manual_cycle: Option<ManualCycleController>,
     pub(crate) cycle_baseline: CycleBaselineCounters,
+    pub(crate) cycle_extrema: CycleExtremaState,
     pub(crate) manual_auto_target_bps: u32,
     pub(crate) manual_cooldown: ManualCooldownTable,
     pub(crate) last_ts_ns: i64,
@@ -86,6 +89,7 @@ impl ArmRuntime {
             target_cycle,
             manual_cycle,
             cycle_baseline: CycleBaselineCounters::new(),
+            cycle_extrema: CycleExtremaState::new(),
             manual_auto_target_bps: 0,
             manual_cooldown: ManualCooldownTable::new(),
             last_ts_ns: 0,
@@ -179,7 +183,7 @@ impl ArmRuntime {
         let Some(mut tc) = self.target_cycle.take() else {
             return Ok(None);
         };
-        let res = tc.step(
+        let mut res = tc.step(
             ts,
             &mut self.ledger,
             books,
@@ -199,14 +203,15 @@ impl ArmRuntime {
                 Ok(())
             },
         );
-        let closed = matches!(&res, Ok(Some(_)));
-        if closed {
+        if matches!(&res, Ok(Some(_))) {
             if let Some(mc) = self.manual_cycle.as_mut() {
                 sync_target_to_manual(&tc, mc);
             }
         }
         self.target_cycle = Some(tc);
-        if closed {
+        if let Ok(Some(ref mut ev)) = res {
+            let (w_post, w_new) = (self.ledger.wallet_e8, self.cycle_start_w_op_e8());
+            finish_target_or_manual_extrema(&mut self.cycle_extrema, ev, w_post, w_new);
             self.on_cycle_closed_counters()?;
         }
         res
@@ -260,7 +265,7 @@ impl ArmRuntime {
                         .on_entry_fill(s, first, &self.ledger, &mut self.taker_sent);
                     self.forensics.on_entry_fill(s, t, first, oid);
                     if let Some(p) = self.ledger.positions.get_mut(s) {
-                        apply_entry_fill_sensors(p, first, sd, q, f.queue_wait_ms, st_s, t);
+                        apply_entry_fill_sensors(p, first, sd, q, f.queue_wait_ms, sig_eng, t);
                         update_pos_traj_on_fill(p, self.forensics.target_notional_e8(s), t);
                     }
                     if let Some(f_si) = sreg.index_of(s) {

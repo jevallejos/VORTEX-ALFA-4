@@ -121,3 +121,42 @@ A partir de la auditoria forense read-only sobre el baul vivo `V4.3-J` (`17.05h`
 | **Gate 3 — Aislamiento & Higiene** | **PASS** | `0 B` diff en `Cargo.*`, `deploy/v4/**`, `data_local/**`, `scripts/research/**`, `scripts/vortex_alfa4_telegram.py`; `0` BOM, `0` CRLF, `0` `__pycache__`, `0` `git commit` / `0` `git push` |
 
 **Dictamen Final**: `VORTEX-ALFA-4.3.1` queda certificado (`Gates 1/2/3 PASS`, `K = 0`, `drift_e8 == 0`, `+44.75 KiB` RAM, `<= +25.38 MiB/168h <= +30.00 MiB/168h`, `0` TIER-2, `0` WS nuevos) y listo para ejecucion continua no-touch `>= 7-14 dias` en `sniper-tokio-4`.
+
+---
+
+## 6. Adenda 4.3.1b: Cierre Total de Puntos Ciegos del Baul (BV-03B, TID-02, LS-01, RC-02)
+
+Sobre el commit base `b39aac9` (encima de `1a30827` `V4.3.1`) en `main`, la adenda **`VORTEX-ALFA-4.3.1b`** cierra los `4` puntos ciegos remanentes del baul bajo **`K = 0`** (Zero Strategy Change) y modo **`LOCAL-ONLY / ZERO-DEPLOY`**: `0 B` diff en `Cargo.*`, `deploy/v4/**`, `scripts/live_feeder_bybit.py`, `scripts/vortex_alfa4_telegram.py`, `data_local/**`, `scripts/research/**`; `0` sockets/topics WS nuevos; `0` allocs heap hot-path; `0` `git commit`/`git push`.
+
+### 6.1 Matriz de los 4 Micro-Bloques (`BV-03B`, `TID-02`, `LS-01`, `RC-02`)
+
+| Bloque | Layout `#[repr(C)]` / Contrato | Campos y Emision Aditiva (`#[serde(default)]`) | RAM | Disco (`+MiB/168h`) |
+| --- | --- | --- | ---: | ---: |
+| **BV-03B** | `EntryMicroSnap`: `32 B -> 56 B <= 64 B` (`#[repr(C)]`, `#[serde(flatten)]`) | `5` `f32` finitos ya en RAM al fill: `entry_tfi_10s`, `entry_er_5m`, `entry_sigma_15m_bps`, `entry_btc_u_bps`, `entry_same_l5_usd` (`bid_l5_e8/1e8` Long, `ask_l5_e8/1e8` Short, `0.0` sin L5) | `0` extra CPU/WS | `~+5.50` |
+| **TID-02** | `pub trade_id: u64` (canonico `open_trade_id` de `BUG-01`) | Emitido en `prune_action` (`AntiStub`, `BreakevenDecay`, `Emergency`) y `funding_settlement` -> join 1:1 con `trades.jsonl` y `open_snap_15m.jsonl` | `+0 B` | `~+0.22` |
+| **LS-01** | `pub const VORTEX_ENGINE_VERSION: &str = "v4.3.1";` (`&'static str` 0-alloc `1 Hz`; `0 B` diff `Cargo.toml`) | Raiz `engine_version` en `latest_state.json`, `summary_all.json`, `live_matrix.json`; `OpenPositionView` (`open_positions[]` en `latest_state.json`) `+5` campos: `trade_id`, `open_fund_e8`, `open_fee_e8`, `fill_ratio_bps` (`[0, 10_000]`, `0` si `target <= 0`), `mae_bps` finito `>= 0.0` | `+0 B` | `+0.00` (fijo) |
+| **RC-02** | `CycleExtremaState == 64 B <= 64 B` (`#[repr(C)]`) en `ArmRuntime` (sobrevive `SetManualTarget`) | Pre-reset en `CycleFlushEvent` (`events.jsonl`) y live en `ArmMetricsSnapshot` (`latest_state.json`): `cycle_peak_realizable_gain_e8`, `cycle_peak_ts_ns`, `cycle_min_realizable_gain_e8`, `cycle_min_ratio_post24h_bps` (`Option<u32>`, `skip_serializing_if = "Option::is_none"`) | `~+4 KiB` (`64 B x 64`) | `~+0.05` |
+
+- **Semantica `RC-02` & Retrocompat `LS-01`**: `RC-02` muestrea deterministicamente a `1 Hz` en tiempo de evento (`ts_ns / 1_000_000_000 != last_sec`, independiente de `--live-matrix-path`) + actualizacion forzada pre-cierre en los `3` motores (`CycleFlushV2`, `CycleTargetFlush`, `ManualCycleFlush`); `cycle_min_ratio_post24h_bps` aplica solo a `CycleV2` post-24h `WATCHING` con `g_c > 0`; tras emitir, resetea inmediatamente a `gain_post = (op_wallet_post - w_base_new).min(0)`; los `3` brazos `Ref` exponen defaults limpios `0/0/0/None`. `LS-01` mantiene `100%` retrocompatibilidad Web con `V4.1`/`V4.2.1`/`V4.3-J`.
+
+### 6.2 Modulos Tocados y Conteo Exacto de Lineas (`4 Leyes D`)
+
+| Bloque / QA | Archivos Tocados y Lineas Exactas (`src/` limite `<= 350 L`, Web `<= 400 L`) | Tight Limits / Asserts |
+| --- | --- | --- |
+| **BV-03B** | `src/application/`: `ablation_v43_sensors.rs` (`315 L`), `ablation_policy.rs` (`336 L`), `ablation_telemetry.rs` (`295 L`, `+0 L`), `ablation_vault_types.rs` (`310 L`) | `EntryMicroSnap == 56 <= 64 B` |
+| **TID-02** | `src/application/`: `ablation_pruning_state.rs` (`241 L`), `ablation_pruning.rs` (`216 L`), `ablation_pruning_ops.rs` (`155 L`), `ablation_runner_step.rs` (`317 L`), `ablation_vault_events.rs` (`205 L`), `ablation_vault_events_ops.rs` (`167 L`), `ablation_vault_sensors.rs` (`332 L`) | `MAX = 332 <= 350 L` |
+| **LS-01** | `src/domain/signals/ablation_types.rs` (`278 L`); `src/application/`: `ablation_vault.rs` (`341 L`), `ablation_vault_types.rs` (`310 L`), `ablation_vault_summary.rs` (`261 L`), `ablation_live_matrix.rs` (`240 L`), `ablation_telemetry_views.rs` (`184 L`) | `MAX_SRC = 341 <= 350 L` (`ablation_vault.rs`) |
+| **RC-02** | `src/domain/cycle_flush_types.rs` (`324 L`); `src/application/`: `ablation_cycle_flush.rs` (`341 L`), `ablation_policy.rs` (`336 L`), `ablation_target_cycle.rs` (`335 L`), `ablation_policy_ops.rs` (`330 L`), `ablation_manual_cmd.rs` (`325 L`), `ablation_runner_step.rs` (`317 L`), `ablation_manual_state.rs` (`316 L`), `ablation_runner.rs` (`308 L`), `ablation_cycle_counters.rs` (`277 L <= 280 L`), `ablation_metrics.rs` (`266 L`), `ablation_vault_events.rs` (`205 L`), `ablation_vault_events_ops.rs` (`167 L`) | `MAX_SRC = 341 <= 350 L` (`ablation_cycle_flush.rs`), `ablation_cycle_counters.rs = 277 <= 280 L`, `CycleExtremaState == 64 B` |
+| **Suites QA** | `tests/v431b_blindspots_and_cycle_extrema_tests.rs` *(nueva, `1,849 L`, `4/4` E2E)*; `tests/v43_chassis_telemetry_tests.rs` y `tests/v43_clean1_rust_hygiene_and_o1_tests.rs` (`size_of::<EntryMicroSnap>() == 56 <= 64` + `CycleExtremaState == 64`); `scripts/web_observatory/test_v431_telemetry.py` *(extendida, `259 L <= 260 L`, `5/5`)* | `test_v431_telemetry.py = 259 <= 260 L` |
+
+### 6.3 Certificacion Gates 1, 2 y 3 (Adenda `4.3.1b` — PASS)
+
+| Gate / Dimension | Estado | Evidencia Cuantitativa Verificada (`4.3.1b`) |
+| --- | --- | --- |
+| **Gate 1 — Rust Build, Lint & Doc** | **PASS** | `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, `cargo build --release --bin vortex-alfa` |
+| **Gate 1 — `cargo test --all-targets`** | **PASS** | **`178/178` PASS** (`32` binarios: `30` suites integracion `42,068 L` + `2` binarios unitarios), incl. **`4/4`** en `v431b_blindspots_and_cycle_extrema_tests.rs` |
+| **Gate 2 — Telegram, Tools & Web** | **PASS** | `vortex_alfa4_telegram.py --self-test` PASS (`13` alertas `Tier200`); `scripts/tools` **`57/57` OK**; `scripts/web_observatory` **`29/29` OK** (`tracemalloc` O1 `18.541 MiB`, V4.3 Web `3.377 MiB < 25 MiB`) |
+| **Gate 2 — `certify_v4_e2e.py --offline-only`** | **PASS** | **`CERT A + CERT C PASS`** (`64` portafolios, `M_CUM_REF = 344`, `drift_e8 = 0`, `offline_e2e tracemalloc = 2.616 MiB`, `chaos_3 tracemalloc = 2.038 MiB`) |
+| **Gate 3 — 4 Leyes D & Higiene** | **PASS** | `94` `src/**/*.rs` (`19,173 L`, `MAX_SRC_LINES = 341 <= 350` en `ablation_vault.rs` & `ablation_cycle_flush.rs`, `FILES_OVER_350 = 0`, `REMAINING_LET_UNDERSCORE_SRC = 0`, `FORBIDDEN_SRC_HITS = 0`); `41` `scripts/web_observatory/*.py` (`10,339 L`, `MAX_WEB_PY_LINES = 392 <= 400` en `ui_common_js.py`, `WEB_OVER_400 = 0`, `BARE_EXCEPT_HITS = 0`); `0 B` diff en rutas protegidas; `0` BOM, `0` CRLF, `0` `__pycache__` |
+
+**Dictamen Adenda `4.3.1b`**: Cierre total de puntos ciegos (`BV-03B`, `TID-02`, `LS-01`, `RC-02`) certificado con `Gates 1/2/3 PASS`, `K = 0`, `drift_e8 == 0`, `~+4 KiB` RAM, `~+5.77 MiB/168h` disco, `0` WS nuevos y `0` allocs hot-path.

@@ -30,6 +30,7 @@ impl VaultEventRecord {
         ts_ns: i64,
         arm: ArmId,
         tier: CapitalTier,
+        trade_id: u64,
         symbol: &str,
         settlement: (f64, i64, i128, i128),
     ) -> Self {
@@ -38,6 +39,7 @@ impl VaultEventRecord {
             ts_ns,
             arm,
             tier,
+            trade_id,
             symbol: symbol.to_owned(),
             funding_rate: [0.0, settlement.0][usize::from(settlement.0.is_finite())],
             mark_price_e8: settlement.1,
@@ -88,6 +90,7 @@ impl VaultEventRecord {
             ts_ns: ev.ts_ns,
             arm,
             tier,
+            trade_id: ev.trade_id,
             symbol: ev.symbol.clone(),
             side: ev.side,
             rule: ev.rule,
@@ -132,6 +135,10 @@ impl VaultEventRecord {
             green_count_at_flush: ev.green_count_at_flush,
             taker_fee_paid_at_flush_e8: ev.taker_fee_paid_at_flush_e8,
             flush_gross_e8: ev.flush_gross_e8,
+            cycle_peak_realizable_gain_e8: ev.cycle_peak_realizable_gain_e8,
+            cycle_peak_ts_ns: ev.cycle_peak_ts_ns,
+            cycle_min_realizable_gain_e8: ev.cycle_min_realizable_gain_e8,
+            cycle_min_ratio_post24h_bps: ev.cycle_min_ratio_post24h_bps,
         }
     }
 

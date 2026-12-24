@@ -3,6 +3,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::application::ablation_cycle_counters::finish_target_or_manual_extrema;
 pub use crate::application::ablation_manual_parse::ManualCommandProcessor;
 use crate::application::ablation_manual_parse::*;
 use crate::application::ablation_manual_reserve::check_close_covered;
@@ -281,11 +282,13 @@ impl AblationRunner {
             Ok(())
         });
         arm.manual_cycle = Some(mc);
-        let (cf_ev, closed_syms) = res?;
+        let (mut cf_ev, closed_syms) = res?;
         if let Some(mc_ref) = arm.manual_cycle.as_ref() {
             arm.target_cycle = (arm.manual_auto_target_bps > 0)
                 .then(|| sync_manual_to_target(mc_ref, arm.manual_auto_target_bps));
         }
+        let (w_post, w_base_new) = (arm.ledger.wallet_e8, arm.cycle_start_w_op_e8());
+        finish_target_or_manual_extrema(&mut arm.cycle_extrema, &mut cf_ev, w_post, w_base_new);
         arm.on_cycle_closed_counters()?;
         for sym in collect_fifo_symbols(&arm.fifo, &closed_syms) {
             arm.fifo.cancel_all_for_symbol(&sym, false, ts.0, ts.1);

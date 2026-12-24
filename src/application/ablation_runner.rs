@@ -31,6 +31,7 @@ pub struct AblationRunner {
     pub(super) next_pulse_ns: Option<i64>,
     pub(super) first_recv_ns: Option<i64>,
     pub(super) last_recv_ns: i64,
+    pub(super) last_extrema_sec: i64,
     last_bybit_clk: Option<Ts>,
     pub(super) global_drain_mode: bool,
     pub(super) events_total: u64,
@@ -100,6 +101,7 @@ impl AblationRunner {
             next_pulse_ns,
             first_recv_ns,
             last_recv_ns,
+            last_extrema_sec: i64::MIN,
             last_bybit_clk,
             global_drain_mode: false,
             events_total,
@@ -240,6 +242,7 @@ impl AblationRunner {
                 (self.tiers.len().max(1), storm_on, medians, dir_drift),
             )?;
         }
+        self.sample_cycle_extrema_1hz(r)?;
         self.step_manual_and_live_matrix(r, ex, on_trade)?;
         if self.pulse_ns > 0 && r > 0 {
             let tgt = *self

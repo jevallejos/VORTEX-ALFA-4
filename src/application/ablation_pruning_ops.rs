@@ -143,5 +143,13 @@ pub(crate) fn trigger_emergency_close(
     cancel_evict(ctx.fifo, &sym, ts);
     let ord = (opp(side), qty_e8, ExitReason::PruneEmergency);
     submit_taker_close(ctx.fifo, ctx.taker_sent, &sym, ord, ts);
-    events.push(mk_ev(ts.0, sym, side, PruneRule::Emergency, action, vals));
+    let tid = ctx.forensics.open_trade_id(&sym);
+    events.push(mk_ev(
+        (ts.0, tid),
+        sym,
+        side,
+        PruneRule::Emergency,
+        action,
+        vals,
+    ));
 }

@@ -312,8 +312,8 @@ fn read_jsonl_values(path: &Path) -> Result<Vec<serde_json::Value>, Box<dyn Erro
 fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
     const _: () = assert!(size_of::<MarketBar1mSlot>() <= 256);
     const _: () = assert!(size_of::<MarketBar1mSlot>() == 256);
-    const _: () = assert!(size_of::<EntryMicroSnap>() <= 48);
-    const _: () = assert!(size_of::<EntryMicroSnap>() == 32);
+    const _: () = assert!(size_of::<EntryMicroSnap>() <= 64);
+    const _: () = assert!(size_of::<EntryMicroSnap>() == 56);
     const _: () = assert!(size_of::<QueueFillRealism>() == 12);
     const _: () = assert!(size_of::<TradeTrajectory5>() <= 72);
     const _: () = assert!(size_of::<ExitMicroSnap>() == 48);
@@ -330,7 +330,7 @@ fn test_struct_sizes_and_zero_alloc_invariants() -> TestResult {
         &format!("MarketBar1mSlot size {}", size_of::<MarketBar1mSlot>()),
     )?;
     check(
-        size_of::<EntryMicroSnap>() == 32 && size_of::<EntryMicroSnap>() <= 48,
+        size_of::<EntryMicroSnap>() == 56 && size_of::<EntryMicroSnap>() <= 64,
         &format!("EntryMicroSnap size {}", size_of::<EntryMicroSnap>()),
     )?;
     check(
