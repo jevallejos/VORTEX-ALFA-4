@@ -699,7 +699,7 @@ def run_cert_a() -> dict[str, Any]:
     assert not pycache_dirs, f"__pycache__ directories found: {pycache_dirs}"
 
     dl = REPO_ROOT / "data_local"
-    allowed_dl_prefixes = ("audit_v3_", "audit_v4_", "audit_v41_", "audit_v42_", "audit_v421_", "audit_v43_", "vault_v4")
+    allowed_dl_prefixes = ("audit_v3_", "audit_v4_", "audit_v41_", "audit_v42_", "audit_v421_", "audit_v43_", "audit_v43j_", "vault_v4")
     if dl.exists():
         audit_dirs = sorted(p.name for p in dl.iterdir() if p.is_dir() and p.name.startswith(allowed_dl_prefixes))
         unexpected = [p.name for p in dl.iterdir() if not (p.is_dir() and p.name.startswith(allowed_dl_prefixes))]
