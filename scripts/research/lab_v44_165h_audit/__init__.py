@@ -1,0 +1,78 @@
+"""VORTEX-ALFA-4.4 — 165h (~1 Week) Multi-Agent Forensic & SRE Audit SSOT (K = 0)."""
+from __future__ import annotations
+
+import math
+from typing import Any
+
+SCHEMA_VERSION, STAGE_LABEL_165H = "audit_v431_165h_v1", "STAGE1_EXPLORATORY_165H"
+K_BUDGET_SPENT, M_CUM_LIVE, T_CRIT_V4 = 0, 344, 4.1806
+OFFICIAL_CUT_CLT, OFFICIAL_CUT_HOURS, INTERMEDIATE_CUT_HOURS = "2027-01-11 01:01 CLT", 432.0, 168.0
+NO_TOUCH_PROD_HOST, PROMOTION_FORBIDDEN_LT_432H = "sniper-tokio-4", True
+EPISTEMIC_BANNER = (
+    f"{STAGE_LABEL_165H} | K = {K_BUDGET_SPENT} | M_cum_live = {M_CUM_LIVE} | "
+    f"t_crit = {T_CRIT_V4:.4f} | promotion_forbidden_lt_432h = {PROMOTION_FORBIDDEN_LT_432H}"
+)
+EPISTEMIC_TAGS: tuple[str, ...] = (
+    "[EMPIRICAL_REAL_165H]", "[EXACT_REACCOUNTING_E8]", "[COUNTERFACTUAL_E8]", "[MODEL_PROXY]", "[INFERENCE]",
+)
+E8, NS_PER_SEC, HOUR_NS = 100_000_000, 1_000_000_000, 3_600_000_000_000
+REGIME_SPLIT_PULSE, MAX_REPORT_BYTES = 5327, 28 * 1024
+MEMORY_HIGH_MIB, MEMORY_MAX_MIB, WEB_MEMORY_HIGH_MIB, WEB_MEMORY_MAX_MIB = 832.0, 1024.0, 160.0, 256.0
+REAL_TIERS: tuple[str, ...] = ("Tier100", "Tier200", "Tier1000", "Tier2000")
+TIER_W0_E8: dict[str, int] = {t: int(t[4:]) * E8 for t in REAL_TIERS}
+CLIP_NUM, CLIP_DEN, LEVERAGE_X, MAX_OPEN_SLOTS, MAX_SLOTS_PER_SIDE = 21, 64, 5, 10, 5
+M3_11_SYMS: tuple[str, ...] = (
+    "ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "LINKUSDT", "NEARUSDT",
+    "SOLUSDT", "SUIUSDT", "UNIUSDT", "XLMUSDT", "XRPUSDT",
+)
+M5_HEAVY_17_SYMS: tuple[str, ...] = M3_11_SYMS + ("AAVEUSDT", "LTCUSDT", "INJUSDT", "HBARUSDT", "APTUSDT", "OPUSDT")
+THIN_5_SYMS: frozenset[str] = frozenset({"STRKUSDT", "ALGOUSDT", "PENDLEUSDT", "EDENUSDT", "ENAUSDT"})
+THIN_5_PLUS_PEPE: frozenset[str] = THIN_5_SYMS | frozenset({"1000PEPEUSDT"})
+DROP_M4_FULL_THRESHOLDS: dict[str, float] = {
+    "c1_thin5_pepe_liq_share_min_pct": 80.0, "c2_thin5_pepe_e2_slip_share_min_pct": 80.0,
+    "c3_m4_e2_drag_vs_m3m5_max_usd": 0.0, "official_cut_hours": OFFICIAL_CUT_HOURS,
+}
+DEFAULT_PATHS: dict[str, str] = {
+    "vault_165h": "data_local/audit_v431_165h/vault_v4_168h",
+    "sre_165h": "data_local/audit_v431_165h/sre_165h_memory_stat.txt",
+    "v15_165h": "data_local/audit_v431_165h/lab_v44_vault15_simple_165h_results.json",
+    "opt1_165h": "data_local/audit_v431_165h/lab_v44_opt1_deep112_165h_results.json",
+    "m3m5_165h": "data_local/audit_v431_165h/lab_v44_m3m5_defenses_165h_results.json",
+    "vault_137h_ls": "data_local/audit_v431_137h/vault_v4_168h/latest_state.json",
+    "sre_137h": "data_local/audit_v431_137h/sre_137h_memory_stat.txt",
+    "v15_137h": "data_local/audit_v431_137h/lab_v44_vault15_simple_137h_results.json",
+    "opt1_137h": "data_local/audit_v431_137h/lab_v44_opt1_deep112_137h_results.json",
+    "m3m5_137h": "data_local/audit_v431_137h/lab_v44_m3m5_defenses_137h_results.json",
+    "sre_115h": "data_local/audit_v431_115h/sre_115h_memory_stat.txt",
+    "m3m5_115h": "data_local/audit_v431_115h/lab_v44_m3m5_defenses_115h_results.json",
+    "sre_112h": "data_local/audit_v431_112h/sre_112h_memory_stat.txt",
+    "opt1_112h": "data_local/audit_v431_112h/lab_v44_opt1_deep112_results.json",
+    "vault_112h_ls": "data_local/audit_v431_112h/vault_v4_168h/latest_state.json",
+}
+
+
+def usd_e8(val_e8: int, digits: int = 4) -> float:
+    """Convert exact i128 E8 integer to finite rounded USD float."""
+    val = int(val_e8) / E8
+    return round(val, digits) if math.isfinite(val) else 0.0
+
+
+def eval_h43_09_l5_e2(notional_e8: int, l5_e8: int) -> tuple[float, float, int, bool, bool]:
+    """Exact H43-09 L5 slippage: 0 <=20%, linear 0..15bp in 20..100%, 15+25*(r-1) >100%."""
+    if notional_e8 <= 0 or l5_e8 <= 0:
+        return 0.0, 0.0, 0, False, False
+    r = notional_e8 / l5_e8
+    g20, g100 = r > 0.20, r > 1.00
+    xb = 0.0 if not g20 else (15.0 * (r - 0.20) / 0.80 if not g100 else 15.0 + 25.0 * (r - 1.0))
+    return r, xb, max(0, int(round(notional_e8 * xb / 10_000.0))), g20, g100
+
+
+def sanitize_json(obj: Any, ctx: str = "root") -> Any:
+    """Recursively reject NaN/Inf floats and unsupported JSON types."""
+    if obj is None or isinstance(obj, (bool, int, str)): return obj
+    if isinstance(obj, float):
+        if not math.isfinite(obj): raise ValueError(f"Non-finite float at {ctx}: {obj!r}")
+        return obj
+    if isinstance(obj, dict): return {str(k): sanitize_json(v, f"{ctx}.{k}") for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)): return [sanitize_json(v, f"{ctx}[{i}]") for i, v in enumerate(obj)]
+    raise TypeError(f"Unsupported JSON type at {ctx}: {type(obj).__name__}")
